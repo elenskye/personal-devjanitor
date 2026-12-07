@@ -61,12 +61,15 @@ const snap = (r, grid) => {
 export function treemap(node, w, h, o = {}) {
   const { maxDepth = 9, gap = 1, grid = 1, head = 16, pad = 2, cls = () => '', label = () => '', attrs = () => '' } = o;
   const kidsOf = (n) => n.children ?? n.grains ?? null;
+  // a folder gets a header strip (name + size) when it is big enough; one we don't spell out (grains) only when it is
+  // a large block, so the map names target / node_modules / .venv without putting a strip on every small texture
+  const hasHeader = (n, bw, bh, chain) => !!head && !chain && (n.grains ? bw >= 120 && bh >= 84 : bw >= 56 && bh >= head + 22);
   const draw = (n, bw, bh, depth) => {
     const kids = kidsOf(n);
     if (!kids || depth >= maxDepth || bw < 14 || bh < 14) return '';
     // a folder holding one folder (Docker\\wsl\\data) gets no frame of its own: the chain shares the outer header
     const chain = kids.length === 1 && !!kidsOf(kids[0]);
-    const hd = head && !chain && bw >= 56 && bh >= head + 22 && !n.grains ? head : 0;
+    const hd = hasHeader(n, bw, bh, chain) ? head : 0;
     const p = chain ? 0 : pad;
     const ix = p, iy = p + hd, iw = bw - p * 2, ih = bh - p * 2 - hd;
     if (iw < 6 || ih < 6) return '';
@@ -79,7 +82,7 @@ export function treemap(node, w, h, o = {}) {
       const inner = draw(k, box.w, box.h, depth + 1);
       const framed = inner !== '';
       const kk = kidsOf(k);
-      const hasHead = framed && !(kk.length === 1 && !!kidsOf(kk[0])) && head && box.w >= 56 && box.h >= head + 22 && !k.grains;
+      const hasHead = framed && hasHeader(k, box.w, box.h, kk.length === 1 && !!kidsOf(kk[0]));
       html += `<div class="dj-tm-b${framed ? ' dj-tm-g' : ''} ${cls(k, box, depth + 1)}" style="left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px"${attrs(k)}>${label(k, box, framed, hasHead)}${inner}</div>`;
     }
     return html;

@@ -7,12 +7,16 @@
   "title": "DevJanitor Explore",
   "launch": {
     "view": "canvas",
-    "page": "ex1"
+    "page": "r1"
   },
   "pages": [
     {
       "id": "ex1",
       "name": "EX1：主界面方向、树图画法、图标"
+    },
+    {
+      "id": "r1",
+      "name": "R1：全部页面（方向 A）"
     }
   ],
   "boards": {
@@ -60,6 +64,186 @@
       "title": "图标 · I1–I4 候选",
       "page": "ex1",
       "radius": 12
+    },
+    "R1-Disk.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "磁盘 · 扫完，选中一个文件夹",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Disk-Clean.dc.html": {
+      "x": 1520,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "磁盘 · 按能不能清上色",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Disk-Drill.dc.html": {
+      "x": 3040,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "磁盘 · 钻进一个文件夹",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Disk-Search.dc.html": {
+      "x": 4560,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "磁盘 · 搜索",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Disk-First.dc.html": {
+      "x": 0,
+      "y": 1140,
+      "w": 1440,
+      "h": 900,
+      "title": "磁盘 · 第一次打开",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Disk-Scan.dc.html": {
+      "x": 1520,
+      "y": 1140,
+      "w": 1440,
+      "h": 900,
+      "title": "磁盘 · 正在扫",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Disk-Slow.dc.html": {
+      "x": 3040,
+      "y": 1140,
+      "w": 1440,
+      "h": 900,
+      "title": "磁盘 · 没给管理员权限",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Disk-Error.dc.html": {
+      "x": 4560,
+      "y": 1140,
+      "w": 1440,
+      "h": 900,
+      "title": "磁盘 · 扫描出错",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Clean.dc.html": {
+      "x": 0,
+      "y": 2280,
+      "w": 1440,
+      "h": 900,
+      "title": "清理 · 一键清理",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Clean-Lists.dc.html": {
+      "x": 1520,
+      "y": 2280,
+      "w": 1440,
+      "h": 900,
+      "title": "清理 · 大文件、重复、安装包",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Clean-Done.dc.html": {
+      "x": 3040,
+      "y": 2280,
+      "w": 1440,
+      "h": 900,
+      "title": "清理 · 清完了",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Env.dc.html": {
+      "x": 0,
+      "y": 3420,
+      "w": 1440,
+      "h": 900,
+      "title": "环境",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Env-Ask.dc.html": {
+      "x": 1520,
+      "y": 3420,
+      "w": 1440,
+      "h": 900,
+      "title": "环境 · 问 Agent 一个认不出来的文件夹",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Set.dc.html": {
+      "x": 3040,
+      "y": 3420,
+      "w": 1440,
+      "h": 900,
+      "title": "设置",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Set-Skill.dc.html": {
+      "x": 4560,
+      "y": 3420,
+      "w": 1440,
+      "h": 900,
+      "title": "设置 · Agent 的说明和更新",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Agent.dc.html": {
+      "x": 0,
+      "y": 4560,
+      "w": 1440,
+      "h": 900,
+      "title": "Agent · 对话",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Agent-NoKey.dc.html": {
+      "x": 1520,
+      "y": 4560,
+      "w": 1440,
+      "h": 2126,
+      "title": "Agent · 还没配 Key / 出错",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Agent-Cards.dc.html": {
+      "x": 3040,
+      "y": 4560,
+      "w": 1760,
+      "h": 1240,
+      "title": "Agent · 三种卡片和它们的状态",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Icon.dc.html": {
+      "x": 0,
+      "y": 6940,
+      "w": 1760,
+      "h": 770,
+      "title": "图标 · 定稿",
+      "page": "r1",
+      "radius": 12
+    },
+    "R1-Parts.dc.html": {
+      "x": 1840,
+      "y": 6940,
+      "w": 1760,
+      "h": 940,
+      "title": "零件 · DevJanitor 自己加的",
+      "page": "r1",
+      "radius": 12
     }
   },
   "order": [
@@ -67,7 +251,27 @@
     "X1-B-Bench.dc.html",
     "X1-C-Talk.dc.html",
     "X1-Treemap.dc.html",
-    "X1-Icon.dc.html"
+    "X1-Icon.dc.html",
+    "R1-Disk.dc.html",
+    "R1-Disk-Clean.dc.html",
+    "R1-Disk-Drill.dc.html",
+    "R1-Disk-Search.dc.html",
+    "R1-Disk-First.dc.html",
+    "R1-Disk-Scan.dc.html",
+    "R1-Disk-Slow.dc.html",
+    "R1-Disk-Error.dc.html",
+    "R1-Clean.dc.html",
+    "R1-Clean-Lists.dc.html",
+    "R1-Clean-Done.dc.html",
+    "R1-Env.dc.html",
+    "R1-Env-Ask.dc.html",
+    "R1-Set.dc.html",
+    "R1-Set-Skill.dc.html",
+    "R1-Agent.dc.html",
+    "R1-Agent-NoKey.dc.html",
+    "R1-Agent-Cards.dc.html",
+    "R1-Icon.dc.html",
+    "R1-Parts.dc.html"
   ],
   "notes": {
     "ex1-title": {
@@ -124,6 +328,94 @@
       "w": 420,
       "fill": "gray",
       "text": "图标\n\n和 Peck 的鸟同一种画法：32 格像素、青和亮青、深色底板，深浅主题下都是深底。\n16 像素是重画的，不是缩出来的。\n\n16 像素时最清楚的是 I3（机器人），最糊的是 I2（缺角的方块）。\n和 Peck 最像一家的是 I4。",
+      "page": "ex1"
+    },
+    "r1-t1": {
+      "x": 0,
+      "y": -200,
+      "kind": "title1",
+      "maxW": 6000,
+      "text": "磁盘：扫完以后的四种看法",
+      "page": "r1"
+    },
+    "r1-t2": {
+      "x": 0,
+      "y": 940,
+      "kind": "title1",
+      "maxW": 6000,
+      "text": "磁盘：第一次打开、正在扫、没给管理员权限、出错",
+      "page": "r1"
+    },
+    "r1-t3": {
+      "x": 0,
+      "y": 2080,
+      "kind": "title1",
+      "maxW": 6000,
+      "text": "清理：一键清理、三张清单和系统占用、清完了",
+      "page": "r1"
+    },
+    "r1-t4": {
+      "x": 0,
+      "y": 3220,
+      "kind": "title1",
+      "maxW": 2960,
+      "text": "环境",
+      "page": "r1"
+    },
+    "r1-t4b": {
+      "x": 3040,
+      "y": 3220,
+      "kind": "title1",
+      "maxW": 2960,
+      "text": "设置",
+      "page": "r1"
+    },
+    "r1-t5": {
+      "x": 0,
+      "y": 4360,
+      "kind": "title1",
+      "maxW": 6000,
+      "text": "Agent：对话、没配 Key 和出错、三种卡片的每个状态",
+      "page": "r1"
+    },
+    "r1-t6": {
+      "x": 0,
+      "y": 6740,
+      "kind": "title1",
+      "maxW": 6000,
+      "text": "图标定稿 · DevJanitor 自己加的零件",
+      "page": "r1"
+    },
+    "r1-how": {
+      "x": 6080,
+      "y": 0,
+      "w": 440,
+      "fill": "orange",
+      "text": "怎么看\n\n这一页是照你挑的方向 A 画全的：20 张板，写代码就照它做。\n每张板右上角 Tweaks 能切深色、浅色。\n内容都是编的（一块 476 GB 的 C 盘，项目叫 notes-sync、weather-cli、ml-playground、pomelo-site）。\n\n要改的直接在板上评论，或者回对话里说。都行了就说「批了」，我接着做 Phase 2。",
+      "page": "r1"
+    },
+    "r1-open": {
+      "x": 6080,
+      "y": 520,
+      "w": 440,
+      "fill": "gray",
+      "text": "画的时候我替你先定的（不对就说）\n\n· 没展开的大文件夹（target、node_modules）在图上也写名字\n· 搜索：条件是搜索框里的小片（.iso、> 1 GB、> 180 天），不命中的块压暗\n· 钻进文件夹：文件树的头变成路径，点哪段回哪层\n· 清理页左边一条竖栏分五项；回收站的按钮是红边，直接删的是青色主按钮加一行红字\n· 重复文件每组至少留一份，最后一份自动锁住\n· 设置改了立刻生效，没有保存按钮（Agent 的说明除外）\n· 受保护的东西要移走，在卡片里再点一次确认，不弹窗",
+      "page": "r1"
+    },
+    "r1-later": {
+      "x": 6080,
+      "y": 1140,
+      "w": 440,
+      "fill": "gray",
+      "text": "画的时候冒出来、要等做到那一步再问你的\n\n· 系统类（C:\\Windows\\Temp、更新缓存）要管理员权限才删得掉，又在受保护的地方里：由谁删（Phase 5）\n· 点 CLEAN 之前要不要再确认一次（Phase 5）\n· 多大算大文件、多久算很久没动、重复文件最小比多大（Phase 5）\n· 移到回收站以后空间其实没腾出来，要清空回收站才算：Agent 报数时怎么说（Phase 7）\n· Agent 的说明里哪些是固定的、你改不了的（Phase 7）\n· 更新下好以后点 LATER 是下次打开再问，还是关 App 时自己装（Phase 8）",
+      "page": "r1"
+    },
+    "ex1-picked": {
+      "x": 4560,
+      "y": 520,
+      "w": 420,
+      "fill": "teal",
+      "text": "挑定了（2026-12-07）\n\n主界面：A 整盘一张图\n树图：T1 和 T2 能切换，默认 T1\n图标：I2 缺角的方块\n\n照这三样画全的在「R1：全部页面」那一页。",
       "page": "ex1"
     }
   },

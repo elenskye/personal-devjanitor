@@ -95,10 +95,10 @@ ${cleanRows}
 <div>${tm(proj, MW, MH, { look: 'cat', selected: [SEL] })}<p class="r1p-cap">TYPE · 按类别</p></div>
 <div>${tm(proj, MW, MH, { look: 'clean', selected: [SEL] })}<p class="r1p-cap">CLEAN · 按能不能清</p></div>
 </div>
-<ul class="r1p-rules"><li>平涂，块之间留 1 像素的缝，不要圆角、渐变、立体垫子。</li><li>文件夹够大才有表头（名字 + 大小）；只装着一个文件夹的那一层不另占一行。</li><li>块小于 58 × 20 不写字；一个文件夹里太碎的文件合成一片纹理。</li><li>选中 = 2 像素青框（深色下带光）。同一时刻只有一个。</li></ul>
+<ul class="r1p-rules"><li>平涂，块之间留 1 像素的缝，不要圆角、渐变、立体垫子。</li><li>文件夹够大才有表头（名字 + 大小）；只装着一个文件夹的那一层不另占一行；没展开的文件夹要更大（120 × 84）才有。</li><li>块小于 58 × 20 不写字；一个文件夹里太碎的文件合成一片纹理。</li><li>选中 = 2 像素青框（深色下带光）。同一时刻只有一个。</li></ul>
 </section>
 <section class="pk-mod"><p class="pk-mod-head"><span class="pk-mod-label">MARK</span><span class="pk-mod-note">顶栏里的标记</span></p>
-<div class="r1p-mark" aria-hidden="true"><span style="width:16px">${mark()}</span><span style="width:32px">${mark()}</span><span style="width:64px">${mark()}</span><span class="r1p-cap" style="margin:0">图标「缺角的方块」的单色版，跟着文字色走。</span></div>
+<div class="r1p-mark" aria-hidden="true"><span style="width:14px">${mark()}</span><span style="width:28px">${mark()}</span><span style="width:56px">${mark()}</span><span class="r1p-cap" style="margin:0">图标「缺角的方块」的单色版，14 格，一格一像素，跟着文字色走。</span></div>
 </section>
 <section class="pk-mod"><p class="pk-mod-head"><span class="pk-mod-label">APCA</span><span class="pk-mod-note">对比度</span></p>
 <p class="r1p-sum"><b>${all.length}</b><span class="dj-name">组，最低 Lc ${all.length ? Math.min(...all) : '–'}</span><em class="pk-tag pk-tag--ok">PASS</em></p>

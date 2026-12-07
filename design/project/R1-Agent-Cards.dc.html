@@ -58,7 +58,7 @@ body{margin:0}
 /* top bar */
 .dj-top{position:absolute;left:0;top:0;width:1440px;height:44px;display:flex;align-items:center;gap:var(--space-6);padding:0 var(--space-6) 0 var(--space-8)}
 .dj-brand{display:flex;align-items:center;gap:var(--space-4);color:var(--color-text);margin-right:var(--space-6)}
-.dj-brand svg{display:block;width:16px;height:16px}
+.dj-brand svg{display:block;width:14px;height:14px}
 .dj-brand b{font:900 14px/16px var(--font-dots);letter-spacing:.08em}
 .dj-drive{gap:var(--space-4)}
 .dj-meter{display:grid;grid-template-columns:repeat(12,4px);gap:2px}
@@ -85,7 +85,7 @@ body{margin:0}
 
 /* floating panels: cut out of the map with a ring of page colour, so they read as lying on top in both themes */
 .dj-float{position:absolute;z-index:5;padding:4px;background:var(--color-page);clip-path:var(--pk-clip)}
-.dj-float>.pk-mod{--pk-edge:var(--color-line-strong)}
+.dj-float>.pk-mod:not(.pk-mod--run):not(.pk-mod--wait):not(.pk-mod--err){--pk-edge:var(--color-line-strong)}
 .dj-float--tl{left:8px;top:52px}
 .dj-float--tr{right:8px;top:52px}
 .dj-tree{width:320px;padding:12px 10px 10px}

@@ -5,6 +5,7 @@
 import { esc } from './board.mjs';
 import { DJ_CSS, tm, treeRows } from './dj.mjs';
 import { ROOT, CATS, USED, FREE, DISK, size, pct, count, sum } from './data.mjs';
+import { MARK } from './icon.mjs';
 
 export const W = 1440, H = 900, TOP = 44, STRIP = 52, LEGEND = 30;
 export const STAGE_H = H - TOP - STRIP;   // 804: what a page has to itself
@@ -22,7 +23,7 @@ export const SHELL_CSS = DJ_CSS + `
 /* top bar */
 .dj-top{position:absolute;left:0;top:0;width:${W}px;height:${TOP}px;display:flex;align-items:center;gap:var(--space-6);padding:0 var(--space-6) 0 var(--space-8)}
 .dj-brand{display:flex;align-items:center;gap:var(--space-4);color:var(--color-text);margin-right:var(--space-6)}
-.dj-brand svg{display:block;width:16px;height:16px}
+.dj-brand svg{display:block;width:14px;height:14px}
 .dj-brand b{font:900 14px/16px var(--font-dots);letter-spacing:.08em}
 .dj-drive{gap:var(--space-4)}
 .dj-meter{display:grid;grid-template-columns:repeat(12,4px);gap:2px}
@@ -49,7 +50,7 @@ export const SHELL_CSS = DJ_CSS + `
 
 /* floating panels: cut out of the map with a ring of page colour, so they read as lying on top in both themes */
 .dj-float{position:absolute;z-index:5;padding:4px;background:var(--color-page);clip-path:var(--pk-clip)}
-.dj-float>.pk-mod{--pk-edge:var(--color-line-strong)}
+.dj-float>.pk-mod:not(.pk-mod--run):not(.pk-mod--wait):not(.pk-mod--err){--pk-edge:var(--color-line-strong)}
 .dj-float--tl{left:8px;top:${TOP + 8}px}
 .dj-float--tr{right:8px;top:${TOP + 8}px}
 .dj-tree{width:320px;padding:12px 10px 10px}
@@ -81,11 +82,17 @@ export const SHELL_CSS = DJ_CSS + `
 .dj-strip .pk-field--idle{background:var(--color-line-strong)}
 `;
 
-// The mark: the app icon (I2, a block of the map with one corner being cleared) at its 16 px drawing, one colour.
-const MARK = ['+++.++++....', '###.####....', '###.........', '###.++++....', '###.####....', '............', '+++.+++.+...', '###.##.#....', '###.#.#..#..', '###.#.......', '..........#.'];
+// The mark: the app icon's 14-cell drawing in one colour, 1 px a cell.
 export const mark = () => {
   let d = '';
   MARK.forEach((row, y) => [...row].forEach((c, x) => { if (c !== '.') d += `M${x} ${y}h1v1h-1z`; }));
+  return `<svg viewBox="0 0 ${MARK.length} ${MARK.length}" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="${d}"></path></svg>`;
+};
+// The first-round mark (12 × 11, from the old 16 px drawing): kept only for the comparison on the icon sheet.
+const MARK_V0 = ['+++.++++....', '###.####....', '###.........', '###.++++....', '###.####....', '............', '+++.+++.+...', '###.##.#....', '###.#.#..#..', '###.#.......', '..........#.'];
+export const markV0 = () => {
+  let d = '';
+  MARK_V0.forEach((row, y) => [...row].forEach((c, x) => { if (c !== '.') d += `M${x} ${y}h1v1h-1z`; }));
   return `<svg viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="${d}"></path></svg>`;
 };
 
@@ -112,18 +119,18 @@ ${r}
 </header>`;
 }
 
-/** Legend bar under the map: TYPE / CLEAN switch + the legend of the current look. */
-export function legendBar({ look = 'cat' } = {}) {
+/** Legend bar under the map: TYPE / CLEAN switch + the legend of the current look, summed over `node` (the folder the map shows). */
+export function legendBar({ look = 'cat', node = ROOT } = {}) {
   let row;
   if (look === 'cat') {
-    const cats = CATS.map((c) => ({ ...c, v: sum((n) => n.cat === c.id) })).filter((c) => c.v > 0.05);
+    const cats = CATS.map((c) => ({ ...c, v: sum((n) => n.cat === c.id, node) })).filter((c) => c.v > node.size * 0.0002);
     const all = cats.reduce((a, c) => a + c.v, 0);
     // a segment narrower than ~96 px keeps its name and drops the size
     row = cats.map((c) => `<span style="flex:${c.v.toFixed(2)} 1 0;background:var(--dj-cat-${c.id})" title="${esc(c.name)} ${size(c.v)}"><b class="dj-name" style="font-weight:400">${SHORT[c.id]}</b>${(c.v / all) * 1290 >= 96 ? `<i>${size(c.v)}</i>` : ''}</span>`).join('');
   } else {
-    const auto = sum((n) => n.clean === 'auto'), ask = sum((n) => n.clean === 'ask'), lock = sum((n) => n.clean === 'lock');
-    const parts = [['auto', '一键能清', auto, 'background:var(--dj-clean-auto)'], ['ask', '要你定', ask, 'background:var(--dj-clean-ask)'], ['none', '不用动', USED - auto - ask - lock, 'background:var(--dj-clean-none)'], ['lock', '受保护', lock, '']];
-    row = parts.map(([k, name, v, bg]) => `<span${k === 'lock' ? ' class="dj-lock"' : ''} style="flex:${Math.max(v, 30).toFixed(2)} 1 0;${bg}"><b class="dj-name" style="font-weight:400">${name}</b><i>${size(v)}</i></span>`).join('');
+    const auto = sum((n) => n.clean === 'auto', node), ask = sum((n) => n.clean === 'ask', node), lock = sum((n) => n.clean === 'lock', node);
+    const parts = [['auto', '一键能清', auto, 'background:var(--dj-clean-auto)'], ['ask', '要你定', ask, 'background:var(--dj-clean-ask)'], ['none', '不用动', node.size - auto - ask - lock, 'background:var(--dj-clean-none)'], ['lock', '受保护', lock, '']];
+    row = parts.map(([k, name, v, bg]) => `<span${k === 'lock' ? ' class="dj-lock"' : ''} style="flex:${Math.max(v, node.size * 0.075).toFixed(2)} 1 0;${bg}"><b class="dj-name" style="font-weight:400">${name}</b><i>${size(v)}</i></span>`).join('');
   }
   return `<div class="dj-legend dj-legend--${look}">
 <div class="dj-look" role="group" aria-label="树图上色"><button type="button" class="pk-chip pk-chip--sm${look === 'cat' ? ' is-on' : ''}" aria-pressed="${look === 'cat'}">TYPE</button><button type="button" class="pk-chip pk-chip--sm${look === 'clean' ? ' is-on' : ''}" aria-pressed="${look === 'clean'}">CLEAN</button></div>
@@ -133,7 +140,7 @@ export function legendBar({ look = 'cat' } = {}) {
 
 /** The map on the DISK stage (774 high) + its legend bar. `o` goes to tm(): look, selected, attrs… */
 export function mapStage(node = ROOT, o = {}) {
-  return `<div class="dj-stage">${tm(node, W, MAP_H, { look: 'cat', ...o })}</div>${legendBar({ look: o.look ?? 'cat' })}`;
+  return `<div class="dj-stage">${tm(node, W, MAP_H, { look: 'cat', ...o })}</div>${legendBar({ look: o.look ?? 'cat', node })}`;
 }
 
 /** Left part of the strip for a selected node. `path` = full path; the last segment is emphasised. */

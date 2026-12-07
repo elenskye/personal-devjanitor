@@ -5,10 +5,15 @@
   "url": "https://claude.ai/artifact/X7vigj3imVNc5GcXmdyFWg",
   "peck": {
     "from": "visual-atelier schemes/peck 1.0.0",
-    "systemArtifact": "https://claude.ai/artifact/KpUihg5AHn6cw1ggNTx6s1"
+    "systemArtifact": "https://claude.ai/artifact/KpUihg5AHn6cw1ggNTx6s1",
+    "copiedAt": "2026-12-07T06:30:00Z"
   },
   "blobs": {
     "78d2bcada02f7cddb8089aaf7449aa53": "src/vendor/peck/fonts/fusion-pixel-12.woff2",
     "010d2970b7b94a39456033e0215bd93f": "src/vendor/peck/fonts/departure-mono.woff2"
+  },
+  "published": {
+    "version": "1796626164-d707",
+    "at": "2026-12-07T06:49:24Z"
   }
 }

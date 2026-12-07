@@ -43,4 +43,7 @@ for (const page of PAGES) {
   for (const [id, note] of Object.entries(page.notes ?? {})) index.notes[id] = { ...note, page: page.id };
 }
 index.launch = { view: 'canvas', page: PAGES[PAGES.length - 1].id };
+// the design system the boards link (ds/peck/… on the canvas = src/vendor/peck/… here)
+const cloud = JSON.parse(readFileSync(join(HERE, '..', 'cloud.json'), 'utf8'));
+index.designSystems = [{ title: 'Peck', namespace: 'peck', artifact: cloud.peck.systemArtifact, version: null, copiedAt: cloud.peck.copiedAt }];
 writeFileSync(indexPath, JSON.stringify(index, null, 2) + '\n');

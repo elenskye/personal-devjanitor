@@ -40,7 +40,7 @@ const RAW = d('C:', [
         g('压缩包', 12.4, 9, { cat: 'pack', clean: 'ask' }),
         g('视频', 9.7, 6, { cat: 'media' }),
         g('安装包', 8.3, 14, { cat: 'pack', clean: 'ask' }),
-        f('ubuntu-26.04-desktop-amd64.iso', 6.1, { cat: 'pack', clean: 'ask' }),
+        f('ubuntu-26.04-desktop-amd64.iso', 6.1, { cat: 'pack', clean: 'ask', modified: '2026-05-08' }),
         g('其他', 5.1, 30, { cat: 'doc' }),
       ]),
       g('Videos', 17.9, 16, { cat: 'media' }),
@@ -116,7 +116,7 @@ function finish(node, parent, path) {
   // a plausible "modified" stamp, days before 2026-12-07
   const days = node.clean === 'auto' ? Math.round(r() * 60) : Math.round(r() * r() * 900);
   const t = new Date(Date.UTC(2026, 11, 7) - days * 864e5);
-  node.modified = `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(t.getUTCDate()).padStart(2, '0')}`;
+  node.modified = node.modified ?? `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(t.getUTCDate()).padStart(2, '0')}`;
   return node;
 }
 

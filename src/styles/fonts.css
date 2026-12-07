@@ -1,0 +1,14 @@
+/* Fonts, all bundled (the app never fetches fonts).
+   - Fusion Pixel 12 / Departure Mono: declared by Peck's own tokens.css (src/vendor/peck/fonts/).
+   - Doto 900 / IBM Plex Sans 400·600: latin subsets from @fontsource 5.3.1, OFL texts beside them (src/vendor/fonts/).
+   - CJK falls back to Microsoft YaHei UI: the app runs on Windows, where Peck's first CJK choice (PingFang SC) doesn't exist.
+     Same overrides as the design canvas (design/src/lib/board.mjs FACE). */
+@font-face{font-family:"Doto";src:url("../vendor/fonts/doto-latin-900-normal.woff2") format("woff2");font-weight:900;font-style:normal;font-display:block}
+@font-face{font-family:"IBM Plex Sans";src:url("../vendor/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2");font-weight:400;font-style:normal;font-display:block}
+@font-face{font-family:"IBM Plex Sans";src:url("../vendor/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2");font-weight:600;font-style:normal;font-display:block}
+
+.dj{
+  --font-name:"Fusion Pixel 12","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;
+  --font-body:"IBM Plex Sans","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;
+  --font-code:"Departure Mono","Fusion Pixel 12","Microsoft YaHei UI","PingFang SC",monospace;
+}

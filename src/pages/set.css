@@ -1,0 +1,12 @@
+/* SET. Ported from design/src/r1/set.mjs (R1-Set); r1t-* there → dj-set-* here. Only LOOK and ABOUT exist in Phase 2;
+   they keep their design columns (LOOK under AGENT in the first, ABOUT under PRIVACY in the third) so later modules slot in. */
+.dj-set{position:absolute;inset:0;overflow:auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr);gap:16px;padding:16px;align-items:start}
+.dj-set-col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.dj-set .pk-mod-head{margin-bottom:4px}
+.dj-set-line{display:flex;align-items:center;gap:8px;min-width:0}
+.dj-set-hint{display:flex;align-items:center;gap:6px;margin:0;color:var(--color-text-3)}
+.dj-set-hint .pk-i{flex:none}
+.dj-set-opts{display:flex;flex-direction:column;gap:2px;margin:0 -10px}
+.dj-set-ver{display:flex;align-items:baseline;gap:12px}
+.dj-set-ver b{font:900 26px/26px var(--font-dots);color:var(--color-text)}
+.dj-set-ver .dj-code{color:var(--color-text-3)}

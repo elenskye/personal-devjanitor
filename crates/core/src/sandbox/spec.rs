@@ -1,0 +1,445 @@
+//! The invented C: drive: a port of the design's `design/src/lib/data.mjs` (same names, sizes in binary GB,
+//! categories, cleanability, and the same seeded PRNG), so the sandbox app shows what the design boards show.
+//!
+//! Kept as Rust (not an embedded data file) because the tree is small, the compiler checks it, and the
+//! derived values (pseudo files, file counts, dates) come from code that has to be ported anyway.
+//! When the tree changes here, bump `sandbox::SPEC_VERSION` so existing sandboxes are rebuilt.
+
+use serde::{Deserialize, Serialize};
+
+pub const GIB: f64 = (1u64 << 30) as f64;
+
+/// The design's "today": the dates of the invented files are counted back from it.
+pub const TODAY: (i32, u32, u32) = (2026, 12, 7);
+
+/// File category (what the treemap colours by).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Cat {
+    Sys,
+    App,
+    Dev,
+    Cache,
+    Media,
+    Doc,
+    Pack,
+    Other,
+}
+
+/// What DevJanitor can do with it: auto = one-click clean, ask = you decide, lock = protected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Clean {
+    Auto,
+    Ask,
+    Lock,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Dir,
+    File,
+}
+
+pub struct DriveSpec {
+    pub letter: &'static str,
+    pub label: &'static str,
+    pub fs: &'static str,
+    pub total_gb: f64,
+}
+
+pub const DISK: DriveSpec = DriveSpec { letter: "C:", label: "Windows", fs: "NTFS", total_gb: 476.0 };
+
+/// A resolved node of the invented drive.
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub name: String,
+    /// Windows path, e.g. `C:\Users\me`; the root is `C:`.
+    pub path: String,
+    pub kind: Kind,
+    /// Logical size in bytes (dirs: sum of children).
+    pub bytes: u64,
+    /// Logical number of files the UI shows (a "grain" folder stands for thousands of files but is
+    /// materialised as a few pseudo files).
+    pub files: u64,
+    pub cat: Cat,
+    pub clean: Option<Clean>,
+    /// `YYYY-MM-DD`.
+    pub modified: String,
+    /// Children are pseudo files `#0..#n` (the design's `grain`), not spelled out by name.
+    pub grain: bool,
+    /// Dirs: largest first (as the design sorts them); pseudo files in generation order.
+    pub children: Vec<Node>,
+}
+
+impl Node {
+    pub fn walk(&self, f: &mut impl FnMut(&Node)) {
+        f(self);
+        for c in &self.children {
+            c.walk(f);
+        }
+    }
+
+    /// Child by path segments below this node, e.g. `find(&["Users", "me"])`.
+    pub fn find(&self, segs: &[&str]) -> Option<&Node> {
+        segs.iter().try_fold(self, |n, s| n.children.iter().find(|c| c.name == *s))
+    }
+}
+
+/// The whole invented C: drive, resolved (deterministic).
+pub fn tree() -> Node {
+    finish(raw(), None)
+}
+
+// ---- raw tree (mirror of data.mjs RAW; keep it in step) ----------------------------------------------
+
+struct Raw {
+    name: &'static str,
+    body: Body,
+    cat: Option<Cat>,
+    clean: Option<Clean>,
+    modified: Option<&'static str>,
+}
+
+enum Body {
+    Dir(Vec<Raw>),
+    File(f64),
+    /// A folder we don't spell out: `gb` split into `n` pseudo files.
+    Grain(f64, u32),
+}
+
+fn d(name: &'static str, children: Vec<Raw>) -> Raw {
+    Raw { name, body: Body::Dir(children), cat: None, clean: None, modified: None }
+}
+fn f(name: &'static str, gb: f64) -> Raw {
+    Raw { name, body: Body::File(gb), cat: None, clean: None, modified: None }
+}
+fn g(name: &'static str, gb: f64, n: u32) -> Raw {
+    Raw { name, body: Body::Grain(gb, n), cat: None, clean: None, modified: None }
+}
+
+impl Raw {
+    fn cat(mut self, c: Cat) -> Self {
+        self.cat = Some(c);
+        self
+    }
+    fn clean(mut self, c: Clean) -> Self {
+        self.clean = Some(c);
+        self
+    }
+    fn modified(mut self, date: &'static str) -> Self {
+        self.modified = Some(date);
+        self
+    }
+}
+
+#[rustfmt::skip]
+fn raw() -> Raw {
+    use Cat::*;
+    use Clean::*;
+    d("C:", vec![
+        d("Users", vec![
+            d("me", vec![
+                d("AppData", vec![
+                    d("Local", vec![
+                        d("Docker", vec![d("wsl", vec![d("data", vec![f("ext4.vhdx", 38.6).cat(Dev).clean(Ask)])])]).cat(Dev),
+                        d("pnpm", vec![g("store", 11.2, 60).clean(Auto)]).cat(Cache),
+                        d("Packages", vec![d("Ubuntu", vec![f("ext4.vhdx", 7.1).cat(Dev).clean(Ask)]), g("其他", 2.7, 18)]).cat(App),
+                        g("npm-cache", 6.4, 40).cat(Cache).clean(Auto),
+                        g("Temp", 4.9, 50).cat(Cache).clean(Auto),
+                        d("Google", vec![d("Chrome", vec![g("User Data", 3.8, 24).clean(Auto)])]).cat(Cache),
+                        g("Programs", 3.1, 16).cat(App),
+                        g("JetBrains", 2.9, 14).cat(Cache).clean(Auto),
+                        d("Microsoft", vec![g("Edge", 2.4, 16).clean(Auto)]).cat(Cache),
+                        d("pip", vec![g("cache", 1.4, 12).clean(Auto)]).cat(Cache),
+                    ]),
+                    d("Roaming", vec![g("Code", 2.2, 12), g("Slack", 1.3, 8), g("discord", 1.1, 8), g("npm", 0.6, 6), g("其他", 4.4, 30)]).cat(App),
+                    g("LocalLow", 2.1, 12).cat(App),
+                ]),
+                d("Projects", vec![
+                    d("notes-sync", vec![g("target", 19.8, 70).cat(Dev).clean(Auto), g("src", 0.4, 10), g("其他", 1.5, 8)]),
+                    d("ml-playground", vec![g("data", 9.9, 14).cat(Doc), g(".venv", 7.6, 40).clean(Auto), g("其他", 0.9, 8)]),
+                    d("weather-cli", vec![g("node_modules", 4.9, 60).clean(Auto), g("dist", 0.4, 6).clean(Auto), g("其他", 1.0, 8)]),
+                    g("old-experiments", 4.5, 22).clean(Ask),
+                    d("pomelo-site", vec![g("node_modules", 2.8, 40).clean(Auto), g(".next", 0.7, 8).clean(Auto), g("其他", 0.4, 6)]),
+                ]).cat(Dev),
+                d("Downloads", vec![
+                    g("压缩包", 12.4, 9).cat(Pack).clean(Ask),
+                    g("视频", 9.7, 6).cat(Media),
+                    g("安装包", 8.3, 14).cat(Pack).clean(Ask),
+                    f("ubuntu-26.04-desktop-amd64.iso", 6.1).cat(Pack).clean(Ask).modified("2026-05-08"),
+                    g("其他", 5.1, 30).cat(Doc),
+                ]),
+                g("Videos", 17.9, 16).cat(Media),
+                g("Pictures", 18.4, 60).cat(Media),
+                g("Documents", 12.9, 50).cat(Doc),
+                d(".gradle", vec![g("caches", 5.2, 30).clean(Auto), g("其他", 0.7, 6)]).cat(Cache),
+                d(".cargo", vec![g("registry", 4.1, 30).clean(Auto), g("bin", 0.7, 6)]).cat(Cache),
+                g(".rustup", 3.6, 14).cat(Dev),
+                g(".nuget", 3.2, 20).cat(Cache).clean(Auto),
+                g(".vscode", 1.1, 10).cat(App),
+                g("Desktop", 0.9, 10).cat(Doc),
+            ]),
+            g("Public", 1.2, 8).cat(Doc),
+        ]),
+        d("Program Files", vec![
+            g("Microsoft Visual Studio", 14.9, 40),
+            g("JetBrains", 6.8, 24),
+            g("Games", 5.2, 10),
+            g("Microsoft Office", 4.1, 20),
+            g("Docker", 3.2, 12),
+            g("dotnet", 2.3, 14),
+            g("其他", 2.1, 20),
+        ]).cat(App).clean(Lock),
+        d("Windows", vec![
+            g("WinSxS", 11.8, 80).clean(Ask),
+            g("System32", 6.9, 60),
+            g("Installer", 4.2, 24),
+            d("SoftwareDistribution", vec![g("Download", 2.7, 16).cat(Cache).clean(Auto), g("其他", 0.2, 4)]),
+            g("SysWOW64", 1.4, 20),
+            g("assembly", 1.1, 10),
+            g("Temp", 0.8, 12).cat(Cache).clean(Auto),
+            g("Fonts", 0.6, 10),
+            g("其他", 1.7, 24),
+        ]).cat(Sys).clean(Lock),
+        f("pagefile.sys", 16.0).cat(Sys).clean(Lock),
+        f("hiberfil.sys", 12.7).cat(Sys).clean(Ask),
+        d("ProgramData", vec![g("Microsoft", 5.6, 30), g("Package Cache", 4.4, 20).cat(Cache).clean(Ask), g("Docker", 1.1, 6), g("其他", 1.2, 12)]).cat(App).clean(Lock),
+        d("Program Files (x86)", vec![g("Windows Kits", 4.9, 24), g("Microsoft", 3.1, 16), g("其他", 1.7, 14)]).cat(App).clean(Lock),
+        g("System Volume Information", 9.4, 5).cat(Sys).clean(Ask),
+        g("$Recycle.Bin", 3.1, 12).cat(Cache).clean(Auto),
+        g("NTFS 元数据", 1.9, 3).cat(Sys).clean(Lock),
+        f("swapfile.sys", 0.3).cat(Sys).clean(Lock),
+    ])
+}
+
+// ---- derivation (port of data.mjs `finish`; the order of PRNG draws must stay identical) --------------
+
+/// The design's seeded PRNG (mulberry32 seeded by a string hash), bit-for-bit.
+struct Rng(u32);
+
+impl Rng {
+    fn new(seed: &str) -> Rng {
+        // JS strings are UTF-16: length and charCodeAt count code units.
+        let units: Vec<u16> = seed.encode_utf16().collect();
+        let mut h: u32 = 1_779_033_703 ^ units.len() as u32;
+        for &c in &units {
+            h = (h ^ c as u32).wrapping_mul(3_432_918_353);
+            h = h.rotate_left(13);
+        }
+        Rng(h)
+    }
+
+    fn next(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x6d2b_79f5);
+        let a = self.0;
+        let mut t = (a ^ (a >> 15)).wrapping_mul(1 | a);
+        t = t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61 | t)) ^ t;
+        (t ^ (t >> 14)) as f64 / 4_294_967_296.0
+    }
+}
+
+struct Parent<'a> {
+    path: &'a str,
+    cat: Cat,
+    clean: Option<Clean>,
+}
+
+fn finish(raw: Raw, parent: Option<&Parent>) -> Node {
+    let path = match parent {
+        None => raw.name.to_string(),
+        Some(p) => format!("{}\\{}", p.path, raw.name),
+    };
+    let cat = raw.cat.or(parent.map(|p| p.cat)).unwrap_or(Cat::Other);
+    let clean = raw.clean.or(parent.and_then(|p| p.clean));
+    let mut r = Rng::new(&path);
+
+    let mut node = Node {
+        name: raw.name.to_string(),
+        path,
+        kind: Kind::Dir,
+        bytes: 0,
+        files: 0,
+        cat,
+        clean,
+        modified: String::new(),
+        grain: false,
+        children: Vec::new(),
+    };
+
+    match raw.body {
+        Body::Grain(gb, n) => {
+            // heavy-tailed size mix, as in the design
+            let ws: Vec<f64> = (0..n).map(|_| r.next().powf(2.6) + 0.02).collect();
+            let sum: f64 = ws.iter().sum();
+            node.grain = true;
+            node.children = ws
+                .iter()
+                .enumerate()
+                .map(|(i, w)| Node {
+                    name: format!("#{i}"),
+                    path: format!("{}\\#{i}", node.path),
+                    kind: Kind::File,
+                    bytes: (gb * w / sum * GIB).round() as u64,
+                    files: 1,
+                    cat,
+                    clean,
+                    modified: String::new(), // filled below (inherits the folder's)
+                    grain: false,
+                    children: Vec::new(),
+                })
+                .collect();
+            node.bytes = node.children.iter().map(|c| c.bytes).sum();
+            let k = match cat {
+                Cat::Media => 180.0,
+                Cat::Pack => 6.0,
+                _ => 5200.0,
+            };
+            node.files = ((gb * k * (0.6 + r.next() * 0.8)).round() as u64).max(3);
+        }
+        Body::File(gb) => {
+            node.kind = Kind::File;
+            node.bytes = (gb * GIB).round() as u64;
+            node.files = 1;
+        }
+        Body::Dir(children) => {
+            let me = Parent { path: &node.path, cat, clean };
+            let mut kids: Vec<Node> = children.into_iter().map(|c| finish(c, Some(&me))).collect();
+            kids.sort_by(|a, b| b.bytes.cmp(&a.bytes)); // stable, like Array.prototype.sort
+            node.bytes = kids.iter().map(|c| c.bytes).sum();
+            node.files = kids.iter().map(|c| c.files).sum();
+            node.children = kids;
+        }
+    }
+
+    let days = if clean == Some(Clean::Auto) {
+        (r.next() * 60.0).round()
+    } else {
+        (r.next() * r.next() * 900.0).round()
+    } as i64;
+    node.modified = raw.modified.map(str::to_string).unwrap_or_else(|| date_string(days_before_today(days)));
+    if node.grain {
+        for c in &mut node.children {
+            c.modified = node.modified.clone();
+        }
+    }
+    node
+}
+
+// ---- dates (no chrono: two small civil-calendar conversions, Howard Hinnant's algorithms) -------------
+
+/// Days since 1970-01-01 of a proleptic Gregorian date.
+pub fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y } as i64;
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = m as i64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+pub fn civil_from_days(z: i64) -> (i32, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    (y as i32, m, d)
+}
+
+fn days_before_today(days: i64) -> i64 {
+    days_from_civil(TODAY.0, TODAY.1, TODAY.2) - days
+}
+
+fn date_string(epoch_days: i64) -> String {
+    let (y, m, d) = civil_from_days(epoch_days);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// `YYYY-MM-DD` → days since 1970-01-01.
+pub fn parse_date(s: &str) -> Option<i64> {
+    let mut it = s.splitn(3, '-').map(str::parse::<u32>);
+    let (y, m, d) = (it.next()?.ok()?, it.next()?.ok()?, it.next()?.ok()?);
+    ((1..=12).contains(&m) && (1..=31).contains(&d)).then(|| days_from_civil(y as i32, m, d))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Reference values printed by node from design/src/lib/data.mjs.
+    #[test]
+    fn matches_the_design() {
+        let t = tree();
+        let used = t.bytes as f64 / GIB;
+        assert!((used - 397.9).abs() < 1e-6, "used {used}");
+
+        let store = t.find(&["Users", "me", "AppData", "Local", "pnpm", "store"]).unwrap();
+        assert!(store.grain);
+        assert_eq!(store.children.len(), 60);
+        let want = [0.08763796356625732, 0.632559018418054, 0.1537982309159713];
+        for (c, w) in store.children.iter().zip(want) {
+            assert_eq!(c.bytes, (w * GIB).round() as u64, "{}", c.path);
+        }
+        assert_eq!(store.files, 70070);
+        assert_eq!(store.modified, "2026-11-20");
+        assert_eq!(store.clean, Some(Clean::Auto));
+        assert_eq!(store.cat, Cat::Cache);
+
+        let winsxs = t.find(&["Windows", "WinSxS"]).unwrap();
+        assert_eq!(winsxs.files, 63898);
+        assert_eq!(winsxs.modified, "2026-08-08");
+        assert_eq!(winsxs.children[79].bytes, (0.09635091717579067 * GIB).round() as u64);
+
+        let iso = t.find(&["Users", "me", "Downloads", "ubuntu-26.04-desktop-amd64.iso"]).unwrap();
+        assert_eq!(iso.modified, "2026-05-08");
+        assert_eq!(iso.kind, Kind::File);
+
+        let (mut files, mut dirs) = (0, 0);
+        t.walk(&mut |n| match n.kind {
+            Kind::File => files += 1,
+            Kind::Dir if !n.grain => dirs += 1,
+            Kind::Dir => {}
+        });
+        assert_eq!((files, dirs), (1493, 29));
+    }
+
+    #[test]
+    fn deterministic_and_sorted() {
+        let (a, b) = (tree(), tree());
+        let mut pa = Vec::new();
+        a.walk(&mut |n| pa.push((n.path.clone(), n.bytes, n.modified.clone())));
+        let mut pb = Vec::new();
+        b.walk(&mut |n| pb.push((n.path.clone(), n.bytes, n.modified.clone())));
+        assert_eq!(pa, pb);
+        a.walk(&mut |n| {
+            if !n.grain {
+                assert!(n.children.windows(2).all(|w| w[0].bytes >= w[1].bytes), "{}", n.path);
+            }
+        });
+        assert_eq!(a.children[0].name, "Users");
+    }
+
+    #[test]
+    fn paths_are_windows_style() {
+        let t = tree();
+        assert_eq!(t.path, "C:");
+        assert_eq!(t.find(&["Users", "me"]).unwrap().path, r"C:\Users\me");
+    }
+
+    #[test]
+    fn calendar_roundtrip() {
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(civil_from_days(days_from_civil(2026, 12, 7)), (2026, 12, 7));
+        assert_eq!(civil_from_days(days_from_civil(2024, 2, 29) + 1), (2024, 3, 1));
+        assert_eq!(parse_date("2026-05-08"), Some(days_from_civil(2026, 5, 8)));
+        assert_eq!(parse_date("2026-13-08"), None);
+        assert_eq!(parse_date("nope"), None);
+    }
+}

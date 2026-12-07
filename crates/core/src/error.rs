@@ -1,0 +1,77 @@
+//! One error type for the core. The Tauri shell turns it into `{ code, message }` for the page:
+//! `code` is stable (the page may branch on it), `message` is for logs / a developer.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug)]
+pub enum Error {
+    /// A filesystem operation failed on `path`.
+    Io { path: PathBuf, source: std::io::Error },
+    Db(rusqlite::Error),
+    Json(serde_json::Error),
+    /// No place for the data directory (no `%LOCALAPPDATA%` / `$HOME`, and no `DEVJANITOR_DATA_DIR`).
+    NoDataDir,
+    /// `app.db` was written by a newer DevJanitor (its schema version is above what this build knows).
+    DbTooNew { found: u32, known: u32 },
+    /// A safety check refused the operation (e.g. the sandbox asked to touch a path outside itself).
+    Refused(String),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    pub fn io(path: impl AsRef<Path>, source: std::io::Error) -> Self {
+        Error::Io { path: path.as_ref().to_path_buf(), source }
+    }
+
+    /// Stable machine-readable code (camelCase, part of the page contract).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Error::Io { .. } => "io",
+            Error::Db(_) => "db",
+            Error::Json(_) => "json",
+            Error::NoDataDir => "noDataDir",
+            Error::DbTooNew { .. } => "dbTooNew",
+            Error::Refused(_) => "refused",
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Io { path, source } => write!(f, "{}: {source}", path.display()),
+            Error::Db(e) => write!(f, "database: {e}"),
+            Error::Json(e) => write!(f, "json: {e}"),
+            Error::NoDataDir => f.write_str("no data directory (set DEVJANITOR_DATA_DIR)"),
+            Error::DbTooNew { found, known } => {
+                write!(f, "app.db schema v{found} is newer than this build (v{known})")
+            }
+            Error::Refused(why) => write!(f, "refused: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Io { source, .. } => Some(source),
+            Error::Db(e) => Some(e),
+            Error::Json(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        Error::Db(e)
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(e: serde_json::Error) -> Self {
+        Error::Json(e)
+    }
+}

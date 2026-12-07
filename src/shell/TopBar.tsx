@@ -1,0 +1,103 @@
+// The top bar is the window's title bar (decorations: false). Ported from topBar() / winControls() in design/src/lib/shell.mjs.
+//
+// Dragging: Tauri's injected drag script (crates/tauri/src/window/scripts/drag.js) starts a drag on mousedown on an element
+// carrying data-tauri-drag-region and, on Windows, toggles maximise on a double-click (e.detail === 2 → internal_toggle_maximize).
+// A bare attribute only reacts when that element itself is the event target (2.11+ also skips clickable descendants;
+// older 2.x only looks at e.target), so it goes on every non-interactive surface: the bar, the brand (children have
+// pointer-events:none), the spacer. Buttons, chips and tabs carry no attribute and stay clickable.
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { api } from '../api';
+import type { Drive } from '../api/types';
+import { PAGES, type Page } from '../lib/nav';
+import { formatSize, litBlocks } from '../lib/size';
+import { Mark, WinIcon } from './icons';
+
+const DRAG = { 'data-tauri-drag-region': '' };
+
+function Meter({ on }: { on: number }) {
+  return (
+    <span className="dj-meter" aria-hidden="true">
+      {Array.from({ length: 12 }, (_, i) => <i key={i} className={i < on ? 'is-on' : undefined} />)}
+    </span>
+  );
+}
+
+function DriveChip({ d, on, onPick }: { d: Drive; on: boolean; onPick: () => void }) {
+  const free = d.totalBytes - d.usedBytes;
+  return (
+    <button type="button" className={`pk-chip dj-drive${on ? ' is-on' : ''}`} aria-pressed={on}
+      aria-label={`${d.letter} 已用 ${formatSize(d.usedBytes)}，剩 ${formatSize(free)}`} onClick={onPick}>
+      {d.letter}
+      <Meter on={litBlocks(d.usedBytes, d.totalBytes, 12)} />
+      {on && <span className="dj-code">{formatSize(free)}</span>}
+    </button>
+  );
+}
+
+export const tabId = (p: Page) => `dj-tab-${p}`;
+export const STAGE_ID = 'dj-stage';
+
+function Tabs({ page, go }: { page: Page; go: (p: Page) => void }) {
+  const refs = useRef<Partial<Record<Page, HTMLButtonElement | null>>>({});
+  const onKey = (e: KeyboardEvent) => {
+    const i = PAGES.indexOf(page);
+    const j = e.key === 'ArrowRight' ? (i + 1) % PAGES.length : e.key === 'ArrowLeft' ? (i - 1 + PAGES.length) % PAGES.length
+      : e.key === 'Home' ? 0 : e.key === 'End' ? PAGES.length - 1 : -1;
+    if (j < 0) return;
+    e.preventDefault();
+    go(PAGES[j]);
+    refs.current[PAGES[j]]?.focus();
+  };
+  return (
+    <div className="pk-seg pk-tabs dj-tabs" role="tablist" aria-label="页面" onKeyDown={onKey}>
+      {PAGES.map((p) => (
+        <button key={p} ref={(el) => { refs.current[p] = el; }} type="button" role="tab" id={tabId(p)}
+          aria-selected={p === page} aria-controls={STAGE_ID} tabIndex={p === page ? 0 : -1}
+          className={p === page ? 'is-on' : undefined} onClick={() => go(p)}>
+          {p.toUpperCase()}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function WinControls() {
+  const [max, setMax] = useState(false);
+  useEffect(() => {
+    let off: (() => void) | undefined, gone = false;
+    const sync = () => { api.win.isMaximized().then((m) => { if (!gone) setMax(m); }, () => {}); };
+    sync();
+    api.win.onResized(sync).then((u) => { if (gone) u(); else off = u; }, () => {});
+    return () => { gone = true; off?.(); };
+  }, []);
+  return (
+    <span className="dj-win">
+      <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="最小化" onClick={() => void api.win.minimize()}><WinIcon k="min" /></button>
+      <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label={max ? '还原' : '最大化'} onClick={() => void api.win.toggleMaximize()}><WinIcon k={max ? 'restore' : 'max'} /></button>
+      <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square dj-win-close" aria-label="关闭" onClick={() => void api.win.close()}><WinIcon k="close" /></button>
+    </span>
+  );
+}
+
+export interface TopBarProps {
+  page: Page;
+  go: (p: Page) => void;
+  drives: Drive[];
+  drive: string | null;
+  pickDrive: (id: string) => void;
+  /** Receives the element pages portal their right-end content into. */
+  rightRef: (el: HTMLElement | null) => void;
+}
+
+export function TopBar({ page, go, drives, drive, pickDrive, rightRef }: TopBarProps) {
+  return (
+    <header className="dj-top" {...DRAG}>
+      <span className="dj-brand" {...DRAG}><Mark /><b>DEVJANITOR</b></span>
+      {drives.map((d) => <DriveChip key={d.id} d={d} on={d.id === drive} onPick={() => pickDrive(d.id)} />)}
+      <Tabs page={page} go={go} />
+      <span className="dj-sp" {...DRAG} />
+      <span className="dj-slot" ref={rightRef} />
+      <WinControls />
+    </header>
+  );
+}

@@ -1,0 +1,23 @@
+/* DISK, first open (nothing scanned yet): the drive picker. Ported from design/src/r1/disk-first.mjs;
+   r1f-* there → dj-first-* here. Fluid: centred in the stage, 920 px wide at most. */
+.dj-first-wrap{position:absolute;left:50%;top:50%;width:min(920px,calc(100% - 32px));transform:translate(-50%,-56%)}
+.dj-first-mod{padding:var(--space-7) var(--space-10) var(--space-9)}
+.dj-first-drv{display:grid;grid-template-columns:16px 64px 132px minmax(0,1fr) 150px;align-items:center;column-gap:var(--space-8);width:100%;padding:var(--space-8) var(--space-6);margin:0;border:0;background:none;clip-path:var(--pk-clip2);text-align:left;font:inherit;color:var(--color-text);cursor:pointer}
+.dj-first-drv+.dj-first-drv{border-top:1px dotted var(--color-line-strong)}
+.dj-first-drv .pk-check{margin:0}
+.dj-first-l{font:900 var(--text-num)/1 var(--font-dots);letter-spacing:.04em;color:var(--color-text-3)}
+.dj-first-drv[aria-checked="true"] .dj-first-l{color:var(--color-text)}
+.dj-first-id{display:flex;flex-direction:column;gap:var(--space-2);min-width:0}
+.dj-first-id .dj-name{color:var(--color-text-2)}
+.dj-first-tags{display:flex;gap:var(--space-2)}
+.dj-first-tags .pk-tag{gap:var(--space-2)}
+.dj-first-m{display:grid;grid-template-columns:repeat(40,minmax(0,1fr));gap:3px}
+.dj-first-m i{display:block;height:26px;background:var(--color-block-off)}
+.dj-first-m i.is-on{background:var(--color-line-strong)}
+.dj-first-drv[aria-checked="true"] .dj-first-m i.is-on{background:var(--color-cyan-block);box-shadow:var(--shadow-glow-block)}
+.dj-first-num{display:flex;align-items:baseline;justify-content:flex-end;gap:var(--space-3);white-space:nowrap}
+.dj-first-num b{font:900 var(--text-count)/1 var(--font-dots);color:var(--color-text-2)}
+.dj-first-drv[aria-checked="true"] .dj-first-num b{color:var(--color-text)}
+.dj-first-num span{color:var(--color-text-3)}
+.dj-first-foot{display:flex;align-items:center;gap:var(--space-4);margin-top:var(--space-9);padding:0 var(--space-6)}
+.dj-first-hint{display:flex;align-items:center;gap:var(--space-3);font-size:var(--text-small);line-height:18px;color:var(--color-text-3)}

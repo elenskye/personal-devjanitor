@@ -1,0 +1,115 @@
+/* DevJanitor's own parts on top of Peck (class prefix dj-).
+   Ported from the design canvas: DJ_CSS in design/src/lib/dj.mjs (verbatim) and SHELL_CSS in design/src/lib/shell.mjs.
+   The design is a fixed 1440 × 900 frame with absolute positions; here the shell is a fluid column
+   (top bar 44 · stage fills · strip 52) for a resizable window (min 1100 × 700). Things that were positioned against
+   the frame (legend bar, floating panels) are positioned inside the stage instead. Class names and tokens are unchanged. */
+
+/* ---------- from dj.mjs DJ_CSS: category / clean colours, treemap ---------- */
+.dj{--dj-cat-sys:#2A3566;--dj-cat-app:#3F3A8A;--dj-cat-dev:#5B3FA0;--dj-cat-cache:#6E5A3A;--dj-cat-media:#8A3F7A;--dj-cat-doc:#3A5F8F;--dj-cat-pack:#8A5540;--dj-cat-other:#1B2346;--dj-on-cat:#E8ECFF;
+--dj-clean-auto:#1C6B47;--dj-clean-ask:#7A5722;--dj-clean-none:#172040;--dj-clean-lock:#0F1630;--dj-hatch:rgba(159,170,222,.20)}
+.dj[data-theme="light"]{--dj-cat-sys:#AEB9DA;--dj-cat-app:#C6C2F7;--dj-cat-dev:#DDB8F5;--dj-cat-cache:#E4D9BE;--dj-cat-media:#F0C4E4;--dj-cat-doc:#BFD8F3;--dj-cat-pack:#EACBBC;--dj-cat-other:#E7EBF8;--dj-on-cat:#0B1030;
+--dj-clean-auto:#BFE8D2;--dj-clean-ask:#F6DDB4;--dj-clean-none:#E7EBF8;--dj-clean-lock:#F5F7FD;--dj-hatch:rgba(78,86,122,.22)}
+.dj-tm{position:relative;overflow:hidden;background:var(--color-panel-2)}
+.dj-tm-b{position:absolute;overflow:hidden}
+.dj-tm-g{background:var(--color-panel)}
+.dj-tm-h{position:absolute;left:0;top:0;right:0;height:16px;padding:0 5px;display:flex;gap:8px;align-items:center;font:11px/16px var(--font-code);white-space:nowrap}
+.dj-tm-h b{font-weight:400;color:var(--color-text);overflow:hidden;text-overflow:ellipsis}
+.dj-tm-h i{font-style:normal;margin-left:auto;color:var(--color-text-3)}
+.dj-tm-l{position:absolute;left:5px;top:3px;right:4px;font:11px/14px var(--font-code);color:var(--dj-on-cat);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dj-tm-l i{display:block;font-style:normal;opacity:.78}
+.dj-tm--cat .dj-tm-leaf.dj-c-sys{background:var(--dj-cat-sys)}.dj-tm--cat .dj-tm-leaf.dj-c-app{background:var(--dj-cat-app)}.dj-tm--cat .dj-tm-leaf.dj-c-dev{background:var(--dj-cat-dev)}.dj-tm--cat .dj-tm-leaf.dj-c-cache{background:var(--dj-cat-cache)}
+.dj-tm--cat .dj-tm-leaf.dj-c-media{background:var(--dj-cat-media)}.dj-tm--cat .dj-tm-leaf.dj-c-doc{background:var(--dj-cat-doc)}.dj-tm--cat .dj-tm-leaf.dj-c-pack{background:var(--dj-cat-pack)}.dj-tm--cat .dj-tm-leaf.dj-c-other{background:var(--dj-cat-other)}
+.dj-tm--clean .dj-tm-leaf{background:var(--dj-clean-none)}
+.dj-tm--clean .dj-tm-leaf.dj-k-auto{background:var(--dj-clean-auto)}.dj-tm--clean .dj-tm-leaf.dj-k-ask{background:var(--dj-clean-ask)}
+.dj-tm--clean .dj-tm-leaf.dj-k-lock{background:repeating-linear-gradient(135deg,var(--dj-hatch) 0 1px,transparent 1px 4px),var(--dj-clean-lock)}
+.dj-tm--clean .dj-tm-l{color:var(--color-text)}
+.dj{--dj-led-sys:#8799F5;--dj-led-app:#A198FF;--dj-led-dev:#C08CFF;--dj-led-cache:#C9A86A;--dj-led-media:#E87CCB;--dj-led-doc:#6FB2F0;--dj-led-pack:#E8906E;--dj-led-other:#8E9BD0}
+.dj[data-theme="light"]{--dj-led-sys:#3A4AA8;--dj-led-app:#5548D0;--dj-led-dev:#8A45D8;--dj-led-cache:#8A6A1E;--dj-led-media:#B8389A;--dj-led-doc:#2B6FB8;--dj-led-pack:#B0502A;--dj-led-other:#8C95B8}
+.dj-tm--dots{background:var(--color-page)}
+.dj-tm--dots .dj-tm-g{background:transparent}
+.dj-tm--dots .dj-tm-leaf{background:radial-gradient(circle at 2px 2px,var(--led) 1.15px,transparent 1.6px) 0 0/4px 4px,var(--color-panel-2)}
+.dj-tm--dots .dj-c-sys{--led:var(--dj-led-sys)}.dj-tm--dots .dj-c-app{--led:var(--dj-led-app)}.dj-tm--dots .dj-c-dev{--led:var(--dj-led-dev)}.dj-tm--dots .dj-c-cache{--led:var(--dj-led-cache)}
+.dj-tm--dots .dj-c-media{--led:var(--dj-led-media)}.dj-tm--dots .dj-c-doc{--led:var(--dj-led-doc)}.dj-tm--dots .dj-c-pack{--led:var(--dj-led-pack)}.dj-tm--dots .dj-c-other{--led:var(--dj-led-other)}
+.dj-tm--dots .dj-tm-l{left:4px;top:4px;right:auto;max-width:calc(100% - 8px);padding:0 4px;background:var(--color-panel);color:var(--color-text)}
+.dj-tm--dots .dj-tm-h{background:var(--color-panel)}
+.dj-tm .is-sel{outline:2px solid var(--color-cyan-block);outline-offset:-2px;box-shadow:var(--shadow-glow-block);z-index:2}
+.dj-sw{display:inline-block;width:10px;height:10px;flex:none}
+
+/* ---------- page / root (design: board.mjs root + shell.mjs) ---------- */
+html,body,#root{height:100%;margin:0}
+html,body{background:var(--color-page);overflow:hidden}
+.dj{font-family:var(--font-body);color:var(--color-text);box-sizing:border-box;position:relative;overflow:hidden;
+  display:flex;flex-direction:column;width:100%;height:100%;min-width:1100px;min-height:700px}
+.dj *,.dj *:before,.dj *:after{box-sizing:border-box}
+.dj-name{font:400 12px/18px var(--font-name)}
+.dj-code{font:11px/18px var(--font-code)}
+.dj-dots{font-family:var(--font-dots);font-weight:900;letter-spacing:.06em}
+.dj-sp{flex:1}
+
+/* top bar (the window's title bar: drag region, see TopBar.tsx) */
+.dj-top{flex:none;position:relative;height:44px;display:flex;align-items:center;gap:var(--space-6);padding:0 var(--space-6) 0 var(--space-8);user-select:none;-webkit-user-select:none}
+.dj-brand{display:flex;align-items:center;gap:var(--space-4);color:var(--color-text);margin-right:var(--space-6)}
+.dj-brand>*{pointer-events:none} /* clicks land on the span itself, which carries data-tauri-drag-region */
+.dj-brand svg{display:block;width:14px;height:14px}
+.dj-brand b{font:900 14px/16px var(--font-dots);letter-spacing:.08em}
+.dj-drive{gap:var(--space-4)}
+.dj-meter{display:grid;grid-template-columns:repeat(12,4px);gap:2px}
+.dj-meter i{display:block;height:12px;background:var(--color-block-off)}
+.dj-drive.is-on .dj-meter i.is-on{background:var(--color-cyan-block);box-shadow:var(--shadow-glow-block)}
+.dj-drive:not(.is-on) .dj-meter i.is-on{background:var(--color-line-strong)}
+.dj-drive .dj-code{color:var(--color-text-3)}
+.dj-drive.is-on .dj-code{color:var(--color-text-2)}
+.dj-top .pk-tabs{margin-left:var(--space-8)}
+.dj-tabs em{font-style:normal;margin-left:2px;color:var(--color-warn)}
+.dj-meta{color:var(--color-text-3);white-space:nowrap}
+.dj-slot{display:contents}
+.dj-win{display:flex;gap:var(--space-1);margin-left:var(--space-3);padding-left:var(--space-5);border-left:1px dotted var(--color-line-strong)}
+.dj-win-close:hover{color:var(--color-bad)}
+
+/* stage: what a page has to itself */
+.dj-stage{flex:1;position:relative;min-height:0;min-width:0}
+
+/* legend bar under the map (DISK): bottom 30 px of the stage */
+.dj-legend{position:absolute;left:0;right:0;bottom:0;height:30px;display:flex;align-items:stretch;gap:1px;background:var(--color-panel)}
+.dj-look{display:flex;align-items:center;gap:var(--space-1);padding:0 var(--space-4) 0 var(--space-6)}
+.dj-legend-row{flex:1;display:flex;gap:1px;min-width:0;padding:1px 0 0}
+.dj-legend-row span{display:flex;align-items:center;gap:var(--space-3);min-width:0;padding:0 var(--space-3);overflow:hidden;white-space:nowrap;color:var(--dj-on-cat)}
+.dj-legend-row span i{font:11px/18px var(--font-code);font-style:normal;opacity:.78}
+.dj-legend--clean .dj-legend-row span{color:var(--color-text)}
+.dj-lock{background:repeating-linear-gradient(135deg,var(--dj-hatch) 0 1px,transparent 1px 4px),var(--dj-clean-lock)}
+
+/* floating panels: cut out of the map with a ring of page colour, so they read as lying on top in both themes */
+.dj-float{position:absolute;z-index:5;padding:4px;background:var(--color-page);clip-path:var(--pk-clip)}
+.dj-float>.pk-mod:not(.pk-mod--run):not(.pk-mod--wait):not(.pk-mod--err){--pk-edge:var(--color-line-strong)}
+.dj-float--tl{left:8px;top:8px}
+.dj-float--tr{right:8px;top:8px}
+.dj-tree{width:320px;padding:12px 10px 10px}
+.dj-tree .pk-mod-head{margin:0 4px 8px}
+.dj-ghead{display:grid;grid-template-columns:minmax(0,1fr) 58px 40px;gap:6px;padding:0 6px 4px 24px;margin-bottom:4px;border-bottom:1px dotted var(--color-line-strong)}
+.dj-ghead span{font:900 13px/16px var(--font-dots);letter-spacing:.06em;color:var(--color-text-3);text-align:right}
+.dj-ghead span:first-child{text-align:left}
+.dj-ghead .is-sort{color:var(--color-text)}
+.dj-tree .pk-row{grid-template-columns:12px minmax(0,1fr) 58px 40px}
+.dj-tree .pk-row>.dj-code{text-align:right;color:var(--color-text-2)}
+.dj-tree .pk-row>.dj-pc{color:var(--color-text-3)}
+.dj-tree .pk-row.is-on>.dj-code{color:var(--color-text)}
+.dj-tree .pk-row--dir .pk-row-name{color:var(--color-text-2)}
+.dj-tree .pk-row.is-on .pk-row-name{color:var(--color-text)}
+.dj-agent{width:384px}
+
+/* bottom strip: what is selected (page slot), then the prompt */
+.dj-strip{flex:none;position:relative;height:52px;display:flex;align-items:center;gap:var(--space-6);padding:0 12px 0 var(--space-8);background:var(--color-panel)}
+.dj-sel-ico{color:var(--color-cyan-text)}
+.dj-path{white-space:nowrap;color:var(--color-text-3);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dj-path b{font-weight:400;color:var(--color-text)}
+.dj-size{font:900 17px/17px var(--font-dots);color:var(--color-text);white-space:nowrap}
+.dj-share{color:var(--color-text-2);white-space:nowrap}
+.dj-acts{display:flex;gap:var(--space-2);margin-left:var(--space-3)}
+.dj-strip .pk-field{flex:none;width:392px;height:38px;margin-left:auto;gap:var(--space-4);padding-right:4px}
+.dj-strip .pk-field .pk-prompt{margin-right:0}
+.dj-strip .pk-field .dj-ph{flex:1;color:var(--color-text-3);font-size:13px;white-space:nowrap}
+.dj-strip .pk-field .pk-caret{margin:0 -4px 0 -2px}
+.dj-strip .pk-field--idle{background:var(--color-line-strong)}
+/* app only: the prompt is a real <input>; the cyan edge is focus, not a class */
+.dj-strip .pk-field:not(:focus-within){background:var(--color-line-strong)}
+.dj-strip .pk-field input{font-size:13px;height:20px;line-height:20px;caret-color:var(--color-cyan-block)}

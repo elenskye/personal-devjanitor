@@ -1,0 +1,36 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from './App';
+import { MOCK_SETTINGS_KEY } from './api/mock';
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+});
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); window.location.hash = ''; });
+
+describe('App (mock)', () => {
+  it('DISK picks drives; SCAN stays disabled until scanning exists', async () => {
+    render(<App />);
+    const c = await screen.findByRole('checkbox', { name: /^C: Windows/ });
+    const d = screen.getByRole('checkbox', { name: /^D: Data/ });
+    expect(c.getAttribute('aria-checked')).toBe('true');
+    expect(d.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(d);
+    fireEvent.click(c);
+    expect(d.getAttribute('aria-checked')).toBe('true');
+    expect(c.getAttribute('aria-checked')).toBe('false');
+    expect((screen.getByRole('button', { name: 'SCAN' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: '发送' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('SET → 浅色 redraws the root and persists through the api', async () => {
+    const { container } = render(<App />);
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '5', ctrlKey: true })); });
+    expect(container.querySelector('.dj')!.getAttribute('data-theme')).toBe('dark');
+    fireEvent.click(await screen.findByRole('radio', { name: '浅色' }));
+    expect(container.querySelector('.dj')!.getAttribute('data-theme')).toBe('light');
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(MOCK_SETTINGS_KEY) ?? '{}')).toEqual({ theme: 'light' }));
+    expect(localStorage.getItem('dj.theme')).toBe('light');
+    expect(await screen.findByText('MOCK')).toBeTruthy();
+  });
+});

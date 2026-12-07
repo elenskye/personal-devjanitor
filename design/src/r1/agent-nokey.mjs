@@ -11,7 +11,7 @@ import { ISO, OLD } from './agent-cards.mjs';
 
 const VHDX = find('Users', 'me', 'AppData', 'Local', 'Docker', 'wsl', 'data', 'ext4.vhdx');
 const CAP = 40, GAP = 28, CONV_W = 760;
-const Y1 = CAP, Y2 = Y1 + H + GAP + CAP, Y3 = Y2 + H + GAP + CAP, VAR_H = 170, BH = Y3 + VAR_H + 30;
+const Y1 = CAP, Y2 = Y1 + H + GAP + CAP, Y3 = Y2 + H + GAP + CAP, VAR_H = 120, BH = Y3 + VAR_H + 30;
 
 const css = AGENT_CSS + `
 .r1y-cap{position:absolute;left:30px;display:flex;align-items:center;gap:var(--space-6);height:${CAP}px;margin:0;font:900 14px/16px var(--font-dots);letter-spacing:.08em;color:var(--color-text-2)}
@@ -72,7 +72,7 @@ ${question('Docker 的虚拟磁盘能压缩吗', '14:09')}
 ${turn}
 </div>
 <div class="r1a-side">
-${mapModule({ pend: [VHDX.path], note: '说到的 1 项' })}
+${mapModule({ pend: [VHDX.path], note: '说到的 1 项', key: '说到的' })}
 ${cardsModule([{ icon: 'trash', name: '移到回收站', n: '2 项', size: size(ISO.size + OLD.size), tag: '<em class="pk-tag pk-tag--ok">DONE</em>' }])}
 </div>
 </div>
@@ -83,7 +83,7 @@ ${strip({ left: agentMeta(), ask: {} })}
 const vars = `<div class="r1y-vars">
 ${fail({ title: 'Key 不对或过期了', code: '401', what: '', act: '<a class="pk-btn pk-btn--danger" href="#set"><i class="pk-i pk-i--gear"></i>SET KEY</a>', raw: true })}
 ${fail({ title: 'DeepSeek 账户余额不够', code: '402', what: '', act: RETRY, raw: true })}
-${fail({ title: '请求太多，等一会儿', code: '429', what: '', act: '<span class="r1g-hint"><i class="pk-i pk-i--clock"></i>0:20</span>' + RETRY.replace('pk-btn--danger"', 'pk-btn--danger" disabled=""'), raw: true })}
+${fail({ title: '请求太多，等一会儿', code: '429', what: '', act: '<span class="r1g-hint"><i class="pk-i pk-i--clock"></i>0:20</span>' + RETRY.replace('pk-btn pk-btn--danger"', 'pk-btn" disabled=""'), raw: true })}
 </div>`;
 
 const body = `<p class="r1y-cap" style="top:0">1 · NO KEY<span>还没配 Key 时的 AGENT 页</span></p>

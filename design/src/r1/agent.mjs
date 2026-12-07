@@ -62,10 +62,10 @@ export const agentMeta = (who = '<i class="pk-dot pk-dot--api"></i>DEEPSEEK') =>
 <button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--plus"></i>NEW</button></span>`;
 
 /** The map module: whole C: coloured by what can be cleaned, the card's items outlined amber. */
-export const mapModule = ({ pend = PEND, note = `卡片碰到的 ${PEND.length} 项` } = {}) => `<section class="pk-mod r1a-map" aria-label="卡片碰到的地方">
+export const mapModule = ({ pend = PEND, note = `卡片碰到的 ${PEND.length} 项`, key = '卡片里的' } = {}) => `<section class="pk-mod r1a-map" aria-label="卡片碰到的地方">
 <p class="pk-mod-head"><span class="pk-mod-label">MAP</span><span class="pk-mod-note">${note}</span></p>
 ${tm(ROOT, MAP_W, MAP_H, { look: 'clean', head: 0, attrs: (n) => (pend.includes(n.path) ? ' data-pend=""' : '') })}
-<p class="r1a-key"><span>${sw('background:var(--dj-clean-auto)')}一键能清</span><span>${sw('background:var(--dj-clean-ask)')}要你定</span><span>${sw('', 'r1a-lock')}受保护</span><span>${sw('', 'r1a-pendsw')}卡片里的</span></p>
+<p class="r1a-key"><span>${sw('background:var(--dj-clean-auto)')}一键能清</span><span>${sw('background:var(--dj-clean-ask)')}要你定</span><span>${sw('', 'r1a-lock')}受保护</span><span>${sw('', 'r1a-pendsw')}${key}</span></p>
 </section>`;
 
 /** The list of this conversation's cards. rows: [{ icon, name, n, size, tag }] */

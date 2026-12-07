@@ -2,7 +2,7 @@
 import { board, esc } from '../lib/board.mjs';
 import { W, H, SHELL_CSS, topBar, strip } from '../lib/shell.mjs';
 import { size, USED, FREE, DISK } from '../lib/data.mjs';
-import { rail, cleanCss, groupHead, GROUPS, gsum } from './clean.mjs';
+import { rail, cleanCss, groupHead, itemRow, GROUPS, gsum } from './clean.mjs';
 
 const R = 'r1o';
 const MB = (v) => v / 1024;
@@ -23,12 +23,14 @@ const freed = ranSize - skipSize;
 const usedAfter = USED - freed, freeAfter = FREE + freed;
 
 // what one-click lists now (ready for the next run): defaults checked again
+// a group with something checked opens; the others stay shut
+const npm = pick(dlg, 'npm')[0];
 const NEXT = [
-  { g: proj, on: venv.size, total: gsum(proj) - pick(proj, 'target')[0].size },
-  { g: dlg, on: MB(12), total: MB(12) },
-  { g: app, on: 0, total: gsum(app) },
-  { g: sys, on: 0, total: gsum(sys) - pick(sys, '用户 Temp')[0].size },
-];
+  { g: proj, items: proj.items.filter((i) => i.item !== 'target') },
+  { g: dlg, items: [{ ...npm, size: MB(12), on: true }] },
+  { g: app, items: app.items },
+  { g: sys, items: sys.items.filter((i) => i.name !== '用户 Temp') },
+].map((n) => ({ ...n, on: n.items.filter((i) => i.on).reduce((a, i) => a + i.size, 0), total: n.items.reduce((a, i) => a + i.size, 0) }));
 const nextOn = NEXT.reduce((a, n) => a + n.on, 0);
 const nextAll = NEXT.reduce((a, n) => a + n.total, 0);
 
@@ -75,14 +77,15 @@ const css = SHELL_CSS + cleanCss(R) + `
 .r1o .r1o-skips-h{display:flex;align-items:baseline;gap:var(--space-4);margin-bottom:var(--space-3)}
 .r1o .r1o-skips-h b{font:900 13px/16px var(--font-dots);letter-spacing:.06em;color:var(--color-text-2)}
 .r1o .r1o-skips-h .dj-code{color:var(--color-text-3)}
-.r1o .r1o-skip{grid-template-columns:64px minmax(0,1fr) 120px 64px;gap:var(--space-6);height:28px;cursor:default}
+.r1o .r1o-skip{grid-template-columns:64px 320px minmax(0,1fr) 64px;gap:var(--space-6);height:28px;cursor:default}
 .r1o .r1o-skip .pk-tag{justify-self:start;gap:3px}
 .r1o .r1o-why{color:var(--color-text-3)}
 .r1o .r1o-sz{text-align:right;color:var(--color-text-2)}
 .r1o .r1o-fail{background:var(--color-bad-soft);color:var(--color-bad);box-shadow:inset 0 0 0 1px var(--color-bad-line)}
-.r1o .r1o-next{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-8);margin-top:var(--space-8)}
-.r1o .r1o-next .pk-mod{padding:var(--space-7) var(--space-9) var(--space-6)}
-.r1o .r1o-next .r1c-ghead{margin-bottom:0}
+.r1o .r1o-next{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-8);margin-top:var(--space-8);align-items:start}
+.r1o .r1o-col{display:flex;flex-direction:column;gap:var(--space-8)}
+.r1o .r1o-next .is-shut{padding-bottom:var(--space-7)}
+.r1o .r1o-next .is-shut .r1c-ghead{margin-bottom:0}
 `;
 
 const result = `<section class="pk-mod r1o-res" aria-label="清理结果">
@@ -101,7 +104,8 @@ const result = `<section class="pk-mod r1o-res" aria-label="清理结果">
 </div>
 </section>`;
 
-const next = `<div class="r1o-next">${NEXT.map((n) => `<section class="pk-mod" aria-label="${esc(n.g.name)}">${groupHead(n.g, n.on, n.total, { open: false })}</section>`).join('')}</div>`;
+const gmod = (n) => `<section class="pk-mod${n.on ? '' : ' is-shut'}" aria-label="${esc(n.g.name)}">${groupHead(n.g, n.on, n.total, { open: n.on > 0 })}${n.on ? `<div class="r1c-rows">${n.items.map(itemRow).join('')}</div>` : ''}</section>`;
+const next = `<div class="r1o-next"><div class="r1o-col">${gmod(NEXT[0])}</div><div class="r1o-col">${gmod(NEXT[1])}${gmod(NEXT[2])}${gmod(NEXT[3])}</div></div>`;
 
 const body = `${top}
 <div class="dj-stage">

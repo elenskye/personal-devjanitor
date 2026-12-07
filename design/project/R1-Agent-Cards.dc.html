@@ -180,7 +180,7 @@ body{margin:0}
 .r1g-label{margin:0 0 var(--space-4);font:900 13px/16px var(--font-dots);letter-spacing:.08em;color:var(--color-text-3)}
 </style>
 </helmet>
-<div class="pk pk-dots dj r1g" data-theme="{{theme}}" style="width:1760px;height:1340px">
+<div class="pk pk-dots dj r1g" data-theme="{{theme}}" style="width:1760px;height:1240px">
 <div class="r1g-sheet">
 <div class="r1g-top"><h1>AGENT CARDS</h1><p>每张是不同的时刻，各自最多一个青色主按钮；只有等你的卡片描琥珀边。宽 384，和浮着的 Agent 板一样。</p><span class="pk-who"><i class="pk-dot pk-dot--api"></i>DEEPSEEK</span></div>
 <div class="r1g-cols"><div class="r1g-col"><div class="r1g-spec"><p class="r1g-label">TRASH · WAITING</p><section class="pk-mod pk-mod--wait r1g-card" style="width:384px" aria-label="移到回收站">
@@ -210,7 +210,7 @@ body{margin:0}
 <div class="r1g-foot"><span class="r1g-hint"><i class="pk-i pk-i--undo"></i>回收站里能还原 · 清空后才腾出</span><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--out"></i>BIN</button></div>
 </section></div><div class="r1g-spec"><p class="r1g-label">TRASH · PARTLY FAILED</p><section class="pk-mod pk-mod--err r1g-card" style="width:384px" aria-label="移到回收站">
 
-<p class="r1g-head"><span class="r1g-ico r1g-ico--bad"><i class="pk-i pk-i--trash"></i></span><span class="r1g-title">移到回收站</span><span class="pk-state pk-state--err">1 / 2</span></p>
+<p class="r1g-head"><span class="r1g-ico r1g-ico--bad"><i class="pk-i pk-i--trash"></i></span><span class="r1g-title">移到回收站</span><span class="pk-state pk-state--err">1/2</span></p>
 <div class="r1g-items"><div class="r1g-item"><i class="pk-i pk-i--check" style="color:var(--color-ok)"></i><span style="min-width:0"><span class="r1g-path"><em>Downloads\</em>ubuntu-26.04-desktop-amd64.iso</span><span class="r1g-why r1g-why--ok">已移到回收站</span></span><span class="r1g-size">6.1 GB</span></div><div class="r1g-item"><i class="pk-i pk-i--x" style="color:var(--color-bad)"></i><span style="min-width:0"><span class="r1g-path"><em>Projects\</em>old-experiments</span><span class="r1g-why r1g-why--bad">cache.db 正被 python.exe 用着</span></span><span class="r1g-size">4.5 GB</span></div></div>
 <div class="r1g-foot"><span class="r1g-hint"><i class="pk-i pk-i--undo"></i>回收站里能还原</span><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost">SKIP</button><button type="button" class="pk-btn"><i class="pk-i pk-i--play"></i>RETRY</button></div>
 </section></div><div class="r1g-spec"><p class="r1g-label">ASK</p><section class="pk-mod pk-mod--wait pk-ask" style="width:384px" aria-label="Agent 问你"><span class="pk-card-edge" aria-hidden="true"><i></i><i></i><i></i><i></i></span><p class="pk-mod-head"><span class="pk-mod-label">ASK</span><span class="pk-who"><i class="pk-dot pk-dot--api"></i>DEEPSEEK</span><span class="pk-mod-count" style="margin-left:auto">1/1</span></p>
@@ -233,8 +233,8 @@ body{margin:0}
 <p class="r1g-head"><span class="r1g-ico r1g-ico--wait"><i class="pk-i pk-i--shield"></i></span><span class="r1g-title">跑一条命令</span><em class="pk-tag r1g-tagx"><i class="pk-i pk-i--shield"></i>ADMIN</em></p>
 <pre class="r1g-code"><b>›</b>Optimize-VHD -Path &quot;C:\Users\me\AppData\Local\Docker\wsl\data\ext4.vhdx&quot; -Mode Full</pre>
 <p class="r1g-what">压缩 Docker 的虚拟磁盘，把空出来的还给 C 盘。先退出 Docker。</p>
-<dl class="r1g-kv"><dt>腾出</dt><dd><b>12.3 GB</b></dd><dt>怎么跑</dt><dd>管理员 PowerShell 里粘贴</dd></dl>
-<div class="r1g-foot"><span class="r1g-hint"><i class="pk-i pk-i--shield"></i>要管理员，不在这里跑</span><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost">SKIP</button><button type="button" class="pk-btn pk-btn--primary"><i class="pk-i pk-i--file"></i>COPY</button></div>
+<dl class="r1g-kv"><dt>腾出</dt><dd><b>12.3 GB</b></dd></dl>
+<div class="r1g-foot"><span class="r1g-hint"><i class="pk-i pk-i--shield"></i>贴进管理员 PowerShell</span><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost">SKIP</button><button type="button" class="pk-btn pk-btn--primary"><i class="pk-i pk-i--file"></i>COPY</button></div>
 </section></div><div class="r1g-spec"><p class="r1g-label">COMMAND · RUNNING</p><section class="pk-mod pk-mod--run r1g-card" style="width:384px" aria-label="跑一条命令">
 
 <p class="r1g-head"><span class="r1g-ico r1g-ico--run"><i class="pk-i pk-i--term"></i></span><span class="r1g-title">跑一条命令</span><span class="r1g-time">0:14</span><span class="pk-state">RUN</span></p>
@@ -268,7 +268,7 @@ body{margin:0}
 </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["深色","浅色"],"default":"深色","section":"看"},"$preview":{"width":1760,"height":1340}}'>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["深色","浅色"],"default":"深色","section":"看"},"$preview":{"width":1760,"height":1240}}'>
 class Component extends DCLogic {
   renderVals() {
     return {

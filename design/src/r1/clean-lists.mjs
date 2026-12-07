@@ -27,13 +27,13 @@ const expand = (zh) => `<button type="button" class="pk-btn pk-btn--ghost pk-btn
 const bigRows = BIG.rows.map((r) => `<div class="pk-row r1l-r"><i class="pk-i pk-i--file pk-i--12"></i><span class="pk-row-name"><em>${esc(r.dir)}\\</em>${esc(r.name)}</span><span class="r1l-age${r.old ? ' is-old' : ''}">${r.old ? '<i class="pk-i pk-i--clock pk-i--12"></i>' : ''}<span class="dj-code">${r.age}</span></span><span class="dj-code r1l-sz">${size(r.size)}</span></div>`).join('');
 const packRows = PACKS.rows.map((r) => `<div class="pk-row r1l-r r1l-r--2"><i class="pk-i pk-i--file pk-i--12"></i><span class="pk-row-name">${r.dir ? `<em>${esc(r.dir)}\\</em>` : ''}${esc(r.name)}</span><span class="dj-code r1l-sz">${size(r.size)}</span></div>`).join('');
 const sysRows = SYSTEM.map((s) => s.size > 0
-  ? `<div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--${s.code ? 'file' : 'folder'} pk-i--12"></i><span class="r1l-sn">${s.code ? `<span class="dj-code">${esc(s.name)}</span>` : `<span class="dj-name">${esc(s.name)}</span>`}</span><span class="dj-code r1l-sz">${size(s.size)}</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1l-ask" aria-label="把 ${esc(s.name)} 交给 Agent"><i class="pk-i pk-i--chat"></i>ASK</button></div>`
+  ? `<div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--${s.code ? 'file' : 'folder'} pk-i--12"></i><span class="r1l-sn">${s.code ? `<span class="dj-code">${esc(s.name)}</span>` : `<span class="dj-name">${esc(s.name)}</span>`}</span><span class="dj-code r1l-sz">${size(s.size)}</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square r1l-ask" aria-label="把 ${esc(s.name)} 交给 Agent"><i class="pk-i pk-i--chat"></i></button></div>`
   : `<div class="pk-row r1l-r r1l-r--sys is-none"><i class="pk-i pk-i--file pk-i--12"></i><span class="r1l-sn"><span class="dj-code">${esc(s.name)}</span></span><span class="dj-code r1l-sz">—</span><span></span></div>`).join('');
 
 const css = SHELL_CSS + cleanCss(R) + `
 .r1l .r1l-grid{display:grid;grid-template-columns:minmax(0,1fr) 452px;gap:var(--space-8);height:100%}
 .r1l .r1l-side{display:flex;flex-direction:column;gap:var(--space-8);min-height:0}
-.r1l .r1l-dupes{height:100%}
+.r1l .r1l-dupes{height:100%;overflow:hidden}
 .r1l .r1l-head-n{display:flex;align-items:baseline;gap:var(--space-3);margin-left:auto}
 .r1l .r1l-head-n b{font:900 17px/17px var(--font-dots);color:var(--color-text)}
 .r1l .pk-mod-head .dj-name{color:var(--color-text-3)}
@@ -46,7 +46,7 @@ const css = SHELL_CSS + cleanCss(R) + `
 .r1l .r1l-each{color:var(--color-text-2)}
 .r1l .r1l-x{font:900 14px/16px var(--font-dots);letter-spacing:.06em;color:var(--color-text-2)}
 .r1l .r1l-free{color:var(--color-bad)}
-.r1l .r1l-copy{display:grid;grid-template-columns:16px minmax(0,1fr) 84px 64px;column-gap:var(--space-6);align-items:center;width:100%;height:28px;padding:0 var(--space-4) 0 var(--space-10);margin:0;border:0;background:none;clip-path:var(--pk-clip2);text-align:left;font:inherit;color:inherit;cursor:pointer}
+.r1l .r1l-copy{display:grid;grid-template-columns:16px minmax(0,1fr) 84px 64px;column-gap:var(--space-6);align-items:center;width:100%;height:30px;padding:0 var(--space-4) 0 var(--space-10);margin:0;border:0;background:none;clip-path:var(--pk-clip2);text-align:left;font:inherit;color:inherit;cursor:pointer}
 .r1l .r1l-copy .pk-check{margin-top:0}
 .r1l .r1l-dir{color:var(--color-text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .r1l .r1l-copy[aria-checked="true"] .r1l-dir{color:var(--color-text)}
@@ -59,9 +59,9 @@ const css = SHELL_CSS + cleanCss(R) + `
 /* side previews */
 .r1l .r1l-side .pk-mod{padding-bottom:var(--space-6)}
 .r1l .r1l-side .pk-mod-head{margin-bottom:var(--space-3)}
-.r1l .r1l-r{grid-template-columns:12px minmax(0,1fr) 72px 56px;cursor:default}
+.r1l .r1l-r{grid-template-columns:12px minmax(0,1fr) 72px 56px;height:28px;cursor:default}
 .r1l .r1l-r--2{grid-template-columns:12px minmax(0,1fr) 56px}
-.r1l .r1l-r--sys{grid-template-columns:12px minmax(0,1fr) 56px 58px;height:28px}
+.r1l .r1l-r--sys{grid-template-columns:12px minmax(0,1fr) 56px 26px;height:32px}
 .r1l .pk-row-name em{font-style:normal;color:var(--color-text-3)}
 .r1l .r1l-sz{text-align:right;color:var(--color-text);white-space:nowrap}
 .r1l .r1l-age{display:flex;align-items:center;justify-content:flex-end;gap:var(--space-2);color:var(--color-text-3);white-space:nowrap}

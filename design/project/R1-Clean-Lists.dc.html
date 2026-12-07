@@ -166,7 +166,7 @@ body{margin:0}
 
 .r1l .r1l-grid{display:grid;grid-template-columns:minmax(0,1fr) 452px;gap:var(--space-8);height:100%}
 .r1l .r1l-side{display:flex;flex-direction:column;gap:var(--space-8);min-height:0}
-.r1l .r1l-dupes{height:100%}
+.r1l .r1l-dupes{height:100%;overflow:hidden}
 .r1l .r1l-head-n{display:flex;align-items:baseline;gap:var(--space-3);margin-left:auto}
 .r1l .r1l-head-n b{font:900 17px/17px var(--font-dots);color:var(--color-text)}
 .r1l .pk-mod-head .dj-name{color:var(--color-text-3)}
@@ -179,7 +179,7 @@ body{margin:0}
 .r1l .r1l-each{color:var(--color-text-2)}
 .r1l .r1l-x{font:900 14px/16px var(--font-dots);letter-spacing:.06em;color:var(--color-text-2)}
 .r1l .r1l-free{color:var(--color-bad)}
-.r1l .r1l-copy{display:grid;grid-template-columns:16px minmax(0,1fr) 84px 64px;column-gap:var(--space-6);align-items:center;width:100%;height:28px;padding:0 var(--space-4) 0 var(--space-10);margin:0;border:0;background:none;clip-path:var(--pk-clip2);text-align:left;font:inherit;color:inherit;cursor:pointer}
+.r1l .r1l-copy{display:grid;grid-template-columns:16px minmax(0,1fr) 84px 64px;column-gap:var(--space-6);align-items:center;width:100%;height:30px;padding:0 var(--space-4) 0 var(--space-10);margin:0;border:0;background:none;clip-path:var(--pk-clip2);text-align:left;font:inherit;color:inherit;cursor:pointer}
 .r1l .r1l-copy .pk-check{margin-top:0}
 .r1l .r1l-dir{color:var(--color-text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .r1l .r1l-copy[aria-checked="true"] .r1l-dir{color:var(--color-text)}
@@ -192,9 +192,9 @@ body{margin:0}
 /* side previews */
 .r1l .r1l-side .pk-mod{padding-bottom:var(--space-6)}
 .r1l .r1l-side .pk-mod-head{margin-bottom:var(--space-3)}
-.r1l .r1l-r{grid-template-columns:12px minmax(0,1fr) 72px 56px;cursor:default}
+.r1l .r1l-r{grid-template-columns:12px minmax(0,1fr) 72px 56px;height:28px;cursor:default}
 .r1l .r1l-r--2{grid-template-columns:12px minmax(0,1fr) 56px}
-.r1l .r1l-r--sys{grid-template-columns:12px minmax(0,1fr) 56px 58px;height:28px}
+.r1l .r1l-r--sys{grid-template-columns:12px minmax(0,1fr) 56px 26px;height:32px}
 .r1l .pk-row-name em{font-style:normal;color:var(--color-text-3)}
 .r1l .r1l-sz{text-align:right;color:var(--color-text);white-space:nowrap}
 .r1l .r1l-age{display:flex;align-items:center;justify-content:flex-end;gap:var(--space-2);color:var(--color-text-3);white-space:nowrap}
@@ -259,7 +259,7 @@ body{margin:0}
 </section>
 <section class="pk-mod" aria-label="系统占用">
 <p class="pk-mod-head"><span class="pk-mod-label">SYSTEM</span><span class="dj-name">系统占用</span><span class="pk-mod-note"></span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="展开系统占用"><i class="pk-i pk-i--expand"></i></button></p>
-<div class="pk-tree"><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1l-sn"><span class="dj-name">Docker 虚拟磁盘</span></span><span class="dj-code r1l-sz">38.6 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1l-ask" aria-label="把 Docker 虚拟磁盘 交给 Agent"><i class="pk-i pk-i--chat"></i>ASK</button></div><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--file pk-i--12"></i><span class="r1l-sn"><span class="dj-code">pagefile.sys</span></span><span class="dj-code r1l-sz">16.0 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1l-ask" aria-label="把 pagefile.sys 交给 Agent"><i class="pk-i pk-i--chat"></i>ASK</button></div><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--file pk-i--12"></i><span class="r1l-sn"><span class="dj-code">hiberfil.sys</span></span><span class="dj-code r1l-sz">12.7 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1l-ask" aria-label="把 hiberfil.sys 交给 Agent"><i class="pk-i pk-i--chat"></i>ASK</button></div><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--file pk-i--12"></i><span class="r1l-sn"><span class="dj-code">WinSxS</span></span><span class="dj-code r1l-sz">11.8 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1l-ask" aria-label="把 WinSxS 交给 Agent"><i class="pk-i pk-i--chat"></i>ASK</button></div><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1l-sn"><span class="dj-name">还原点</span></span><span class="dj-code r1l-sz">9.4 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1l-ask" aria-label="把 还原点 交给 Agent"><i class="pk-i pk-i--chat"></i>ASK</button></div><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1l-sn"><span class="dj-name">WSL 虚拟磁盘</span></span><span class="dj-code r1l-sz">7.1 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1l-ask" aria-label="把 WSL 虚拟磁盘 交给 Agent"><i class="pk-i pk-i--chat"></i>ASK</button></div><div class="pk-row r1l-r r1l-r--sys is-none"><i class="pk-i pk-i--file pk-i--12"></i><span class="r1l-sn"><span class="dj-code">Windows.old</span></span><span class="dj-code r1l-sz">—</span><span></span></div></div>
+<div class="pk-tree"><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1l-sn"><span class="dj-name">Docker 虚拟磁盘</span></span><span class="dj-code r1l-sz">38.6 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square r1l-ask" aria-label="把 Docker 虚拟磁盘 交给 Agent"><i class="pk-i pk-i--chat"></i></button></div><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--file pk-i--12"></i><span class="r1l-sn"><span class="dj-code">pagefile.sys</span></span><span class="dj-code r1l-sz">16.0 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square r1l-ask" aria-label="把 pagefile.sys 交给 Agent"><i class="pk-i pk-i--chat"></i></button></div><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--file pk-i--12"></i><span class="r1l-sn"><span class="dj-code">hiberfil.sys</span></span><span class="dj-code r1l-sz">12.7 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square r1l-ask" aria-label="把 hiberfil.sys 交给 Agent"><i class="pk-i pk-i--chat"></i></button></div><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--file pk-i--12"></i><span class="r1l-sn"><span class="dj-code">WinSxS</span></span><span class="dj-code r1l-sz">11.8 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square r1l-ask" aria-label="把 WinSxS 交给 Agent"><i class="pk-i pk-i--chat"></i></button></div><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1l-sn"><span class="dj-name">还原点</span></span><span class="dj-code r1l-sz">9.4 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square r1l-ask" aria-label="把 还原点 交给 Agent"><i class="pk-i pk-i--chat"></i></button></div><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1l-sn"><span class="dj-name">WSL 虚拟磁盘</span></span><span class="dj-code r1l-sz">7.1 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square r1l-ask" aria-label="把 WSL 虚拟磁盘 交给 Agent"><i class="pk-i pk-i--chat"></i></button></div><div class="pk-row r1l-r r1l-r--sys is-none"><i class="pk-i pk-i--file pk-i--12"></i><span class="r1l-sn"><span class="dj-code">Windows.old</span></span><span class="dj-code r1l-sz">—</span><span></span></div></div>
 </section>
 </div>
 </div></div>

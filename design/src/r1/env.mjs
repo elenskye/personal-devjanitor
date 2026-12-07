@@ -124,7 +124,7 @@ const MAX = Math.max(...ALL.map((t) => bodyOf(t) + cacheOf(t)));
 const px = (gb) => Math.max(1, Math.round((gb / MAX) * BAR));
 
 /** C:\Users\me → ~, then fold the middle so it fits `max` characters. */
-export function short(p, max = 30) {
+export function short(p, max = 23) {
   let s = p.startsWith(ME) ? '~' + p.slice(ME.length) : p;
   if (s.length <= max) return s;
   const parts = s.split('\\');
@@ -135,8 +135,7 @@ export function short(p, max = 30) {
     if (head.length + 2 + next.length > max) break;
     tail = next;
   }
-  s = `${head}\\…\\${tail}`;
-  return s.length <= max + 6 ? s : s.slice(0, max) + '…';
+  return `${head}\\…\\${tail}`;
 }
 
 const bar = (b, c) => `<span class="r1v-bar" aria-hidden="true"><i class="r1v-b" style="width:${px(b)}px"></i>${c > 0 ? `<i class="r1v-k" style="width:${px(c)}px"></i>` : ''}</span>`;
@@ -145,7 +144,7 @@ function tool(t, sel) {
   const b = bodyOf(t), c = cacheOf(t);
   return `<div class="r1v-tool">
 <p class="r1v-head"><span class="r1v-name">${esc(t.name)}</span>${t.note ? `<span class="r1v-note"><i class="pk-i pk-i--bang pk-i--12"></i>${esc(t.note)}</span>` : '<span></span>'}${bar(b, c)}<span class="r1v-tot dj-code">${size(b + c)}</span></p>
-<div class="pk-tree">${t.v.map((x) => `<button type="button" class="pk-row r1v-v${x.def ? ' is-def' : ''}${x.path === sel ? ' is-on' : ''}" title="${esc(x.path)}"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">${esc(x.v)}</span>${x.def ? '<em class="pk-tag r1v-def">DEFAULT</em>' : x.old ? '<em class="pk-tag r1v-old">OLD</em>' : '<span></span>'}<span class="dj-code r1v-path">${esc(short(x.path))}</span><span class="dj-code r1v-sz">${size(x.size)}</span></button>`).join('')}</div>
+<div class="pk-tree">${t.v.map((x) => `<button type="button" class="pk-row r1v-v${x.def ? ' is-def' : ''}${x.path === sel ? ' is-on' : ''}" title="${esc(x.path)}"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">${esc(x.v)}</span>${x.def && t.v.length > 1 ? '<em class="pk-tag r1v-def">DEFAULT</em>' : x.old ? '<em class="pk-tag r1v-old">OLD</em>' : '<span></span>'}<span class="dj-code r1v-path">${esc(short(x.path))}</span><span class="dj-code r1v-sz">${size(x.size)}</span></button>`).join('')}</div>
 ${t.c.length ? `<p class="r1v-cs">${t.c.map((x) => `<button type="button" class="r1v-c${x.path === sel ? ' is-on' : ''}" title="${esc(x.path)}"><i class="r1v-sw r1v-sw--k" aria-hidden="true"></i><span>${esc(x.name)}</span><b>${size(x.size)}</b></button>`).join('')}</p>` : ''}
 </div>`;
 }
@@ -202,19 +201,18 @@ export const ENV_CSS = SHELL_CSS + `
 .r1v-sw--b{background:var(--dj-cat-dev)}
 .r1v-sw--k{background:var(--dj-cat-cache)}
 .r1v-sw--q{background:repeating-linear-gradient(135deg,var(--dj-hatch) 0 1px,transparent 1px 4px),var(--dj-cat-other);box-shadow:inset 0 0 0 1px var(--color-line-strong)}
-.r1v-grid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr 1fr;grid-template-rows:auto 1fr;gap:12px}
+.r1v-grid{flex:1;min-height:0;display:grid;align-items:start;grid-template-columns:1fr 1fr 1fr;grid-template-rows:auto 1fr;gap:12px}
 .r1v-mod--lang{grid-column:1 / 3;grid-row:1}
 .r1v-mod--pkg{grid-column:1;grid-row:2}
 .r1v-mod--unk{grid-column:2;grid-row:2}
 .r1v-col3{grid-column:3;grid-row:1 / 3;display:flex;flex-direction:column;gap:12px;min-width:0}
 .r1v-col3 .r1v-mod--build{flex:none}
-.r1v-col3 .r1v-mod--vm{flex:1}
 .r1v-mod{padding:12px 16px 12px}
 .r1v-mod .pk-mod-head{margin-bottom:6px}
 .r1v-mtot{color:var(--color-text-3)}
 .r1v-split{display:grid;grid-template-columns:1fr 1fr;gap:28px}
 .r1v-split>div{min-width:0}
-.r1v-tool{padding:6px 0 7px}
+.r1v-tool{padding:7px 0 8px}
 .r1v-tool+.r1v-tool{border-top:1px dotted var(--color-line-strong)}
 .r1v-head{display:grid;grid-template-columns:auto minmax(0,1fr) ${BAR}px 52px;align-items:center;gap:var(--space-5);height:24px;margin:0;padding:0 6px}
 .r1v-name{font:400 12px/18px var(--font-name);color:var(--color-text);white-space:nowrap}
@@ -226,7 +224,7 @@ export const ENV_CSS = SHELL_CSS + `
 .r1v-k{background:var(--dj-cat-cache)}
 .r1v-q{background:repeating-linear-gradient(135deg,var(--dj-hatch) 0 1px,transparent 1px 4px),var(--dj-cat-other);box-shadow:inset 0 0 0 1px var(--color-line-strong)}
 .r1v-tot{text-align:right;color:var(--color-text)}
-.r1v-mod .pk-row.r1v-v{grid-template-columns:8px 104px 66px minmax(0,1fr) 52px;gap:var(--space-4);height:22px}
+.r1v-mod .pk-row.r1v-v{grid-template-columns:8px 104px 66px minmax(0,1fr) 52px;gap:var(--space-4);height:23px}
 .r1v-v .pk-row-name{color:var(--color-text-2)}
 .r1v-v.is-def .pk-row-name{color:var(--color-text)}
 .r1v-v .r1v-path{color:var(--color-text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -240,7 +238,7 @@ export const ENV_CSS = SHELL_CSS + `
 .r1v-c b{font-weight:400;color:var(--color-text-2)}
 .r1v-c:hover{background:var(--color-raised)}
 .r1v-c.is-on{background:var(--color-cyan-soft)}
-.r1v-mod .pk-row.r1v-u{grid-template-columns:12px minmax(0,1fr) auto ${BAR}px 52px auto;gap:var(--space-5);height:30px;cursor:default}
+.r1v-mod .pk-row.r1v-u{grid-template-columns:12px auto minmax(0,1fr) ${BAR}px 52px auto;gap:var(--space-5);height:30px;cursor:default}
 .r1v-u .r1v-date{color:var(--color-text-3)}
 .r1v-u .pk-btn{margin-left:var(--space-2)}
 `;

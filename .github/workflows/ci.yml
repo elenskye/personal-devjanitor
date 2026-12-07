@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# A newer run on the same ref makes the older one pointless.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    # Default shell on the runner is PowerShell; steps that need POSIX behaviour say `shell: bash` (Git Bash).
+    steps:
+      - uses: actions/checkout@v4
+
+      # pnpm version comes from package.json "packageManager".
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      # Cargo workspace is at the repo root -> target/ is at the root too.
+      - uses: Swatinem/rust-cache@v2
+
+      - run: pnpm install --frozen-lockfile
+
+      # Fail fast: cheap checks first, installer last.
+      - name: Web checks (type-check + unit tests)
+        run: pnpm check
+      # The Tauri crate embeds dist/ at compile time, so clippy and tests need it built first.
+      - name: Web build
+        run: pnpm build
+
+      - name: Rust fmt
+        run: cargo fmt --all -- --check
+      - name: Rust clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Rust tests
+        run: cargo test --workspace
+
+      # Icons are generated; committed copies must match. .gitattributes marks png/ico binary, so no EOL conversion.
+      - name: Icons are up to date
+        shell: bash
+        run: |
+          node scripts/icon.mjs
+          git diff --exit-code --stat src-tauri/icons
+
+      # Unsigned: no TAURI_SIGNING_PRIVATE_KEY is set, which is fine as long as bundle.createUpdaterArtifacts is off.
+      - name: Build installer (NSIS)
+        run: pnpm tauri build
+
+      - name: Installer size
+        shell: bash
+        run: ls -l target/release/bundle/nsis/*.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DevJanitor-setup
+          path: target/release/bundle/nsis/*.exe
+          retention-days: 14
+          if-no-files-found: error

@@ -9,12 +9,14 @@
 # Dependencies & build output
 node_modules/
 dist/
+/target/
 src-tauri/target/
 src-tauri/gen/schemas/
 *.tsbuildinfo
 
 # Design canvas scratch (screenshots, local previews)
 design/**/.shots/
+/.shots/
 
 # Env & local config, keys
 .env

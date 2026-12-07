@@ -1,0 +1,34 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-07T06:38:57Z"
+  },
+  "title": "DevJanitor Explore",
+  "launch": {
+    "view": "canvas",
+    "page": "ex1"
+  },
+  "pages": [
+    {
+      "id": "ex1",
+      "name": "EX1：主界面方向、树图画法、图标"
+    }
+  ],
+  "boards": {
+    "X1-Treemap.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1760,
+      "h": 980,
+      "title": "树图画法 · T1 类别、T2 能不能清、T3 点阵",
+      "page": "ex1",
+      "radius": 12
+    }
+  },
+  "order": [
+    "X1-Treemap.dc.html"
+  ],
+  "notes": {},
+  "designSystems": []
+}

@@ -13,7 +13,7 @@ const DOCKER = 12.3; // what `docker system df` says is reclaimable inside ext4.
 const PEND = [ISO.path, OLD.path];
 const months = (ymd) => { const [y, m] = ymd.split('-').map(Number); return (2026 - y) * 12 + (12 - m); };
 
-const CONV_W = 760, SIDE_X = 30 + CONV_W + 32, SIDE_W = W - SIDE_X - 30, MAP_W = SIDE_W - 36, MAP_H = 440;
+const CONV_W = 760, SIDE_X = 30 + CONV_W + 32, SIDE_W = W - SIDE_X - 30, MAP_W = SIDE_W - 36, MAP_H = 540;
 
 export const AGENT_CSS = SHELL_CSS + CARD_CSS + `
 .r1a-conv{position:absolute;left:30px;top:22px;width:${CONV_W}px;display:flex;flex-direction:column;gap:var(--space-8)}
@@ -64,7 +64,7 @@ export const agentMeta = (who = '<i class="pk-dot pk-dot--api"></i>DEEPSEEK') =>
 /** The map module: whole C: coloured by what can be cleaned, the card's items outlined amber. */
 export const mapModule = ({ pend = PEND, note = `卡片碰到的 ${PEND.length} 项` } = {}) => `<section class="pk-mod r1a-map" aria-label="卡片碰到的地方">
 <p class="pk-mod-head"><span class="pk-mod-label">MAP</span><span class="pk-mod-note">${note}</span></p>
-${tm(ROOT, MAP_W, MAP_H, { look: 'clean', head: 0, maxDepth: 4, attrs: (n) => (pend.includes(n.path) ? ' data-pend=""' : '') })}
+${tm(ROOT, MAP_W, MAP_H, { look: 'clean', head: 0, attrs: (n) => (pend.includes(n.path) ? ' data-pend=""' : '') })}
 <p class="r1a-key"><span>${sw('background:var(--dj-clean-auto)')}一键能清</span><span>${sw('background:var(--dj-clean-ask)')}要你定</span><span>${sw('', 'r1a-lock')}受保护</span><span>${sw('', 'r1a-pendsw')}卡片里的</span></p>
 </section>`;
 
@@ -87,11 +87,11 @@ ${step('看了 <code>Downloads</code>', '0:02', `安装包和压缩包 ${size(pa
 ${step('看了 <code>Projects\\old-experiments</code>', '0:02', `${months(OLD.modified)} 个月没动，里面没有 .git`)}
 ${step('跑了 <code>docker system df</code>', '0:04', `镜像和构建缓存里约 ${size(DOCKER)} 能回收`)}
 </ol>
-<p class="r1a-big"><b>约 ${size(total)}</b><span class="dj-name">能腾出</span></p>
+<p class="r1a-big"><span class="dj-name">约</span><b>${size(total)}</b><span class="dj-name">能腾出</span></p>
 <div class="r1a-parts">
 <span class="dj-name">${sw('background:var(--dj-clean-auto)')}缓存和构建产物</span><b>${size(auto)}</b><span><a class="pk-btn pk-btn--ghost pk-btn--sm" href="#clean"><i class="pk-i pk-i--out"></i>CLEAN</a></span>
-<span class="dj-name">${sw('background:var(--dj-clean-ask)')}两样像是用不上了</span><b>${size(ISO.size + OLD.size)}</b><span class="r1a-note"><i class="pk-i pk-i--triD"></i>下面的卡片</span>
-<span class="dj-name">${sw('background:var(--dj-cat-dev)')}Docker 的虚拟磁盘里</span><b>${size(DOCKER)}</b><span class="r1a-note">要跑命令，说一声</span>
+<span class="dj-name">${sw('background:var(--dj-clean-ask)', 'r1a-pendsw')}两样像是用不上了</span><b>${size(ISO.size + OLD.size)}</b><span class="r1a-note"><i class="pk-i pk-i--triD"></i>下面的卡片</span>
+<span class="dj-name">${sw('background:var(--dj-clean-ask)')}Docker 的虚拟磁盘里</span><b>${size(DOCKER)}</b><span class="r1a-note">要跑命令，说一声</span>
 </div>
 </section>`;
 

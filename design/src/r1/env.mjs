@@ -70,7 +70,7 @@ export const GROUPS = [
   { id: 'build', label: 'BUILD', tools: [
     { name: 'Visual Studio', note: '装了两套', v: [
       { v: 'Community 2026', def: true, path: 'C:\\Program Files\\Microsoft Visual Studio\\18\\Community', size: 10.6 },
-      { v: 'BuildTools 2022', path: 'C:\\Program Files\\Microsoft Visual Studio\\2022\\BuildTools', size: at('Program Files', 'Microsoft Visual Studio') - 10.6 },
+      { v: 'Build Tools 2022', path: 'C:\\Program Files\\Microsoft Visual Studio\\2022\\BuildTools', size: at('Program Files', 'Microsoft Visual Studio') - 10.6 },
       { v: 'SDK 10.0.26100', path: 'C:\\Program Files (x86)\\Windows Kits\\10', size: at('Program Files (x86)', 'Windows Kits') },
     ], c: [
       { name: 'Package Cache', path: 'C:\\ProgramData\\Package Cache', size: at('ProgramData', 'Package Cache') },
@@ -124,7 +124,7 @@ const MAX = Math.max(...ALL.map((t) => bodyOf(t) + cacheOf(t)));
 const px = (gb) => Math.max(1, Math.round((gb / MAX) * BAR));
 
 /** C:\Users\me → ~, then fold the middle so it fits `max` characters. */
-export function short(p, max = 23) {
+export function short(p, max = 21) {
   let s = p.startsWith(ME) ? '~' + p.slice(ME.length) : p;
   if (s.length <= max) return s;
   const parts = s.split('\\');
@@ -223,8 +223,11 @@ export const ENV_CSS = SHELL_CSS + `
 .r1v-b{background:var(--dj-cat-dev)}
 .r1v-k{background:var(--dj-cat-cache)}
 .r1v-q{background:repeating-linear-gradient(135deg,var(--dj-hatch) 0 1px,transparent 1px 4px),var(--dj-cat-other);box-shadow:inset 0 0 0 1px var(--color-line-strong)}
+.dj[data-theme="light"] .r1v-b,.dj[data-theme="light"] .r1v-sw--b{background:var(--dj-led-dev)}
+.dj[data-theme="light"] .r1v-k,.dj[data-theme="light"] .r1v-sw--k{background:var(--dj-led-cache)}
+.r1v-u .r1v-bar{background:none}
 .r1v-tot{text-align:right;color:var(--color-text)}
-.r1v-mod .pk-row.r1v-v{grid-template-columns:8px 104px 66px minmax(0,1fr) 52px;gap:var(--space-4);height:23px}
+.r1v-mod .pk-row.r1v-v{grid-template-columns:8px 112px 62px minmax(0,1fr) 50px;gap:var(--space-4);height:23px}
 .r1v-v .pk-row-name{color:var(--color-text-2)}
 .r1v-v.is-def .pk-row-name{color:var(--color-text)}
 .r1v-v .r1v-path{color:var(--color-text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -238,8 +241,8 @@ export const ENV_CSS = SHELL_CSS + `
 .r1v-c b{font-weight:400;color:var(--color-text-2)}
 .r1v-c:hover{background:var(--color-raised)}
 .r1v-c.is-on{background:var(--color-cyan-soft)}
-.r1v-mod .pk-row.r1v-u{grid-template-columns:12px auto minmax(0,1fr) ${BAR}px 52px auto;gap:var(--space-5);height:30px;cursor:default}
-.r1v-u .r1v-date{color:var(--color-text-3)}
+.r1v-mod .pk-row.r1v-u{grid-template-columns:12px auto auto minmax(0,1fr) 52px auto;gap:var(--space-5);height:30px;cursor:default}
+.r1v-u .r1v-date{color:var(--color-text-3);white-space:nowrap}
 .r1v-u .pk-btn{margin-left:var(--space-2)}
 `;
 

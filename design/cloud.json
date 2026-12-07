@@ -1,0 +1,14 @@
+{
+  "kind": "canvas",
+  "title": "DevJanitor Explore",
+  "slug": "f3e9ba4d-b38d-4170-9c4d-cf37a4865b31",
+  "url": "https://claude.ai/artifact/X7vigj3imVNc5GcXmdyFWg",
+  "peck": {
+    "from": "visual-atelier schemes/peck 1.0.0",
+    "systemArtifact": "https://claude.ai/artifact/KpUihg5AHn6cw1ggNTx6s1"
+  },
+  "blobs": {
+    "78d2bcada02f7cddb8089aaf7449aa53": "src/vendor/peck/fonts/fusion-pixel-12.woff2",
+    "010d2970b7b94a39456033e0215bd93f": "src/vendor/peck/fonts/departure-mono.woff2"
+  }
+}

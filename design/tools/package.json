@@ -1,0 +1,14 @@
+{
+  "name": "devjanitor-design-tools",
+  "private": true,
+  "type": "module",
+  "description": "Local preview of the design canvas boards (not part of the app).",
+  "devDependencies": {
+    "@babel/standalone": "7.29.0",
+    "@fontsource/doto": "^5.2.0",
+    "@fontsource/ibm-plex-sans": "^5.2.0",
+    "apca-w3": "^0.1.9",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
+}

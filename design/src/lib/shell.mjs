@@ -1,6 +1,7 @@
 // The window every DevJanitor page is drawn in (direction A, picked 2026-12-07): the stage fills the window,
 // a thin bar on top (mark, drives, the five pages, rescan), one strip at the bottom (what is selected + the Agent prompt),
 // and panels float over the stage instead of taking columns. Class prefix dj-.
+// The window has no system title bar (decided 2026-12-07): the top bar drags the window and ends with the three window buttons.
 //   top bar 44 · stage 804 (on DISK: map 774 + legend bar 30) · strip 52   → 1440 × 900
 import { esc } from './board.mjs';
 import { DJ_CSS, tm, treeRows } from './dj.mjs';
@@ -35,6 +36,8 @@ export const SHELL_CSS = DJ_CSS + `
 .dj-top .pk-tabs{margin-left:var(--space-8)}
 .dj-tabs em{font-style:normal;margin-left:2px;color:var(--color-warn)}
 .dj-meta{color:var(--color-text-3);white-space:nowrap}
+.dj-win{display:flex;gap:var(--space-1);margin-left:var(--space-3);padding-left:var(--space-5);border-left:1px dotted var(--color-line-strong)}
+.dj-win-close:hover{color:var(--color-bad)}
 
 /* stage */
 .dj-stage{position:absolute;left:0;top:${TOP}px;width:${W}px;height:${STAGE_H}px}
@@ -96,6 +99,12 @@ export const markV0 = () => {
   return `<svg viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="${d}"></path></svg>`;
 };
 
+// Window buttons (the window has no system title bar: the top bar is the title bar and drags the window).
+// 8×8 pixel drawings; close turns red on hover in the app.
+const WIN = { min: 'M1 6h6v1H1z', max: 'M1 1h6v1H1zM1 2h1v5H1zM6 2h1v5H6zM2 6h4v1H2z', close: 'M1 1h1v1H1zM6 1h1v1H6zM2 2h1v1H2zM5 2h1v1H5zM3 3h2v2H3zM2 5h1v1H2zM5 5h1v1H5zM1 6h1v1H1zM6 6h1v1H6z' };
+const winIcon = (k) => `<svg width="12" height="12" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="${WIN[k]}"></path></svg>`;
+export const winControls = () => `<span class="dj-win"><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="最小化">${winIcon('min')}</button><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="最大化">${winIcon('max')}</button><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square dj-win-close" aria-label="关闭">${winIcon('close')}</button></span>`;
+
 const meter = (on) => `<span class="dj-meter" aria-hidden="true">${Array.from({ length: 12 }, (_, i) => `<i${i < on ? ' class="is-on"' : ''}></i>`).join('')}</span>`;
 
 /**
@@ -116,6 +125,7 @@ ${drives ? `<button type="button" class="pk-chip dj-drive is-on" aria-label="C: 
 <div class="pk-seg pk-tabs dj-tabs" role="tablist">${PAGES.map((p) => `<button type="button" role="tab" aria-selected="${p === tab}"${p === tab ? ' class="is-on"' : ''}>${p}${p === 'AGENT' && pending ? `<em>${pending}</em>` : ''}</button>`).join('')}</div>
 <span class="dj-sp"></span>
 ${r}
+${winControls()}
 </header>`;
 }
 

@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>设置 · Agent 的说明和更新</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/peck/tokens.css">
+<link rel="stylesheet" href="ds/peck/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Doto:wght@900&amp;family=IBM+Plex+Sans:wght@400;600&amp;display=swap">
+<style>
+@font-face{font-family:"Fusion Pixel 12";src:url("/_blob/78d2bcada02f7cddb8089aaf7449aa53") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Departure Mono";src:url("/_blob/010d2970b7b94a39456033e0215bd93f") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+body{margin:0}
+.dj{--font-name:"Fusion Pixel 12","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;--font-body:"IBM Plex Sans","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;--font-code:"Departure Mono","Fusion Pixel 12","Microsoft YaHei UI","PingFang SC",monospace;box-sizing:border-box;position:relative;overflow:hidden}
+.dj *,.dj *:before,.dj *:after{box-sizing:border-box}
+.dj{--dj-cat-sys:#2A3566;--dj-cat-app:#3F3A8A;--dj-cat-dev:#5B3FA0;--dj-cat-cache:#6E5A3A;--dj-cat-media:#8A3F7A;--dj-cat-doc:#3A5F8F;--dj-cat-pack:#8A5540;--dj-cat-other:#1B2346;--dj-on-cat:#E8ECFF;
+--dj-clean-auto:#1C6B47;--dj-clean-ask:#7A5722;--dj-clean-none:#172040;--dj-clean-lock:#0F1630;--dj-hatch:rgba(159,170,222,.20)}
+.dj[data-theme="light"]{--dj-cat-sys:#AEB9DA;--dj-cat-app:#C6C2F7;--dj-cat-dev:#DDB8F5;--dj-cat-cache:#E4D9BE;--dj-cat-media:#F0C4E4;--dj-cat-doc:#BFD8F3;--dj-cat-pack:#EACBBC;--dj-cat-other:#E7EBF8;--dj-on-cat:#0B1030;
+--dj-clean-auto:#BFE8D2;--dj-clean-ask:#F6DDB4;--dj-clean-none:#E7EBF8;--dj-clean-lock:#F5F7FD;--dj-hatch:rgba(78,86,122,.22)}
+.dj-tm{position:relative;overflow:hidden;background:var(--color-panel-2)}
+.dj-tm-b{position:absolute;overflow:hidden}
+.dj-tm-g{background:var(--color-panel)}
+.dj-tm-h{position:absolute;left:0;top:0;right:0;height:16px;padding:0 5px;display:flex;gap:8px;align-items:center;font:11px/16px var(--font-code);white-space:nowrap}
+.dj-tm-h b{font-weight:400;color:var(--color-text);overflow:hidden;text-overflow:ellipsis}
+.dj-tm-h i{font-style:normal;margin-left:auto;color:var(--color-text-3)}
+.dj-tm-l{position:absolute;left:5px;top:3px;right:4px;font:11px/14px var(--font-code);color:var(--dj-on-cat);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dj-tm-l i{display:block;font-style:normal;opacity:.78}
+.dj-tm--cat .dj-tm-leaf.dj-c-sys{background:var(--dj-cat-sys)}.dj-tm--cat .dj-tm-leaf.dj-c-app{background:var(--dj-cat-app)}.dj-tm--cat .dj-tm-leaf.dj-c-dev{background:var(--dj-cat-dev)}.dj-tm--cat .dj-tm-leaf.dj-c-cache{background:var(--dj-cat-cache)}
+.dj-tm--cat .dj-tm-leaf.dj-c-media{background:var(--dj-cat-media)}.dj-tm--cat .dj-tm-leaf.dj-c-doc{background:var(--dj-cat-doc)}.dj-tm--cat .dj-tm-leaf.dj-c-pack{background:var(--dj-cat-pack)}.dj-tm--cat .dj-tm-leaf.dj-c-other{background:var(--dj-cat-other)}
+.dj-tm--clean .dj-tm-leaf{background:var(--dj-clean-none)}
+.dj-tm--clean .dj-tm-leaf.dj-k-auto{background:var(--dj-clean-auto)}.dj-tm--clean .dj-tm-leaf.dj-k-ask{background:var(--dj-clean-ask)}
+.dj-tm--clean .dj-tm-leaf.dj-k-lock{background:repeating-linear-gradient(135deg,var(--dj-hatch) 0 1px,transparent 1px 4px),var(--dj-clean-lock)}
+.dj-tm--clean .dj-tm-l{color:var(--color-text)}
+.dj{--dj-led-sys:#8799F5;--dj-led-app:#A198FF;--dj-led-dev:#C08CFF;--dj-led-cache:#C9A86A;--dj-led-media:#E87CCB;--dj-led-doc:#6FB2F0;--dj-led-pack:#E8906E;--dj-led-other:#8E9BD0}
+.dj[data-theme="light"]{--dj-led-sys:#3A4AA8;--dj-led-app:#5548D0;--dj-led-dev:#8A45D8;--dj-led-cache:#8A6A1E;--dj-led-media:#B8389A;--dj-led-doc:#2B6FB8;--dj-led-pack:#B0502A;--dj-led-other:#8C95B8}
+.dj-tm--dots{background:var(--color-page)}
+.dj-tm--dots .dj-tm-g{background:transparent}
+.dj-tm--dots .dj-tm-leaf{background:radial-gradient(circle at 2px 2px,var(--led) 1.15px,transparent 1.6px) 0 0/4px 4px,var(--color-panel-2)}
+.dj-tm--dots .dj-c-sys{--led:var(--dj-led-sys)}.dj-tm--dots .dj-c-app{--led:var(--dj-led-app)}.dj-tm--dots .dj-c-dev{--led:var(--dj-led-dev)}.dj-tm--dots .dj-c-cache{--led:var(--dj-led-cache)}
+.dj-tm--dots .dj-c-media{--led:var(--dj-led-media)}.dj-tm--dots .dj-c-doc{--led:var(--dj-led-doc)}.dj-tm--dots .dj-c-pack{--led:var(--dj-led-pack)}.dj-tm--dots .dj-c-other{--led:var(--dj-led-other)}
+.dj-tm--dots .dj-tm-l{left:4px;top:4px;right:auto;max-width:calc(100% - 8px);padding:0 4px;background:var(--color-panel);color:var(--color-text)}
+.dj-tm--dots .dj-tm-h{background:var(--color-panel)}
+.dj-tm .is-sel{outline:2px solid var(--color-cyan-block);outline-offset:-2px;box-shadow:var(--shadow-glow-block);z-index:2}
+.dj-sw{display:inline-block;width:10px;height:10px;flex:none}
+
+.dj{font-family:var(--font-body);color:var(--color-text)}
+.dj-name{font:400 12px/18px var(--font-name)}
+.dj-code{font:11px/18px var(--font-code)}
+.dj-dots{font-family:var(--font-dots);font-weight:900;letter-spacing:.06em}
+.dj-sp{flex:1}
+
+/* top bar */
+.dj-top{position:absolute;left:0;top:0;width:1440px;height:44px;display:flex;align-items:center;gap:var(--space-6);padding:0 var(--space-6) 0 var(--space-8)}
+.dj-brand{display:flex;align-items:center;gap:var(--space-4);color:var(--color-text);margin-right:var(--space-6)}
+.dj-brand svg{display:block;width:16px;height:16px}
+.dj-brand b{font:900 14px/16px var(--font-dots);letter-spacing:.08em}
+.dj-drive{gap:var(--space-4)}
+.dj-meter{display:grid;grid-template-columns:repeat(12,4px);gap:2px}
+.dj-meter i{display:block;height:12px;background:var(--color-block-off)}
+.dj-drive.is-on .dj-meter i.is-on{background:var(--color-cyan-block);box-shadow:var(--shadow-glow-block)}
+.dj-drive:not(.is-on) .dj-meter i.is-on{background:var(--color-line-strong)}
+.dj-drive .dj-code{color:var(--color-text-3)}
+.dj-drive.is-on .dj-code{color:var(--color-text-2)}
+.dj-top .pk-tabs{margin-left:var(--space-8)}
+.dj-tabs em{font-style:normal;margin-left:2px;color:var(--color-warn)}
+.dj-meta{color:var(--color-text-3);white-space:nowrap}
+
+/* stage */
+.dj-stage{position:absolute;left:0;top:44px;width:1440px;height:804px}
+
+/* legend bar under the map: the look switch, then the legend drawn as a one-row treemap */
+.dj-legend{position:absolute;left:0;top:818px;width:1440px;height:30px;display:flex;align-items:stretch;gap:1px;background:var(--color-panel)}
+.dj-look{display:flex;align-items:center;gap:var(--space-1);padding:0 var(--space-4) 0 var(--space-6)}
+.dj-legend-row{flex:1;display:flex;gap:1px;min-width:0;padding:1px 0 0}
+.dj-legend-row span{display:flex;align-items:center;gap:var(--space-3);min-width:0;padding:0 var(--space-3);overflow:hidden;white-space:nowrap;color:var(--dj-on-cat)}
+.dj-legend-row span i{font:11px/18px var(--font-code);font-style:normal;opacity:.78}
+.dj-legend--clean .dj-legend-row span{color:var(--color-text)}
+.dj-lock{background:repeating-linear-gradient(135deg,var(--dj-hatch) 0 1px,transparent 1px 4px),var(--dj-clean-lock)}
+
+/* floating panels: cut out of the map with a ring of page colour, so they read as lying on top in both themes */
+.dj-float{position:absolute;z-index:5;padding:4px;background:var(--color-page);clip-path:var(--pk-clip)}
+.dj-float>.pk-mod{--pk-edge:var(--color-line-strong)}
+.dj-float--tl{left:8px;top:52px}
+.dj-float--tr{right:8px;top:52px}
+.dj-tree{width:320px;padding:12px 10px 10px}
+.dj-tree .pk-mod-head{margin:0 4px 8px}
+.dj-ghead{display:grid;grid-template-columns:minmax(0,1fr) 58px 40px;gap:6px;padding:0 6px 4px 24px;margin-bottom:4px;border-bottom:1px dotted var(--color-line-strong)}
+.dj-ghead span{font:900 13px/16px var(--font-dots);letter-spacing:.06em;color:var(--color-text-3);text-align:right}
+.dj-ghead span:first-child{text-align:left}
+.dj-ghead .is-sort{color:var(--color-text)}
+.dj-tree .pk-row{grid-template-columns:12px minmax(0,1fr) 58px 40px}
+.dj-tree .pk-row>.dj-code{text-align:right;color:var(--color-text-2)}
+.dj-tree .pk-row>.dj-pc{color:var(--color-text-3)}
+.dj-tree .pk-row.is-on>.dj-code{color:var(--color-text)}
+.dj-tree .pk-row--dir .pk-row-name{color:var(--color-text-2)}
+.dj-tree .pk-row.is-on .pk-row-name{color:var(--color-text)}
+.dj-agent{width:384px}
+
+/* bottom strip: what is selected, then the prompt */
+.dj-strip{position:absolute;left:0;top:848px;width:1440px;height:52px;display:flex;align-items:center;gap:var(--space-6);padding:0 12px 0 var(--space-8);background:var(--color-panel)}
+.dj-sel-ico{color:var(--color-cyan-text)}
+.dj-path{white-space:nowrap;color:var(--color-text-3);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dj-path b{font-weight:400;color:var(--color-text)}
+.dj-size{font:900 17px/17px var(--font-dots);color:var(--color-text);white-space:nowrap}
+.dj-share{color:var(--color-text-2);white-space:nowrap}
+.dj-acts{display:flex;gap:var(--space-2);margin-left:var(--space-3)}
+.dj-strip .pk-field{flex:none;width:392px;height:38px;margin-left:auto;gap:var(--space-4);padding-right:4px}
+.dj-strip .pk-field .pk-prompt{margin-right:0}
+.dj-strip .pk-field .dj-ph{flex:1;color:var(--color-text-3);font-size:13px;white-space:nowrap}
+.dj-strip .pk-field .pk-caret{margin:0 -4px 0 -2px}
+.dj-strip .pk-field--idle{background:var(--color-line-strong)}
+
+.r1u .dj-stage{display:grid;grid-template-columns:minmax(0,1fr) 352px;gap:16px;padding:16px;align-items:start}
+.r1u-ed{display:flex;flex-direction:column;height:772px}
+.r1u-ed .pk-mod-head .dj-code{color:var(--color-text-2)}
+.r1u-text{flex:1;min-height:0;margin:0 -4px;padding:10px 0;background:var(--color-panel-2);clip-path:var(--pk-clip2);overflow:hidden}
+.r1u-ln{display:grid;grid-template-columns:4px 40px minmax(0,1fr);align-items:center;height:22px;font:11px/22px var(--font-code);color:var(--color-text)}
+.r1u-ln i{font-style:normal;text-align:right;padding-right:14px;color:var(--color-text-3)}
+.r1u-ln--mod:before,.r1u-ln--add:before{content:"";display:block;height:22px;background:var(--color-ok)}
+.r1u-ln:not(.r1u-ln--mod):not(.r1u-ln--add):before{content:""}
+.r1u-ln--h{color:var(--color-cyan-text)}
+.r1u-ln .pk-caret{display:inline-block;vertical-align:middle;margin-left:1px}
+.r1u-foot{display:flex;align-items:center;gap:8px;margin-top:14px}
+.r1u-fix .pk-mod-head{margin-bottom:8px}
+.r1u-fix ul{margin:0;padding:0;list-style:none}
+.r1u-fix li{display:flex;align-items:center;gap:8px;min-height:30px;border-top:1px dotted var(--color-line-strong);color:var(--color-text-2)}
+.r1u-fix li:first-child{border-top:0}
+.r1u-fix li .pk-i{color:var(--color-text-3)}
+.r1u-hint{margin:10px 0 0;color:var(--color-text-3)}
+/* update notice: floats bottom-right on any page */
+.r1u-up{position:absolute;right:8px;bottom:64px;z-index:6;padding:4px;background:var(--color-page);clip-path:var(--pk-clip)}
+.r1u-up>.pk-mod{--pk-edge:var(--color-line-strong);width:352px}
+.r1u-up-v{display:flex;align-items:baseline;gap:10px;margin:2px 0 4px}
+.r1u-up-v b{font:900 26px/26px var(--font-dots);color:var(--color-text)}
+.r1u-up-v .dj-code{color:var(--color-text-3)}
+.r1u-up-foot{display:flex;align-items:center;gap:8px;margin-top:12px}
+</style>
+</helmet>
+<div class="pk pk-dots dj r1u" data-theme="{{theme}}" style="width:1440px;height:900px">
+<header class="dj-top">
+<span class="dj-brand"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M0 0h1v1h-1zM1 0h1v1h-1zM2 0h1v1h-1zM4 0h1v1h-1zM5 0h1v1h-1zM6 0h1v1h-1zM7 0h1v1h-1zM0 1h1v1h-1zM1 1h1v1h-1zM2 1h1v1h-1zM4 1h1v1h-1zM5 1h1v1h-1zM6 1h1v1h-1zM7 1h1v1h-1zM0 2h1v1h-1zM1 2h1v1h-1zM2 2h1v1h-1zM0 3h1v1h-1zM1 3h1v1h-1zM2 3h1v1h-1zM4 3h1v1h-1zM5 3h1v1h-1zM6 3h1v1h-1zM7 3h1v1h-1zM0 4h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM4 4h1v1h-1zM5 4h1v1h-1zM6 4h1v1h-1zM7 4h1v1h-1zM0 6h1v1h-1zM1 6h1v1h-1zM2 6h1v1h-1zM4 6h1v1h-1zM5 6h1v1h-1zM6 6h1v1h-1zM8 6h1v1h-1zM0 7h1v1h-1zM1 7h1v1h-1zM2 7h1v1h-1zM4 7h1v1h-1zM5 7h1v1h-1zM7 7h1v1h-1zM0 8h1v1h-1zM1 8h1v1h-1zM2 8h1v1h-1zM4 8h1v1h-1zM6 8h1v1h-1zM9 8h1v1h-1zM0 9h1v1h-1zM1 9h1v1h-1zM2 9h1v1h-1zM4 9h1v1h-1zM10 10h1v1h-1z"></path></svg><b>DEVJANITOR</b></span>
+<button type="button" class="pk-chip dj-drive is-on" aria-label="C: 已用 398 GB，剩 78.1 GB">C:<span class="dj-meter" aria-hidden="true"><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i></i><i></i></span><span class="dj-code">78.1 GB</span></button>
+<button type="button" class="pk-chip dj-drive" aria-label="D:">D:<span class="dj-meter" aria-hidden="true"><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></button>
+<div class="pk-seg pk-tabs dj-tabs" role="tablist"><button type="button" role="tab" aria-selected="false">DISK</button><button type="button" role="tab" aria-selected="false">CLEAN</button><button type="button" role="tab" aria-selected="false">ENV</button><button type="button" role="tab" aria-selected="false">AGENT<em>1</em></button><button type="button" role="tab" aria-selected="true" class="is-on">SET</button></div>
+<span class="dj-sp"></span>
+<span class="dj-meta dj-code">2.4 s · 1,429,959</span>
+<button type="button" class="pk-btn pk-btn--sm"><i class="pk-i pk-i--play"></i>RESCAN</button>
+</header>
+<div class="dj-stage">
+<section class="pk-mod r1u-ed" aria-label="发给 Agent 的说明">
+<p class="pk-mod-head"><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="回到设置"><i class="pk-i pk-i--undo pk-i--12"></i></button><span class="pk-mod-label">SKILL</span><span class="dj-code">SKILL.md</span><em class="pk-tag pk-tag--ok">EDITED</em><span class="pk-mod-note">和默认的差 2 行</span></p>
+<div class="r1u-text" role="textbox" aria-multiline="true" aria-label="SKILL.md">
+<div class="r1u-ln r1u-ln--h"><i>1</i><span>---</span></div>
+<div class="r1u-ln"><i>2</i><span>name: devjanitor</span></div>
+<div class="r1u-ln"><i>3</i><span>description: 帮我看清 C 盘被什么占了，提议能清的。</span></div>
+<div class="r1u-ln r1u-ln--h"><i>4</i><span>---</span></div>
+<div class="r1u-ln"><i>5</i><span></span></div>
+<div class="r1u-ln r1u-ln--h"><i>6</i><span># 你是谁</span></div>
+<div class="r1u-ln"><i>7</i><span>你是 DevJanitor 里的 Agent。只能提议，我点了才执行。</span></div>
+<div class="r1u-ln"><i>8</i><span></span></div>
+<div class="r1u-ln r1u-ln--h"><i>9</i><span># 怎么查</span></div>
+<div class="r1u-ln"><i>10</i><span>1. 先看扫描结果里最大的几个文件夹，再往里看。</span></div>
+<div class="r1u-ln"><i>11</i><span>2. 认不出来的文件夹，用 dir 看一层，再说它是什么。</span></div>
+<div class="r1u-ln"><i>12</i><span>3. 只凭名字、路径、大小、时间下结论，不猜文件内容。</span></div>
+<div class="r1u-ln"><i>13</i><span></span></div>
+<div class="r1u-ln r1u-ln--h"><i>14</i><span># 怎么提议</span></div>
+<div class="r1u-ln"><i>15</i><span>- 一张卡片一件事，写清能腾出多少、删了会怎样。</span></div>
+<div class="r1u-ln"><i>16</i><span>- 项目的依赖和构建产物：很久没动的才提。</span></div>
+<div class="r1u-ln r1u-ln--mod"><i>17</i><span>- 下载文件夹里的安装包：先问我还要不要。</span></div>
+<div class="r1u-ln"><i>18</i><span>- Docker、WSL 的虚拟磁盘：给命令卡片，不直接删。</span></div>
+<div class="r1u-ln"><i>19</i><span>- 同一类东西常出现，提议加一条一键清理的规则。</span></div>
+<div class="r1u-ln"><i>20</i><span></span></div>
+<div class="r1u-ln r1u-ln--h"><i>21</i><span># 说话</span></div>
+<div class="r1u-ln"><i>22</i><span>中文，短句。大小写成 6.1 GB 这样。</span></div>
+<div class="r1u-ln r1u-ln--add"><i>23</i><span>先给结论，再给依据<i class="pk-caret"></i></span></div>
+</div>
+<div class="r1u-foot">
+<button type="button" class="pk-btn pk-btn--danger"><i class="pk-i pk-i--undo"></i>RESET</button>
+<span class="t-small" style="color:var(--color-text-3)">换回默认，你改的不留</span>
+<span class="dj-sp"></span>
+<button type="button" class="pk-btn pk-btn--ghost">CANCEL</button>
+<button type="button" class="pk-btn pk-btn--primary"><i class="pk-i pk-i--check"></i>SAVE</button>
+</div>
+</section>
+<div><section class="pk-mod pk-mod--sunk r1u-fix" aria-label="程序自己带的">
+<p class="pk-mod-head"><span class="pk-mod-label">FIXED</span><span class="pk-mod-note">改不了</span></p>
+<ul>
+<li><i class="pk-i pk-i--lock pk-i--12"></i><span class="dj-name">工具和三种卡片</span></li>
+<li><i class="pk-i pk-i--lock pk-i--12"></i><span class="dj-name">受保护的地方</span></li>
+<li><i class="pk-i pk-i--lock pk-i--12"></i><span class="dj-name">隐私文件夹</span></li>
+<li><i class="pk-i pk-i--lock pk-i--12"></i><span class="dj-name">只读命令清单</span></li>
+</ul>
+<p class="r1u-hint t-small">这几样每次都接在说明后面发，说明里写了相反的也不算</p>
+</section></div>
+</div>
+<div class="r1u-up"><section class="pk-mod" aria-label="新版本">
+<p class="pk-mod-head"><span class="pk-mod-label">UPDATE</span><span class="pk-mod-note">已下好</span></p>
+<div class="r1u-up-v"><b>1.0.1</b><span class="dj-code">现在 1.0.0</span><span class="dj-sp"></span><a class="dj-code" href="#release" style="color:var(--color-cyan-text)">改了什么</a></div>
+<div class="r1u-up-foot"><button type="button" class="pk-btn pk-btn--ghost">LATER</button><span class="dj-sp"></span><button type="button" class="pk-btn"><i class="pk-i pk-i--play"></i>RESTART</button></div>
+</section></div>
+<footer class="dj-strip"><i class="pk-i pk-i--pen dj-sel-ico"></i><span class="dj-code dj-path"><b>SKILL.md</b></span><span class="t-small" style="color:var(--color-text-3)">存了以后，下一问起用新的</span><label class="pk-field pk-field--idle"><span class="pk-prompt">›</span><span class="dj-ph">问 Agent</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="发送"><i class="pk-i pk-i--send"></i></button></label></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["深色","浅色"],"default":"深色","section":"看"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.theme ?? '深色') === '浅色' ? 'light' : 'dark',
+    };
+  }
+}
+</script>
+</body>
+</html>

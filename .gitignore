@@ -1,0 +1,34 @@
+# Personal data, never commit
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+/prototype/
+
+# Dependencies & build output
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+*.tsbuildinfo
+
+# Design canvas scratch (screenshots, local previews)
+design/**/.shots/
+
+# Env & local config, keys
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.DS_Store
+~$*
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.log

@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>清理 · 大文件、重复、安装包</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/peck/tokens.css">
+<link rel="stylesheet" href="ds/peck/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Doto:wght@900&amp;family=IBM+Plex+Sans:wght@400;600&amp;display=swap">
+<style>
+@font-face{font-family:"Fusion Pixel 12";src:url("/_blob/78d2bcada02f7cddb8089aaf7449aa53") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Departure Mono";src:url("/_blob/010d2970b7b94a39456033e0215bd93f") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+body{margin:0}
+.dj{--font-name:"Fusion Pixel 12","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;--font-body:"IBM Plex Sans","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;--font-code:"Departure Mono","Fusion Pixel 12","Microsoft YaHei UI","PingFang SC",monospace;box-sizing:border-box;position:relative;overflow:hidden}
+.dj *,.dj *:before,.dj *:after{box-sizing:border-box}
+.dj{--dj-cat-sys:#2A3566;--dj-cat-app:#3F3A8A;--dj-cat-dev:#5B3FA0;--dj-cat-cache:#6E5A3A;--dj-cat-media:#8A3F7A;--dj-cat-doc:#3A5F8F;--dj-cat-pack:#8A5540;--dj-cat-other:#1B2346;--dj-on-cat:#E8ECFF;
+--dj-clean-auto:#1C6B47;--dj-clean-ask:#7A5722;--dj-clean-none:#172040;--dj-clean-lock:#0F1630;--dj-hatch:rgba(159,170,222,.20)}
+.dj[data-theme="light"]{--dj-cat-sys:#AEB9DA;--dj-cat-app:#C6C2F7;--dj-cat-dev:#DDB8F5;--dj-cat-cache:#E4D9BE;--dj-cat-media:#F0C4E4;--dj-cat-doc:#BFD8F3;--dj-cat-pack:#EACBBC;--dj-cat-other:#E7EBF8;--dj-on-cat:#0B1030;
+--dj-clean-auto:#BFE8D2;--dj-clean-ask:#F6DDB4;--dj-clean-none:#E7EBF8;--dj-clean-lock:#F5F7FD;--dj-hatch:rgba(78,86,122,.22)}
+.dj-tm{position:relative;overflow:hidden;background:var(--color-panel-2)}
+.dj-tm-b{position:absolute;overflow:hidden}
+.dj-tm-g{background:var(--color-panel)}
+.dj-tm-h{position:absolute;left:0;top:0;right:0;height:16px;padding:0 5px;display:flex;gap:8px;align-items:center;font:11px/16px var(--font-code);white-space:nowrap}
+.dj-tm-h b{font-weight:400;color:var(--color-text);overflow:hidden;text-overflow:ellipsis}
+.dj-tm-h i{font-style:normal;margin-left:auto;color:var(--color-text-3)}
+.dj-tm-l{position:absolute;left:5px;top:3px;right:4px;font:11px/14px var(--font-code);color:var(--dj-on-cat);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dj-tm-l i{display:block;font-style:normal;opacity:.78}
+.dj-tm--cat .dj-tm-leaf.dj-c-sys{background:var(--dj-cat-sys)}.dj-tm--cat .dj-tm-leaf.dj-c-app{background:var(--dj-cat-app)}.dj-tm--cat .dj-tm-leaf.dj-c-dev{background:var(--dj-cat-dev)}.dj-tm--cat .dj-tm-leaf.dj-c-cache{background:var(--dj-cat-cache)}
+.dj-tm--cat .dj-tm-leaf.dj-c-media{background:var(--dj-cat-media)}.dj-tm--cat .dj-tm-leaf.dj-c-doc{background:var(--dj-cat-doc)}.dj-tm--cat .dj-tm-leaf.dj-c-pack{background:var(--dj-cat-pack)}.dj-tm--cat .dj-tm-leaf.dj-c-other{background:var(--dj-cat-other)}
+.dj-tm--clean .dj-tm-leaf{background:var(--dj-clean-none)}
+.dj-tm--clean .dj-tm-leaf.dj-k-auto{background:var(--dj-clean-auto)}.dj-tm--clean .dj-tm-leaf.dj-k-ask{background:var(--dj-clean-ask)}
+.dj-tm--clean .dj-tm-leaf.dj-k-lock{background:repeating-linear-gradient(135deg,var(--dj-hatch) 0 1px,transparent 1px 4px),var(--dj-clean-lock)}
+.dj-tm--clean .dj-tm-l{color:var(--color-text)}
+.dj{--dj-led-sys:#8799F5;--dj-led-app:#A198FF;--dj-led-dev:#C08CFF;--dj-led-cache:#C9A86A;--dj-led-media:#E87CCB;--dj-led-doc:#6FB2F0;--dj-led-pack:#E8906E;--dj-led-other:#8E9BD0}
+.dj[data-theme="light"]{--dj-led-sys:#3A4AA8;--dj-led-app:#5548D0;--dj-led-dev:#8A45D8;--dj-led-cache:#8A6A1E;--dj-led-media:#B8389A;--dj-led-doc:#2B6FB8;--dj-led-pack:#B0502A;--dj-led-other:#8C95B8}
+.dj-tm--dots{background:var(--color-page)}
+.dj-tm--dots .dj-tm-g{background:transparent}
+.dj-tm--dots .dj-tm-leaf{background:radial-gradient(circle at 2px 2px,var(--led) 1.15px,transparent 1.6px) 0 0/4px 4px,var(--color-panel-2)}
+.dj-tm--dots .dj-c-sys{--led:var(--dj-led-sys)}.dj-tm--dots .dj-c-app{--led:var(--dj-led-app)}.dj-tm--dots .dj-c-dev{--led:var(--dj-led-dev)}.dj-tm--dots .dj-c-cache{--led:var(--dj-led-cache)}
+.dj-tm--dots .dj-c-media{--led:var(--dj-led-media)}.dj-tm--dots .dj-c-doc{--led:var(--dj-led-doc)}.dj-tm--dots .dj-c-pack{--led:var(--dj-led-pack)}.dj-tm--dots .dj-c-other{--led:var(--dj-led-other)}
+.dj-tm--dots .dj-tm-l{left:4px;top:4px;right:auto;max-width:calc(100% - 8px);padding:0 4px;background:var(--color-panel);color:var(--color-text)}
+.dj-tm--dots .dj-tm-h{background:var(--color-panel)}
+.dj-tm .is-sel{outline:2px solid var(--color-cyan-block);outline-offset:-2px;box-shadow:var(--shadow-glow-block);z-index:2}
+.dj-sw{display:inline-block;width:10px;height:10px;flex:none}
+
+.dj{font-family:var(--font-body);color:var(--color-text)}
+.dj-name{font:400 12px/18px var(--font-name)}
+.dj-code{font:11px/18px var(--font-code)}
+.dj-dots{font-family:var(--font-dots);font-weight:900;letter-spacing:.06em}
+.dj-sp{flex:1}
+
+/* top bar */
+.dj-top{position:absolute;left:0;top:0;width:1440px;height:44px;display:flex;align-items:center;gap:var(--space-6);padding:0 var(--space-6) 0 var(--space-8)}
+.dj-brand{display:flex;align-items:center;gap:var(--space-4);color:var(--color-text);margin-right:var(--space-6)}
+.dj-brand svg{display:block;width:16px;height:16px}
+.dj-brand b{font:900 14px/16px var(--font-dots);letter-spacing:.08em}
+.dj-drive{gap:var(--space-4)}
+.dj-meter{display:grid;grid-template-columns:repeat(12,4px);gap:2px}
+.dj-meter i{display:block;height:12px;background:var(--color-block-off)}
+.dj-drive.is-on .dj-meter i.is-on{background:var(--color-cyan-block);box-shadow:var(--shadow-glow-block)}
+.dj-drive:not(.is-on) .dj-meter i.is-on{background:var(--color-line-strong)}
+.dj-drive .dj-code{color:var(--color-text-3)}
+.dj-drive.is-on .dj-code{color:var(--color-text-2)}
+.dj-top .pk-tabs{margin-left:var(--space-8)}
+.dj-tabs em{font-style:normal;margin-left:2px;color:var(--color-warn)}
+.dj-meta{color:var(--color-text-3);white-space:nowrap}
+
+/* stage */
+.dj-stage{position:absolute;left:0;top:44px;width:1440px;height:804px}
+
+/* legend bar under the map: the look switch, then the legend drawn as a one-row treemap */
+.dj-legend{position:absolute;left:0;top:818px;width:1440px;height:30px;display:flex;align-items:stretch;gap:1px;background:var(--color-panel)}
+.dj-look{display:flex;align-items:center;gap:var(--space-1);padding:0 var(--space-4) 0 var(--space-6)}
+.dj-legend-row{flex:1;display:flex;gap:1px;min-width:0;padding:1px 0 0}
+.dj-legend-row span{display:flex;align-items:center;gap:var(--space-3);min-width:0;padding:0 var(--space-3);overflow:hidden;white-space:nowrap;color:var(--dj-on-cat)}
+.dj-legend-row span i{font:11px/18px var(--font-code);font-style:normal;opacity:.78}
+.dj-legend--clean .dj-legend-row span{color:var(--color-text)}
+.dj-lock{background:repeating-linear-gradient(135deg,var(--dj-hatch) 0 1px,transparent 1px 4px),var(--dj-clean-lock)}
+
+/* floating panels: cut out of the map with a ring of page colour, so they read as lying on top in both themes */
+.dj-float{position:absolute;z-index:5;padding:4px;background:var(--color-page);clip-path:var(--pk-clip)}
+.dj-float>.pk-mod{--pk-edge:var(--color-line-strong)}
+.dj-float--tl{left:8px;top:52px}
+.dj-float--tr{right:8px;top:52px}
+.dj-tree{width:320px;padding:12px 10px 10px}
+.dj-tree .pk-mod-head{margin:0 4px 8px}
+.dj-ghead{display:grid;grid-template-columns:minmax(0,1fr) 58px 40px;gap:6px;padding:0 6px 4px 24px;margin-bottom:4px;border-bottom:1px dotted var(--color-line-strong)}
+.dj-ghead span{font:900 13px/16px var(--font-dots);letter-spacing:.06em;color:var(--color-text-3);text-align:right}
+.dj-ghead span:first-child{text-align:left}
+.dj-ghead .is-sort{color:var(--color-text)}
+.dj-tree .pk-row{grid-template-columns:12px minmax(0,1fr) 58px 40px}
+.dj-tree .pk-row>.dj-code{text-align:right;color:var(--color-text-2)}
+.dj-tree .pk-row>.dj-pc{color:var(--color-text-3)}
+.dj-tree .pk-row.is-on>.dj-code{color:var(--color-text)}
+.dj-tree .pk-row--dir .pk-row-name{color:var(--color-text-2)}
+.dj-tree .pk-row.is-on .pk-row-name{color:var(--color-text)}
+.dj-agent{width:384px}
+
+/* bottom strip: what is selected, then the prompt */
+.dj-strip{position:absolute;left:0;top:848px;width:1440px;height:52px;display:flex;align-items:center;gap:var(--space-6);padding:0 12px 0 var(--space-8);background:var(--color-panel)}
+.dj-sel-ico{color:var(--color-cyan-text)}
+.dj-path{white-space:nowrap;color:var(--color-text-3);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dj-path b{font-weight:400;color:var(--color-text)}
+.dj-size{font:900 17px/17px var(--font-dots);color:var(--color-text);white-space:nowrap}
+.dj-share{color:var(--color-text-2);white-space:nowrap}
+.dj-acts{display:flex;gap:var(--space-2);margin-left:var(--space-3)}
+.dj-strip .pk-field{flex:none;width:392px;height:38px;margin-left:auto;gap:var(--space-4);padding-right:4px}
+.dj-strip .pk-field .pk-prompt{margin-right:0}
+.dj-strip .pk-field .dj-ph{flex:1;color:var(--color-text-3);font-size:13px;white-space:nowrap}
+.dj-strip .pk-field .pk-caret{margin:0 -4px 0 -2px}
+.dj-strip .pk-field--idle{background:var(--color-line-strong)}
+
+.r1l .dj-stage{padding:16px}
+.r1l .r1c-main{position:absolute;left:240px;top:16px;right:16px;bottom:16px}
+/* rail */
+.r1l .r1c-rail{position:absolute;left:16px;top:16px;width:208px;display:flex;flex-direction:column;gap:var(--space-1)}
+.r1l .r1c-nav{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;column-gap:var(--space-4);width:100%;padding:var(--space-4) var(--space-6) var(--space-4) var(--space-7);margin:0;border:0;background:none;clip-path:var(--pk-clip2);text-align:left;cursor:pointer;color:var(--color-text-2)}
+.r1l .r1c-nav b{font:900 13px/16px var(--font-dots);letter-spacing:.06em}
+.r1l .r1c-nav em{grid-column:1 / -1;font:400 12px/18px var(--font-body);font-style:normal;color:var(--color-text-3)}
+.r1l .r1c-nav .dj-code{color:var(--color-text-3)}
+.r1l .r1c-nav.is-on{background:var(--color-cyan-soft);color:var(--color-cyan-text);box-shadow:inset 2px 0 0 var(--color-cyan-block)}
+.r1l .r1c-nav.is-on .dj-code{color:var(--color-text)}
+.r1l .r1c-nav.is-on em{color:var(--color-text-2)}
+.r1l .r1c-sep{display:block;height:0;margin:var(--space-4) var(--space-6);border-top:1px dotted var(--color-line-strong)}
+/* group module */
+.r1l .r1c-ghead{gap:var(--space-4);margin-bottom:var(--space-4)}
+.r1l .r1c-gcheck{display:flex;margin:0 var(--space-2) 0 0;padding:0;border:0;background:none;cursor:pointer}
+.r1l .r1c-gcheck .pk-check{margin-top:0}
+.r1l .r1c-gname{color:var(--color-text-3)}
+.r1l .r1c-gon{font:900 17px/17px var(--font-dots);color:var(--color-text)}
+.r1l .r1c-ghead .pk-mod-note .r1c-gtot{color:var(--color-text-2)}
+.r1l .r1c-ghead .pk-mod-note .dj-code{color:var(--color-text-3)}
+.r1l .r1c-part{background:var(--color-cyan)}
+.r1l .r1c-part i{position:relative;display:block;width:8px;height:2px;background:var(--color-cyan-text)}
+.r1l .r1c-part:before{inset:1px}
+.r1l .r1c-tri{color:var(--color-text-3)}
+/* item row */
+.r1l .r1c-rows{display:flex;flex-direction:column}
+.r1l .r1c-row{display:grid;grid-template-columns:16px minmax(0,1fr) 104px 64px;column-gap:var(--space-6);align-items:center;width:100%;height:46px;padding:0 var(--space-4);margin:0;border:0;border-top:1px dotted var(--color-line);background:none;text-align:left;font:inherit;color:inherit;cursor:pointer}
+.r1l .r1c-row:first-child{border-top-color:transparent}
+.r1l .r1c-row .pk-check{margin-top:0}
+.r1l .r1c-what{display:flex;flex-direction:column;min-width:0}
+.r1l .r1c-l1{display:flex;align-items:baseline;gap:var(--space-4);min-width:0;white-space:nowrap}
+.r1l .r1c-l1 .dj-name{color:var(--color-text);font-weight:400}
+.r1l .r1c-item{color:var(--color-text-2)}
+.r1l .r1c-where{color:var(--color-text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r1l .r1c-idle{display:flex;align-items:center;gap:var(--space-3);justify-content:flex-end;color:var(--color-text-3);white-space:nowrap}
+.r1l .r1c-idle.is-old{color:var(--color-text)}
+.r1l .r1c-idle .pk-tag{height:17px;padding:0 5px;font-size:12px}
+.r1l .r1c-sz{text-align:right;color:var(--color-text);white-space:nowrap}
+.r1l .r1c-row[aria-checked="false"] .r1c-sz{color:var(--color-text-2)}
+.r1l .r1c-row.is-use{cursor:not-allowed}
+.r1l .r1c-row.is-use .pk-check{background:var(--color-line)}
+.r1l .r1c-row.is-use .pk-check:before{background:var(--color-panel-2)}
+.r1l .r1c-row.is-use .r1c-l1 .dj-name,.r1l .r1c-row.is-use .r1c-item,.r1l .r1c-row.is-use .r1c-sz{color:var(--color-text-3)}
+/* strip */
+.r1l .r1c-sum{display:flex;align-items:center;gap:var(--space-6);white-space:nowrap}
+.r1l .r1c-sum .dj-code{color:var(--color-text-2)}
+.r1l .r1c-hard{display:inline-flex;align-items:center;gap:var(--space-2);color:var(--color-bad);font:400 12px/18px var(--font-name);white-space:nowrap}
+
+.r1l .r1l-grid{display:grid;grid-template-columns:minmax(0,1fr) 452px;gap:var(--space-8);height:100%}
+.r1l .r1l-side{display:flex;flex-direction:column;gap:var(--space-8);min-height:0}
+.r1l .r1l-dupes{height:100%}
+.r1l .r1l-head-n{display:flex;align-items:baseline;gap:var(--space-3);margin-left:auto}
+.r1l .r1l-head-n b{font:900 17px/17px var(--font-dots);color:var(--color-text)}
+.r1l .pk-mod-head .dj-name{color:var(--color-text-3)}
+.r1l .pk-mod-head .dj-code{color:var(--color-text-3)}
+/* duplicate groups */
+.r1l .r1l-dg{padding:var(--space-5) 0 var(--space-6);border-top:1px dotted var(--color-line-strong)}
+.r1l .r1l-dg:first-of-type{border-top:0;padding-top:0}
+.r1l .r1l-dh{display:flex;align-items:center;gap:var(--space-4);height:26px;padding:0 var(--space-4);color:var(--color-text-3)}
+.r1l .r1l-dn{color:var(--color-text)}
+.r1l .r1l-each{color:var(--color-text-2)}
+.r1l .r1l-x{font:900 14px/16px var(--font-dots);letter-spacing:.06em;color:var(--color-text-2)}
+.r1l .r1l-free{color:var(--color-bad)}
+.r1l .r1l-copy{display:grid;grid-template-columns:16px minmax(0,1fr) 84px 64px;column-gap:var(--space-6);align-items:center;width:100%;height:28px;padding:0 var(--space-4) 0 var(--space-10);margin:0;border:0;background:none;clip-path:var(--pk-clip2);text-align:left;font:inherit;color:inherit;cursor:pointer}
+.r1l .r1l-copy .pk-check{margin-top:0}
+.r1l .r1l-dir{color:var(--color-text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r1l .r1l-copy[aria-checked="true"] .r1l-dir{color:var(--color-text)}
+.r1l .r1l-t{color:var(--color-text-3);text-align:right}
+.r1l .r1l-keep{display:flex;justify-content:flex-end}
+.r1l .r1l-keep .pk-tag{height:17px;padding:0 5px;gap:3px;font-size:12px}
+.r1l .r1l-copy.is-keep{cursor:not-allowed}
+.r1l .r1l-copy.is-keep .pk-check{background:var(--color-line)}
+.r1l .r1l-copy.is-keep .pk-check:before{background:var(--color-panel-2)}
+/* side previews */
+.r1l .r1l-side .pk-mod{padding-bottom:var(--space-6)}
+.r1l .r1l-side .pk-mod-head{margin-bottom:var(--space-3)}
+.r1l .r1l-r{grid-template-columns:12px minmax(0,1fr) 72px 56px;cursor:default}
+.r1l .r1l-r--2{grid-template-columns:12px minmax(0,1fr) 56px}
+.r1l .r1l-r--sys{grid-template-columns:12px minmax(0,1fr) 56px 58px;height:28px}
+.r1l .pk-row-name em{font-style:normal;color:var(--color-text-3)}
+.r1l .r1l-sz{text-align:right;color:var(--color-text);white-space:nowrap}
+.r1l .r1l-age{display:flex;align-items:center;justify-content:flex-end;gap:var(--space-2);color:var(--color-text-3);white-space:nowrap}
+.r1l .r1l-age.is-old{color:var(--color-text)}
+.r1l .r1l-age.is-old .pk-i{color:var(--color-text)}
+.r1l .r1l-sn{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r1l .r1l-sn .dj-name{color:var(--color-text)}
+.r1l .r1l-sn .dj-code{color:var(--color-text)}
+.r1l .r1l-ask{justify-self:end}
+.r1l .is-none .r1l-sn .dj-code,.r1l .is-none .r1l-sz{color:var(--color-text-3)}
+.r1l .r1l-more{display:block;padding:var(--space-2) var(--space-4) 0 26px;color:var(--color-text-3)}
+</style>
+</helmet>
+<div class="pk pk-dots dj r1l" data-theme="{{theme}}" style="width:1440px;height:900px">
+<header class="dj-top">
+<span class="dj-brand"><svg viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M0 0h1v1h-1zM1 0h1v1h-1zM2 0h1v1h-1zM4 0h1v1h-1zM5 0h1v1h-1zM6 0h1v1h-1zM7 0h1v1h-1zM0 1h1v1h-1zM1 1h1v1h-1zM2 1h1v1h-1zM4 1h1v1h-1zM5 1h1v1h-1zM6 1h1v1h-1zM7 1h1v1h-1zM0 2h1v1h-1zM1 2h1v1h-1zM2 2h1v1h-1zM0 3h1v1h-1zM1 3h1v1h-1zM2 3h1v1h-1zM4 3h1v1h-1zM5 3h1v1h-1zM6 3h1v1h-1zM7 3h1v1h-1zM0 4h1v1h-1zM1 4h1v1h-1zM2 4h1v1h-1zM4 4h1v1h-1zM5 4h1v1h-1zM6 4h1v1h-1zM7 4h1v1h-1zM0 6h1v1h-1zM1 6h1v1h-1zM2 6h1v1h-1zM4 6h1v1h-1zM5 6h1v1h-1zM6 6h1v1h-1zM8 6h1v1h-1zM0 7h1v1h-1zM1 7h1v1h-1zM2 7h1v1h-1zM4 7h1v1h-1zM5 7h1v1h-1zM7 7h1v1h-1zM0 8h1v1h-1zM1 8h1v1h-1zM2 8h1v1h-1zM4 8h1v1h-1zM6 8h1v1h-1zM9 8h1v1h-1zM0 9h1v1h-1zM1 9h1v1h-1zM2 9h1v1h-1zM4 9h1v1h-1zM10 10h1v1h-1z"></path></svg><b>DEVJANITOR</b></span>
+<button type="button" class="pk-chip dj-drive is-on" aria-label="C: 已用 398 GB，剩 78.1 GB">C:<span class="dj-meter" aria-hidden="true"><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i></i><i></i></span><span class="dj-code">78.1 GB</span></button>
+<button type="button" class="pk-chip dj-drive" aria-label="D:">D:<span class="dj-meter" aria-hidden="true"><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i class="is-on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></button>
+<div class="pk-seg pk-tabs dj-tabs" role="tablist"><button type="button" role="tab" aria-selected="false">DISK</button><button type="button" role="tab" aria-selected="true" class="is-on">CLEAN</button><button type="button" role="tab" aria-selected="false">ENV</button><button type="button" role="tab" aria-selected="false">AGENT<em>1</em></button><button type="button" role="tab" aria-selected="false">SET</button></div>
+<span class="dj-sp"></span>
+<span class="dj-meta dj-code">2.4 s · 1,429,959</span>
+<button type="button" class="pk-btn pk-btn--sm"><i class="pk-i pk-i--play"></i>RESCAN</button>
+</header>
+<div class="dj-stage">
+<nav class="r1c-rail" aria-label="清理">
+<button type="button" class="r1c-nav"><b>ONE-CLICK</b><span class="dj-code">88.3 GB</span><em>一键清理</em></button>
+<i class="r1c-sep" aria-hidden="true"></i>
+<button type="button" class="r1c-nav"><b>BIG</b><span class="dj-code">64.7 GB</span><em>大文件</em></button>
+<button type="button" class="r1c-nav is-on" aria-current="page"><b>DUPES</b><span class="dj-code">9.8 GB</span><em>重复文件</em></button>
+<button type="button" class="r1c-nav"><b>INSTALLERS</b><span class="dj-code">26.8 GB</span><em>安装包和压缩包</em></button>
+<i class="r1c-sep" aria-hidden="true"></i>
+<button type="button" class="r1c-nav"><b>SYSTEM</b><span class="dj-code">95.6 GB</span><em>系统占用</em></button>
+</nav>
+<div class="r1c-main"><div class="r1l-grid">
+<section class="pk-mod r1l-dupes" aria-label="重复文件">
+<p class="pk-mod-head"><span class="pk-mod-label">DUPES</span><span class="dj-name">重复文件</span><span class="r1l-head-n"><span class="dj-code">5 组 · 多占</span><b>9.8 GB</b></span></p>
+<div class="r1l-dg">
+<p class="r1l-dh"><i class="pk-i pk-i--file pk-i--12"></i><span class="dj-code r1l-dn">ml-dataset-v3.zip</span><span class="dj-code r1l-each">2.4 GB</span><b class="r1l-x">×3</b><span class="dj-sp"></span><span class="dj-code r1l-free">4.8 GB</span></p>
+<button type="button" class="r1l-copy is-keep" role="checkbox" aria-checked="false" aria-disabled="true"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span class="dj-code r1l-dir">~\Projects\ml-playground\data\</span><span class="dj-code r1l-t">2026-03-02</span><span class="r1l-keep"><em class="pk-tag"><i class="pk-i pk-i--lock pk-i--12"></i>KEEP</em></span></button><button type="button" class="r1l-copy" role="checkbox" aria-checked="true"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span class="dj-code r1l-dir">~\Downloads\压缩包\</span><span class="dj-code r1l-t">2026-03-02</span><span class="r1l-keep"></span></button><button type="button" class="r1l-copy" role="checkbox" aria-checked="true"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span class="dj-code r1l-dir">~\Documents\备份\</span><span class="dj-code r1l-t">2026-04-19</span><span class="r1l-keep"></span></button>
+</div><div class="r1l-dg">
+<p class="r1l-dh"><i class="pk-i pk-i--file pk-i--12"></i><span class="dj-code r1l-dn">GX010231.MP4</span><span class="dj-code r1l-each">3.6 GB</span><b class="r1l-x">×2</b><span class="dj-sp"></span><span class="dj-code r1l-free">3.6 GB</span></p>
+<button type="button" class="r1l-copy is-keep" role="checkbox" aria-checked="false" aria-disabled="true"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span class="dj-code r1l-dir">~\Videos\2026-08 海边\</span><span class="dj-code r1l-t">2026-08-14</span><span class="r1l-keep"><em class="pk-tag"><i class="pk-i pk-i--lock pk-i--12"></i>KEEP</em></span></button><button type="button" class="r1l-copy" role="checkbox" aria-checked="true"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span class="dj-code r1l-dir">~\Downloads\视频\</span><span class="dj-code r1l-t">2026-08-14</span><span class="r1l-keep"></span></button>
+</div><div class="r1l-dg">
+<p class="r1l-dh"><i class="pk-i pk-i--file pk-i--12"></i><span class="dj-code r1l-dn">2026 相册导出.zip</span><span class="dj-code r1l-each">1.2 GB</span><b class="r1l-x">×2</b><span class="dj-sp"></span></p>
+<button type="button" class="r1l-copy" role="checkbox" aria-checked="false"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span class="dj-code r1l-dir">~\Pictures\</span><span class="dj-code r1l-t">2026-10-03</span><span class="r1l-keep"></span></button><button type="button" class="r1l-copy" role="checkbox" aria-checked="false"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span class="dj-code r1l-dir">~\Downloads\压缩包\</span><span class="dj-code r1l-t">2026-10-03</span><span class="r1l-keep"></span></button>
+</div><div class="r1l-dg">
+<p class="r1l-dh"><i class="pk-i pk-i--file pk-i--12"></i><span class="dj-code r1l-dn">论文终稿.pdf</span><span class="dj-code r1l-each">48 MB</span><b class="r1l-x">×3</b><span class="dj-sp"></span></p>
+<button type="button" class="r1l-copy" role="checkbox" aria-checked="false"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span class="dj-code r1l-dir">~\Documents\论文\</span><span class="dj-code r1l-t">2026-05-21</span><span class="r1l-keep"></span></button><button type="button" class="r1l-copy" role="checkbox" aria-checked="false"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span class="dj-code r1l-dir">~\Desktop\</span><span class="dj-code r1l-t">2026-05-21</span><span class="r1l-keep"></span></button><button type="button" class="r1l-copy" role="checkbox" aria-checked="false"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span class="dj-code r1l-dir">~\Downloads\</span><span class="dj-code r1l-t">2026-05-22</span><span class="r1l-keep"></span></button>
+</div><div class="r1l-dg">
+<p class="r1l-dh"><i class="pk-i pk-i--file pk-i--12"></i><span class="dj-code r1l-dn">node-v24.11.0-x64.msi</span><span class="dj-code r1l-each">31 MB</span><b class="r1l-x">×4</b><span class="dj-sp"></span></p>
+<button type="button" class="r1l-copy" role="checkbox" aria-checked="false"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span class="dj-code r1l-dir">~\Downloads\</span><span class="dj-code r1l-t">2026-11-02</span><span class="r1l-keep"></span></button><button type="button" class="r1l-copy" role="checkbox" aria-checked="false"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span class="dj-code r1l-dir">~\Downloads\安装包\</span><span class="dj-code r1l-t">2026-11-02</span><span class="r1l-keep"></span></button><button type="button" class="r1l-copy" role="checkbox" aria-checked="false"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span class="dj-code r1l-dir">~\Documents\装机\</span><span class="dj-code r1l-t">2026-11-03</span><span class="r1l-keep"></span></button><button type="button" class="r1l-copy" role="checkbox" aria-checked="false"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span class="dj-code r1l-dir">~\Desktop\</span><span class="dj-code r1l-t">2026-11-03</span><span class="r1l-keep"></span></button>
+</div>
+</section>
+<div class="r1l-side">
+<section class="pk-mod" aria-label="大文件">
+<p class="pk-mod-head"><span class="pk-mod-label">BIG</span><span class="dj-name">大文件</span><span class="pk-mod-note dj-code">31 个 · 64.7 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="展开大文件"><i class="pk-i pk-i--expand"></i></button></p>
+<div class="pk-tree"><div class="pk-row r1l-r"><i class="pk-i pk-i--file pk-i--12"></i><span class="pk-row-name"><em>~\Downloads\</em>ubuntu-26.04-desktop-amd64.iso</span><span class="r1l-age"><span class="dj-code">7 个月</span></span><span class="dj-code r1l-sz">6.1 GB</span></div><div class="pk-row r1l-r"><i class="pk-i pk-i--file pk-i--12"></i><span class="pk-row-name"><em>~\Videos\</em>2025-12 年会.mp4</span><span class="r1l-age is-old"><i class="pk-i pk-i--clock pk-i--12"></i><span class="dj-code">12 个月</span></span><span class="dj-code r1l-sz">4.2 GB</span></div><div class="pk-row r1l-r"><i class="pk-i pk-i--file pk-i--12"></i><span class="pk-row-name"><em>~\Videos\2026-08 海边\</em>GX010231.MP4</span><span class="r1l-age"><span class="dj-code">4 个月</span></span><span class="dj-code r1l-sz">3.6 GB</span></div><div class="pk-row r1l-r"><i class="pk-i pk-i--file pk-i--12"></i><span class="pk-row-name"><em>~\Downloads\压缩包\</em>ml-dataset-v3.zip</span><span class="r1l-age"><span class="dj-code">9 个月</span></span><span class="dj-code r1l-sz">2.4 GB</span></div><div class="pk-row r1l-r"><i class="pk-i pk-i--file pk-i--12"></i><span class="pk-row-name"><em>~\Documents\Zoom\</em>2025-03 组会录屏.mp4</span><span class="r1l-age is-old"><i class="pk-i pk-i--clock pk-i--12"></i><span class="dj-code">21 个月</span></span><span class="dj-code r1l-sz">1.9 GB</span></div></div>
+</section>
+<section class="pk-mod" aria-label="安装包和压缩包">
+<p class="pk-mod-head"><span class="pk-mod-label">INSTALLERS</span><span class="dj-code">~\Downloads</span><span class="pk-mod-note dj-code">24 个 · 26.8 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="展开安装包和压缩包"><i class="pk-i pk-i--expand"></i></button></p>
+<div class="pk-tree"><div class="pk-row r1l-r r1l-r--2"><i class="pk-i pk-i--file pk-i--12"></i><span class="pk-row-name">ubuntu-26.04-desktop-amd64.iso</span><span class="dj-code r1l-sz">6.1 GB</span></div><div class="pk-row r1l-r r1l-r--2"><i class="pk-i pk-i--file pk-i--12"></i><span class="pk-row-name"><em>压缩包\</em>ml-dataset-v3.zip</span><span class="dj-code r1l-sz">2.4 GB</span></div><div class="pk-row r1l-r r1l-r--2"><i class="pk-i pk-i--file pk-i--12"></i><span class="pk-row-name"><em>压缩包\</em>2026 相册导出.zip</span><span class="dj-code r1l-sz">1.2 GB</span></div><div class="pk-row r1l-r r1l-r--2"><i class="pk-i pk-i--file pk-i--12"></i><span class="pk-row-name"><em>安装包\</em>DockerDesktopInstaller.exe</span><span class="dj-code r1l-sz">594 MB</span></div></div>
+</section>
+<section class="pk-mod" aria-label="系统占用">
+<p class="pk-mod-head"><span class="pk-mod-label">SYSTEM</span><span class="dj-name">系统占用</span><span class="pk-mod-note"></span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="展开系统占用"><i class="pk-i pk-i--expand"></i></button></p>
+<div class="pk-tree"><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1l-sn"><span class="dj-name">Docker 虚拟磁盘</span></span><span class="dj-code r1l-sz">38.6 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1l-ask" aria-label="把 Docker 虚拟磁盘 交给 Agent"><i class="pk-i pk-i--chat"></i>ASK</button></div><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--file pk-i--12"></i><span class="r1l-sn"><span class="dj-code">pagefile.sys</span></span><span class="dj-code r1l-sz">16.0 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1l-ask" aria-label="把 pagefile.sys 交给 Agent"><i class="pk-i pk-i--chat"></i>ASK</button></div><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--file pk-i--12"></i><span class="r1l-sn"><span class="dj-code">hiberfil.sys</span></span><span class="dj-code r1l-sz">12.7 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1l-ask" aria-label="把 hiberfil.sys 交给 Agent"><i class="pk-i pk-i--chat"></i>ASK</button></div><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--file pk-i--12"></i><span class="r1l-sn"><span class="dj-code">WinSxS</span></span><span class="dj-code r1l-sz">11.8 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1l-ask" aria-label="把 WinSxS 交给 Agent"><i class="pk-i pk-i--chat"></i>ASK</button></div><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1l-sn"><span class="dj-name">还原点</span></span><span class="dj-code r1l-sz">9.4 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1l-ask" aria-label="把 还原点 交给 Agent"><i class="pk-i pk-i--chat"></i>ASK</button></div><div class="pk-row r1l-r r1l-r--sys"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1l-sn"><span class="dj-name">WSL 虚拟磁盘</span></span><span class="dj-code r1l-sz">7.1 GB</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1l-ask" aria-label="把 WSL 虚拟磁盘 交给 Agent"><i class="pk-i pk-i--chat"></i>ASK</button></div><div class="pk-row r1l-r r1l-r--sys is-none"><i class="pk-i pk-i--file pk-i--12"></i><span class="r1l-sn"><span class="dj-code">Windows.old</span></span><span class="dj-code r1l-sz">—</span><span></span></div></div>
+</section>
+</div>
+</div></div>
+</div>
+<footer class="dj-strip"><i class="pk-i pk-i--file dj-sel-ico"></i><span class="r1c-sum"><span class="dj-size">8.4 GB</span><span class="dj-code">3 个文件</span></span>
+<span class="dj-acts"><button type="button" class="pk-btn pk-btn--danger pk-btn--sm"><i class="pk-i pk-i--trash"></i>RECYCLE</button></span><label class="pk-field pk-field--idle"><span class="pk-prompt">›</span><span class="dj-ph">问 Agent</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="发送"><i class="pk-i pk-i--send"></i></button></label></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["深色","浅色"],"default":"深色","section":"看"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.theme ?? '深色') === '浅色' ? 'light' : 'dark',
+    };
+  }
+}
+</script>
+</body>
+</html>

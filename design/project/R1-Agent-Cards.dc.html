@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Agent · 三种卡片和它们的状态</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/peck/tokens.css">
+<link rel="stylesheet" href="ds/peck/components/bundle.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Doto:wght@900&amp;family=IBM+Plex+Sans:wght@400;600&amp;display=swap">
+<style>
+@font-face{font-family:"Fusion Pixel 12";src:url("/_blob/78d2bcada02f7cddb8089aaf7449aa53") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"Departure Mono";src:url("/_blob/010d2970b7b94a39456033e0215bd93f") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+body{margin:0}
+.dj{--font-name:"Fusion Pixel 12","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;--font-body:"IBM Plex Sans","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;--font-code:"Departure Mono","Fusion Pixel 12","Microsoft YaHei UI","PingFang SC",monospace;box-sizing:border-box;position:relative;overflow:hidden}
+.dj *,.dj *:before,.dj *:after{box-sizing:border-box}
+.dj{--dj-cat-sys:#2A3566;--dj-cat-app:#3F3A8A;--dj-cat-dev:#5B3FA0;--dj-cat-cache:#6E5A3A;--dj-cat-media:#8A3F7A;--dj-cat-doc:#3A5F8F;--dj-cat-pack:#8A5540;--dj-cat-other:#1B2346;--dj-on-cat:#E8ECFF;
+--dj-clean-auto:#1C6B47;--dj-clean-ask:#7A5722;--dj-clean-none:#172040;--dj-clean-lock:#0F1630;--dj-hatch:rgba(159,170,222,.20)}
+.dj[data-theme="light"]{--dj-cat-sys:#AEB9DA;--dj-cat-app:#C6C2F7;--dj-cat-dev:#DDB8F5;--dj-cat-cache:#E4D9BE;--dj-cat-media:#F0C4E4;--dj-cat-doc:#BFD8F3;--dj-cat-pack:#EACBBC;--dj-cat-other:#E7EBF8;--dj-on-cat:#0B1030;
+--dj-clean-auto:#BFE8D2;--dj-clean-ask:#F6DDB4;--dj-clean-none:#E7EBF8;--dj-clean-lock:#F5F7FD;--dj-hatch:rgba(78,86,122,.22)}
+.dj-tm{position:relative;overflow:hidden;background:var(--color-panel-2)}
+.dj-tm-b{position:absolute;overflow:hidden}
+.dj-tm-g{background:var(--color-panel)}
+.dj-tm-h{position:absolute;left:0;top:0;right:0;height:16px;padding:0 5px;display:flex;gap:8px;align-items:center;font:11px/16px var(--font-code);white-space:nowrap}
+.dj-tm-h b{font-weight:400;color:var(--color-text);overflow:hidden;text-overflow:ellipsis}
+.dj-tm-h i{font-style:normal;margin-left:auto;color:var(--color-text-3)}
+.dj-tm-l{position:absolute;left:5px;top:3px;right:4px;font:11px/14px var(--font-code);color:var(--dj-on-cat);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dj-tm-l i{display:block;font-style:normal;opacity:.78}
+.dj-tm--cat .dj-tm-leaf.dj-c-sys{background:var(--dj-cat-sys)}.dj-tm--cat .dj-tm-leaf.dj-c-app{background:var(--dj-cat-app)}.dj-tm--cat .dj-tm-leaf.dj-c-dev{background:var(--dj-cat-dev)}.dj-tm--cat .dj-tm-leaf.dj-c-cache{background:var(--dj-cat-cache)}
+.dj-tm--cat .dj-tm-leaf.dj-c-media{background:var(--dj-cat-media)}.dj-tm--cat .dj-tm-leaf.dj-c-doc{background:var(--dj-cat-doc)}.dj-tm--cat .dj-tm-leaf.dj-c-pack{background:var(--dj-cat-pack)}.dj-tm--cat .dj-tm-leaf.dj-c-other{background:var(--dj-cat-other)}
+.dj-tm--clean .dj-tm-leaf{background:var(--dj-clean-none)}
+.dj-tm--clean .dj-tm-leaf.dj-k-auto{background:var(--dj-clean-auto)}.dj-tm--clean .dj-tm-leaf.dj-k-ask{background:var(--dj-clean-ask)}
+.dj-tm--clean .dj-tm-leaf.dj-k-lock{background:repeating-linear-gradient(135deg,var(--dj-hatch) 0 1px,transparent 1px 4px),var(--dj-clean-lock)}
+.dj-tm--clean .dj-tm-l{color:var(--color-text)}
+.dj{--dj-led-sys:#8799F5;--dj-led-app:#A198FF;--dj-led-dev:#C08CFF;--dj-led-cache:#C9A86A;--dj-led-media:#E87CCB;--dj-led-doc:#6FB2F0;--dj-led-pack:#E8906E;--dj-led-other:#8E9BD0}
+.dj[data-theme="light"]{--dj-led-sys:#3A4AA8;--dj-led-app:#5548D0;--dj-led-dev:#8A45D8;--dj-led-cache:#8A6A1E;--dj-led-media:#B8389A;--dj-led-doc:#2B6FB8;--dj-led-pack:#B0502A;--dj-led-other:#8C95B8}
+.dj-tm--dots{background:var(--color-page)}
+.dj-tm--dots .dj-tm-g{background:transparent}
+.dj-tm--dots .dj-tm-leaf{background:radial-gradient(circle at 2px 2px,var(--led) 1.15px,transparent 1.6px) 0 0/4px 4px,var(--color-panel-2)}
+.dj-tm--dots .dj-c-sys{--led:var(--dj-led-sys)}.dj-tm--dots .dj-c-app{--led:var(--dj-led-app)}.dj-tm--dots .dj-c-dev{--led:var(--dj-led-dev)}.dj-tm--dots .dj-c-cache{--led:var(--dj-led-cache)}
+.dj-tm--dots .dj-c-media{--led:var(--dj-led-media)}.dj-tm--dots .dj-c-doc{--led:var(--dj-led-doc)}.dj-tm--dots .dj-c-pack{--led:var(--dj-led-pack)}.dj-tm--dots .dj-c-other{--led:var(--dj-led-other)}
+.dj-tm--dots .dj-tm-l{left:4px;top:4px;right:auto;max-width:calc(100% - 8px);padding:0 4px;background:var(--color-panel);color:var(--color-text)}
+.dj-tm--dots .dj-tm-h{background:var(--color-panel)}
+.dj-tm .is-sel{outline:2px solid var(--color-cyan-block);outline-offset:-2px;box-shadow:var(--shadow-glow-block);z-index:2}
+.dj-sw{display:inline-block;width:10px;height:10px;flex:none}
+
+.dj{font-family:var(--font-body);color:var(--color-text)}
+.dj-name{font:400 12px/18px var(--font-name)}
+.dj-code{font:11px/18px var(--font-code)}
+.dj-dots{font-family:var(--font-dots);font-weight:900;letter-spacing:.06em}
+.dj-sp{flex:1}
+
+/* top bar */
+.dj-top{position:absolute;left:0;top:0;width:1440px;height:44px;display:flex;align-items:center;gap:var(--space-6);padding:0 var(--space-6) 0 var(--space-8)}
+.dj-brand{display:flex;align-items:center;gap:var(--space-4);color:var(--color-text);margin-right:var(--space-6)}
+.dj-brand svg{display:block;width:16px;height:16px}
+.dj-brand b{font:900 14px/16px var(--font-dots);letter-spacing:.08em}
+.dj-drive{gap:var(--space-4)}
+.dj-meter{display:grid;grid-template-columns:repeat(12,4px);gap:2px}
+.dj-meter i{display:block;height:12px;background:var(--color-block-off)}
+.dj-drive.is-on .dj-meter i.is-on{background:var(--color-cyan-block);box-shadow:var(--shadow-glow-block)}
+.dj-drive:not(.is-on) .dj-meter i.is-on{background:var(--color-line-strong)}
+.dj-drive .dj-code{color:var(--color-text-3)}
+.dj-drive.is-on .dj-code{color:var(--color-text-2)}
+.dj-top .pk-tabs{margin-left:var(--space-8)}
+.dj-tabs em{font-style:normal;margin-left:2px;color:var(--color-warn)}
+.dj-meta{color:var(--color-text-3);white-space:nowrap}
+
+/* stage */
+.dj-stage{position:absolute;left:0;top:44px;width:1440px;height:804px}
+
+/* legend bar under the map: the look switch, then the legend drawn as a one-row treemap */
+.dj-legend{position:absolute;left:0;top:818px;width:1440px;height:30px;display:flex;align-items:stretch;gap:1px;background:var(--color-panel)}
+.dj-look{display:flex;align-items:center;gap:var(--space-1);padding:0 var(--space-4) 0 var(--space-6)}
+.dj-legend-row{flex:1;display:flex;gap:1px;min-width:0;padding:1px 0 0}
+.dj-legend-row span{display:flex;align-items:center;gap:var(--space-3);min-width:0;padding:0 var(--space-3);overflow:hidden;white-space:nowrap;color:var(--dj-on-cat)}
+.dj-legend-row span i{font:11px/18px var(--font-code);font-style:normal;opacity:.78}
+.dj-legend--clean .dj-legend-row span{color:var(--color-text)}
+.dj-lock{background:repeating-linear-gradient(135deg,var(--dj-hatch) 0 1px,transparent 1px 4px),var(--dj-clean-lock)}
+
+/* floating panels: cut out of the map with a ring of page colour, so they read as lying on top in both themes */
+.dj-float{position:absolute;z-index:5;padding:4px;background:var(--color-page);clip-path:var(--pk-clip)}
+.dj-float>.pk-mod{--pk-edge:var(--color-line-strong)}
+.dj-float--tl{left:8px;top:52px}
+.dj-float--tr{right:8px;top:52px}
+.dj-tree{width:320px;padding:12px 10px 10px}
+.dj-tree .pk-mod-head{margin:0 4px 8px}
+.dj-ghead{display:grid;grid-template-columns:minmax(0,1fr) 58px 40px;gap:6px;padding:0 6px 4px 24px;margin-bottom:4px;border-bottom:1px dotted var(--color-line-strong)}
+.dj-ghead span{font:900 13px/16px var(--font-dots);letter-spacing:.06em;color:var(--color-text-3);text-align:right}
+.dj-ghead span:first-child{text-align:left}
+.dj-ghead .is-sort{color:var(--color-text)}
+.dj-tree .pk-row{grid-template-columns:12px minmax(0,1fr) 58px 40px}
+.dj-tree .pk-row>.dj-code{text-align:right;color:var(--color-text-2)}
+.dj-tree .pk-row>.dj-pc{color:var(--color-text-3)}
+.dj-tree .pk-row.is-on>.dj-code{color:var(--color-text)}
+.dj-tree .pk-row--dir .pk-row-name{color:var(--color-text-2)}
+.dj-tree .pk-row.is-on .pk-row-name{color:var(--color-text)}
+.dj-agent{width:384px}
+
+/* bottom strip: what is selected, then the prompt */
+.dj-strip{position:absolute;left:0;top:848px;width:1440px;height:52px;display:flex;align-items:center;gap:var(--space-6);padding:0 12px 0 var(--space-8);background:var(--color-panel)}
+.dj-sel-ico{color:var(--color-cyan-text)}
+.dj-path{white-space:nowrap;color:var(--color-text-3);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dj-path b{font-weight:400;color:var(--color-text)}
+.dj-size{font:900 17px/17px var(--font-dots);color:var(--color-text);white-space:nowrap}
+.dj-share{color:var(--color-text-2);white-space:nowrap}
+.dj-acts{display:flex;gap:var(--space-2);margin-left:var(--space-3)}
+.dj-strip .pk-field{flex:none;width:392px;height:38px;margin-left:auto;gap:var(--space-4);padding-right:4px}
+.dj-strip .pk-field .pk-prompt{margin-right:0}
+.dj-strip .pk-field .dj-ph{flex:1;color:var(--color-text-3);font-size:13px;white-space:nowrap}
+.dj-strip .pk-field .pk-caret{margin:0 -4px 0 -2px}
+.dj-strip .pk-field--idle{background:var(--color-line-strong)}
+
+.r1g-card{padding:14px 18px 14px}
+.r1g-head{display:flex;align-items:center;gap:var(--space-5);margin-bottom:var(--space-5)}
+.r1g-ico{display:flex;align-items:center;justify-content:center;width:26px;height:26px;flex:none;clip-path:var(--pk-clip2);background:var(--color-raised);color:var(--color-text-2)}
+.r1g-ico--wait{background:var(--color-warn-soft);color:var(--color-warn)}
+.r1g-ico--run{background:var(--color-cyan-soft);color:var(--color-cyan-text)}
+.r1g-ico--ok{background:var(--color-ok-soft);color:var(--color-ok)}
+.r1g-ico--bad{background:var(--color-bad-soft);color:var(--color-bad)}
+.r1g-title{flex:1;min-width:0;font:400 12px/18px var(--font-name);color:var(--color-text);white-space:nowrap}
+.r1g-sum{font:900 17px/17px var(--font-dots);letter-spacing:.04em;color:var(--color-text);white-space:nowrap}
+.r1g-time{font:900 14px/14px var(--font-dots);color:var(--color-cyan-text);text-shadow:var(--shadow-glow-dot)}
+.r1g-head .pk-state{font-size:14px}
+.r1g-items{display:flex;flex-direction:column}
+.r1g-item{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:var(--space-6);align-items:start;width:100%;padding:var(--space-4) 0;margin:0;border:0;background:none;text-align:left;font:inherit;color:var(--color-text)}
+.r1g-item+.r1g-item{border-top:1px dotted var(--color-line-strong)}
+.r1g-item.pk-opt{clip-path:none;padding:var(--space-4) 0}
+.r1g-item.pk-opt[aria-checked="true"],.r1g-item.pk-opt:active{background:none}
+.r1g-item>.pk-i{margin-top:3px;width:16px;height:16px}
+.r1g-item>.pk-twinkle{margin:4px 0 0 3px}
+.r1g-item .pk-check{margin-top:1px}
+.r1g-path{display:block;font:11px/18px var(--font-code);color:var(--color-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r1g-path em{font-style:normal;color:var(--color-text-3)}
+.r1g-why{display:flex;align-items:center;gap:var(--space-3);font-size:12px;line-height:18px;color:var(--color-text-3);white-space:nowrap}
+.r1g-why .pk-tag{height:18px;padding:0 5px;gap:3px;font:400 12px/18px var(--font-name);letter-spacing:0;color:var(--color-text-2)}
+.r1g-why .pk-tag .pk-i{width:12px;height:12px}
+.r1g-why--ok{color:var(--color-ok)}
+.r1g-why--bad{color:var(--color-bad)}
+.r1g-why--run{color:var(--color-cyan-text)}
+.r1g-size{font:11px/18px var(--font-code);color:var(--color-text-2);white-space:nowrap}
+.r1g-item.is-off .r1g-size,.r1g-item.is-off .r1g-path{color:var(--color-text-3)}
+.r1g-foot{display:flex;align-items:center;gap:var(--space-3);margin-top:var(--space-5);padding-top:var(--space-5);border-top:1px dotted var(--color-line-strong)}
+.r1g-foot .dj-sp{flex:1}
+.r1g-tot{font:11px/18px var(--font-code);color:var(--color-text-2);white-space:nowrap}
+.r1g-hint{display:flex;align-items:center;gap:var(--space-3);font-size:12px;line-height:18px;color:var(--color-text-3);white-space:nowrap}
+.r1g-hint .pk-i{width:12px;height:12px;flex:none}
+.r1g-q{font:400 12px/18px var(--font-name);color:var(--color-warn);white-space:nowrap}
+.r1g-code{margin:0;padding:var(--space-4) var(--space-5);clip-path:var(--pk-clip2);background:var(--color-panel-2);font:11px/18px var(--font-code);color:var(--color-text);white-space:pre-wrap;word-break:break-all}
+.r1g-code b{font-weight:400;color:var(--color-cyan-text);margin-right:var(--space-3)}
+.r1g-out{margin:var(--space-3) 0 0;padding:var(--space-4) var(--space-5);background:var(--color-panel-2);font:11px/18px var(--font-code);color:var(--color-text-3);white-space:pre;overflow:hidden}
+.r1g-out span{display:block;overflow:hidden;text-overflow:ellipsis}
+.r1g-out .is-last{color:var(--color-text)}
+.r1g-out .is-bad{color:var(--color-bad);white-space:pre-wrap;word-break:break-all}
+.r1g-what{margin:var(--space-4) 0 0;font-size:12.5px;line-height:19px;color:var(--color-text-2)}
+.r1g-kv{display:grid;grid-template-columns:44px minmax(0,1fr);gap:var(--space-1) var(--space-5);margin:var(--space-4) 0 0;font-size:12.5px;line-height:19px}
+.r1g-kv dt{font:400 12px/19px var(--font-name);color:var(--color-text-3)}
+.r1g-kv dd{margin:0;min-width:0;color:var(--color-text)}
+.r1g-kv dd code{font:11px/19px var(--font-code)}
+.r1g-kv dd b{font:900 14px/19px var(--font-dots);letter-spacing:.04em}
+.r1g-rule{font:400 12px/18px var(--font-name);color:var(--color-text)}
+.r1g-exit{font:900 14px/14px var(--font-dots);letter-spacing:.06em;white-space:nowrap}
+.r1g-exit--ok{color:var(--color-ok)}
+.r1g-exit--bad{color:var(--color-bad)}
+.r1g-tagx{gap:4px}
+.r1g-tagx .pk-i{width:12px;height:12px}
+
+.r1g-sheet{position:absolute;left:52px;top:36px;right:52px}
+.r1g-top{display:flex;align-items:baseline;gap:var(--space-10);margin:0 0 var(--space-12)}
+.r1g-top h1{margin:0;font:900 26px/26px var(--font-dots);letter-spacing:.08em;color:var(--color-text)}
+.r1g-top p{margin:0;font-size:12.5px;line-height:19px;color:var(--color-text-2)}
+.r1g-top .pk-who{margin-left:auto;font:900 13px/16px var(--font-dots);letter-spacing:.06em;color:var(--color-text-2)}
+.r1g-cols{display:grid;grid-template-columns:repeat(4,384px);gap:40px;align-items:start}
+.r1g-col{display:flex;flex-direction:column;gap:var(--space-12)}
+.r1g-label{margin:0 0 var(--space-4);font:900 13px/16px var(--font-dots);letter-spacing:.08em;color:var(--color-text-3)}
+</style>
+</helmet>
+<div class="pk pk-dots dj r1g" data-theme="{{theme}}" style="width:1760px;height:1340px">
+<div class="r1g-sheet">
+<div class="r1g-top"><h1>AGENT CARDS</h1><p>每张是不同的时刻，各自最多一个青色主按钮；只有等你的卡片描琥珀边。宽 384，和浮着的 Agent 板一样。</p><span class="pk-who"><i class="pk-dot pk-dot--api"></i>DEEPSEEK</span></div>
+<div class="r1g-cols"><div class="r1g-col"><div class="r1g-spec"><p class="r1g-label">TRASH · WAITING</p><section class="pk-mod pk-mod--wait r1g-card" style="width:384px" aria-label="移到回收站">
+<span class="pk-card-edge" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+<p class="r1g-head"><span class="r1g-ico r1g-ico--wait"><i class="pk-i pk-i--trash"></i></span><span class="r1g-title">移到回收站</span><span class="r1g-sum">10.6 GB</span></p>
+<div class="r1g-items"><button type="button" class="pk-opt r1g-item" role="checkbox" aria-checked="true"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span style="min-width:0"><span class="r1g-path"><em>Downloads\</em>ubuntu-26.04-desktop-amd64.iso</span><span class="r1g-why">系统镜像 · 2026-05-08 下的</span></span><span class="r1g-size">6.1 GB</span></button><button type="button" class="pk-opt r1g-item" role="checkbox" aria-checked="true"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span style="min-width:0"><span class="r1g-path"><em>Projects\</em>old-experiments</span><span class="r1g-why">4 个月没动 · 没有 .git</span></span><span class="r1g-size">4.5 GB</span></button></div>
+<div class="r1g-foot"><span class="r1g-tot">2 项</span><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost">SKIP</button><button type="button" class="pk-btn pk-btn--primary"><i class="pk-i pk-i--check"></i>APPROVE</button></div>
+</section></div><div class="r1g-spec"><p class="r1g-label">TRASH · PROTECTED</p><section class="pk-mod pk-mod--wait r1g-card" style="width:384px" aria-label="移到回收站">
+<span class="pk-card-edge" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+<p class="r1g-head"><span class="r1g-ico r1g-ico--wait"><i class="pk-i pk-i--trash"></i></span><span class="r1g-title">移到回收站</span><span class="r1g-sum">10.6 GB</span></p>
+<div class="r1g-items"><button type="button" class="pk-opt r1g-item" role="checkbox" aria-checked="true"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span style="min-width:0"><span class="r1g-path"><em>Downloads\</em>ubuntu-26.04-desktop-amd64.iso</span><span class="r1g-why">系统镜像 · 2026-05-08 下的</span></span><span class="r1g-size">6.1 GB</span></button><button type="button" class="pk-opt r1g-item" role="checkbox" aria-checked="true"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span style="min-width:0"><span class="r1g-path"><em>Projects\</em>old-experiments</span><span class="r1g-why">4 个月没动 · 没有 .git</span></span><span class="r1g-size">4.5 GB</span></button><button type="button" class="pk-opt r1g-item is-off" role="checkbox" aria-checked="false"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span style="min-width:0"><span class="r1g-path"><em>C:\ProgramData\</em>Package Cache</span><span class="r1g-why"><em class="pk-tag"><i class="pk-i pk-i--lock"></i>受保护</em>安装程序修复、卸载时要用</span></span><span class="r1g-size">4.4 GB</span></button></div>
+<div class="r1g-foot"><span class="r1g-tot">2 / 3 项</span><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost">SKIP</button><button type="button" class="pk-btn pk-btn--primary"><i class="pk-i pk-i--check"></i>APPROVE</button></div>
+</section></div><div class="r1g-spec"><p class="r1g-label">TRASH · PROTECTED · CONFIRM</p><section class="pk-mod pk-mod--wait r1g-card" style="width:384px" aria-label="移到回收站">
+<span class="pk-card-edge" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+<p class="r1g-head"><span class="r1g-ico r1g-ico--wait"><i class="pk-i pk-i--trash"></i></span><span class="r1g-title">移到回收站</span><span class="r1g-sum">15.0 GB</span></p>
+<div class="r1g-items"><button type="button" class="pk-opt r1g-item" role="checkbox" aria-checked="true"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span style="min-width:0"><span class="r1g-path"><em>Downloads\</em>ubuntu-26.04-desktop-amd64.iso</span><span class="r1g-why">系统镜像 · 2026-05-08 下的</span></span><span class="r1g-size">6.1 GB</span></button><button type="button" class="pk-opt r1g-item" role="checkbox" aria-checked="true"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span style="min-width:0"><span class="r1g-path"><em>Projects\</em>old-experiments</span><span class="r1g-why">4 个月没动 · 没有 .git</span></span><span class="r1g-size">4.5 GB</span></button><button type="button" class="pk-opt r1g-item" role="checkbox" aria-checked="true"><span class="pk-check"><i class="pk-i pk-i--check pk-i--12"></i></span><span style="min-width:0"><span class="r1g-path"><em>C:\ProgramData\</em>Package Cache</span><span class="r1g-why"><em class="pk-tag"><i class="pk-i pk-i--lock"></i>受保护</em>安装程序修复、卸载时要用</span></span><span class="r1g-size">4.4 GB</span></button></div>
+<div class="r1g-foot"><i class="pk-i pk-i--lock" style="color:var(--color-warn)"></i><span class="r1g-q">受保护的也移走？</span><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost">BACK</button><button type="button" class="pk-btn pk-btn--fill"><i class="pk-i pk-i--trash"></i>MOVE 3</button></div>
+</section></div></div><div class="r1g-col"><div class="r1g-spec"><p class="r1g-label">TRASH · MOVING</p><section class="pk-mod pk-mod--run r1g-card" style="width:384px" aria-label="移到回收站">
+
+<p class="r1g-head"><span class="r1g-ico r1g-ico--run"><i class="pk-i pk-i--trash"></i></span><span class="r1g-title">移到回收站</span><span class="pk-state">RUN</span></p>
+<div class="r1g-items"><div class="r1g-item"><i class="pk-i pk-i--check" style="color:var(--color-ok)"></i><span style="min-width:0"><span class="r1g-path"><em>Downloads\</em>ubuntu-26.04-desktop-amd64.iso</span><span class="r1g-why r1g-why--ok">已移到回收站</span></span><span class="r1g-size">6.1 GB</span></div><div class="r1g-item"><span class="pk-twinkle" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span style="min-width:0"><span class="r1g-path"><em>Projects\</em>old-experiments</span><span class="r1g-why r1g-why--run">正在移 · 29,827 个文件</span></span><span class="r1g-size">4.5 GB</span></div></div>
+
+</section></div><div class="r1g-spec"><p class="r1g-label">TRASH · DONE</p><section class="pk-mod r1g-card" style="width:384px" aria-label="移到回收站">
+
+<p class="r1g-head"><span class="r1g-ico r1g-ico--ok"><i class="pk-i pk-i--trash"></i></span><span class="r1g-title">移到回收站</span><span class="pk-state pk-state--done">DONE</span></p>
+<div class="r1g-items"><div class="r1g-item"><i class="pk-i pk-i--check" style="color:var(--color-ok)"></i><span style="min-width:0"><span class="r1g-path"><em>Downloads\</em>ubuntu-26.04-desktop-amd64.iso</span><span class="r1g-why r1g-why--ok">已移到回收站</span></span><span class="r1g-size">6.1 GB</span></div><div class="r1g-item"><i class="pk-i pk-i--check" style="color:var(--color-ok)"></i><span style="min-width:0"><span class="r1g-path"><em>Projects\</em>old-experiments</span><span class="r1g-why r1g-why--ok">已移到回收站</span></span><span class="r1g-size">4.5 GB</span></div></div>
+<div class="r1g-foot"><span class="r1g-hint"><i class="pk-i pk-i--undo"></i>回收站里能还原 · 清空后才腾出</span><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--out"></i>BIN</button></div>
+</section></div><div class="r1g-spec"><p class="r1g-label">TRASH · PARTLY FAILED</p><section class="pk-mod pk-mod--err r1g-card" style="width:384px" aria-label="移到回收站">
+
+<p class="r1g-head"><span class="r1g-ico r1g-ico--bad"><i class="pk-i pk-i--trash"></i></span><span class="r1g-title">移到回收站</span><span class="pk-state pk-state--err">1 / 2</span></p>
+<div class="r1g-items"><div class="r1g-item"><i class="pk-i pk-i--check" style="color:var(--color-ok)"></i><span style="min-width:0"><span class="r1g-path"><em>Downloads\</em>ubuntu-26.04-desktop-amd64.iso</span><span class="r1g-why r1g-why--ok">已移到回收站</span></span><span class="r1g-size">6.1 GB</span></div><div class="r1g-item"><i class="pk-i pk-i--x" style="color:var(--color-bad)"></i><span style="min-width:0"><span class="r1g-path"><em>Projects\</em>old-experiments</span><span class="r1g-why r1g-why--bad">cache.db 正被 python.exe 用着</span></span><span class="r1g-size">4.5 GB</span></div></div>
+<div class="r1g-foot"><span class="r1g-hint"><i class="pk-i pk-i--undo"></i>回收站里能还原</span><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost">SKIP</button><button type="button" class="pk-btn"><i class="pk-i pk-i--play"></i>RETRY</button></div>
+</section></div><div class="r1g-spec"><p class="r1g-label">ASK</p><section class="pk-mod pk-mod--wait pk-ask" style="width:384px" aria-label="Agent 问你"><span class="pk-card-edge" aria-hidden="true"><i></i><i></i><i></i><i></i></span><p class="pk-mod-head"><span class="pk-mod-label">ASK</span><span class="pk-who"><i class="pk-dot pk-dot--api"></i>DEEPSEEK</span><span class="pk-mod-count" style="margin-left:auto">1/1</span></p>
+<p class="pk-ask-q">ml-playground\data 能重新下吗</p>
+<p class="pk-ask-d">9.9 GB，我只看得到文件名，分不清是下载的还是你做的。</p>
+<div class="pk-ask-opts">
+<button type="button" class="pk-opt" role="radio" aria-checked="true"><span class="pk-radio"></span><span><b class="pk-opt-name">留着 <em class="pk-tag pk-tag--rec">DEFAULT</em></b><span class="pk-opt-desc">以后不再提它</span></span><span class="pk-opt-key">1</span></button>
+<button type="button" class="pk-opt" role="radio" aria-checked="false"><span class="pk-radio"></span><span><b class="pk-opt-name">能重新下</b><span class="pk-opt-desc">出一张移到回收站的卡片</span></span><span class="pk-opt-key">2</span></button>
+<button type="button" class="pk-opt" role="radio" aria-checked="false"><span class="pk-radio"></span><span><b class="pk-opt-name">我自己看看</b><span class="pk-opt-desc">在资源管理器里打开</span></span><span class="pk-opt-key">3</span></button>
+</div>
+<div class="pk-ask-foot"><button type="button" class="pk-btn pk-btn--ghost">LATER</button><span class="pk-sp"></span><button type="button" class="pk-btn pk-btn--primary">SUBMIT</button></div></section></div></div><div class="r1g-col"><div class="r1g-spec"><p class="r1g-label">COMMAND · WAITING</p><section class="pk-mod pk-mod--wait r1g-card" style="width:384px" aria-label="跑一条命令">
+<span class="pk-card-edge" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+<p class="r1g-head"><span class="r1g-ico r1g-ico--wait"><i class="pk-i pk-i--term"></i></span><span class="r1g-title">跑一条命令</span><em class="pk-tag pk-tag--high">HIGH</em></p>
+<pre class="r1g-code"><b>›</b>docker system prune --all --volumes --force</pre>
+<p class="r1g-what">删停掉的容器、没在用的镜像、卷和构建缓存。</p>
+<dl class="r1g-kv"><dt>腾出</dt><dd><b>12.3 GB</b> · 在 Docker 的虚拟磁盘里</dd><dt>恢复</dt><dd>不能，卷里的数据回不来</dd></dl>
+<div class="r1g-foot"><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--file"></i>COPY</button><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost">SKIP</button><button type="button" class="pk-btn pk-btn--primary"><i class="pk-i pk-i--play"></i>RUN</button></div>
+</section></div><div class="r1g-spec"><p class="r1g-label">COMMAND · ADMIN ONLY</p><section class="pk-mod pk-mod--wait r1g-card" style="width:384px" aria-label="跑一条命令">
+<span class="pk-card-edge" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+<p class="r1g-head"><span class="r1g-ico r1g-ico--wait"><i class="pk-i pk-i--shield"></i></span><span class="r1g-title">跑一条命令</span><em class="pk-tag r1g-tagx"><i class="pk-i pk-i--shield"></i>ADMIN</em></p>
+<pre class="r1g-code"><b>›</b>Optimize-VHD -Path &quot;C:\Users\me\AppData\Local\Docker\wsl\data\ext4.vhdx&quot; -Mode Full</pre>
+<p class="r1g-what">压缩 Docker 的虚拟磁盘，把空出来的还给 C 盘。先退出 Docker。</p>
+<dl class="r1g-kv"><dt>腾出</dt><dd><b>12.3 GB</b></dd><dt>怎么跑</dt><dd>管理员 PowerShell 里粘贴</dd></dl>
+<div class="r1g-foot"><span class="r1g-hint"><i class="pk-i pk-i--shield"></i>要管理员，不在这里跑</span><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost">SKIP</button><button type="button" class="pk-btn pk-btn--primary"><i class="pk-i pk-i--file"></i>COPY</button></div>
+</section></div><div class="r1g-spec"><p class="r1g-label">COMMAND · RUNNING</p><section class="pk-mod pk-mod--run r1g-card" style="width:384px" aria-label="跑一条命令">
+
+<p class="r1g-head"><span class="r1g-ico r1g-ico--run"><i class="pk-i pk-i--term"></i></span><span class="r1g-title">跑一条命令</span><span class="r1g-time">0:14</span><span class="pk-state">RUN</span></p>
+<pre class="r1g-code"><b>›</b>docker system prune --all --volumes --force</pre><div class="r1g-out"><span>Deleted Images:</span><span>untagged: node:20-bookworm</span><span>deleted: sha256:7d1e0c4a9b62f1…</span><span>untagged: python:3.12-slim</span><span class="is-last">deleted: sha256:a03f88e2c51d97…</span></div>
+<div class="r1g-foot"><span class="r1g-hint"><i class="pk-i pk-i--clock"></i>60 秒没输出就停</span><span class="dj-sp"></span><button type="button" class="pk-btn"><i class="pk-i pk-i--stop"></i>STOP</button></div>
+</section></div></div><div class="r1g-col"><div class="r1g-spec"><p class="r1g-label">COMMAND · DONE</p><section class="pk-mod r1g-card" style="width:384px" aria-label="跑一条命令">
+
+<p class="r1g-head"><span class="r1g-ico r1g-ico--ok"><i class="pk-i pk-i--term"></i></span><span class="r1g-title">跑一条命令</span><span class="r1g-exit r1g-exit--ok">EXIT 0</span></p>
+<pre class="r1g-code"><b>›</b>docker system prune --all --volumes --force</pre><div class="r1g-out"><span>deleted: sha256:5be14c09d7a3e8…</span><span>Deleted build cache objects: 214</span><span class="is-last">Total reclaimed space: 12.31GB</span></div>
+<p class="r1g-what">空间还在虚拟磁盘里，压缩后才还给 C 盘。</p>
+<div class="r1g-foot"><span class="r1g-hint"><i class="pk-i pk-i--clock"></i>0:41</span><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--file"></i>COPY</button></div>
+</section></div><div class="r1g-spec"><p class="r1g-label">COMMAND · FAILED</p><section class="pk-mod pk-mod--err r1g-card" style="width:384px" aria-label="跑一条命令">
+
+<p class="r1g-head"><span class="r1g-ico r1g-ico--bad"><i class="pk-i pk-i--term"></i></span><span class="r1g-title">跑一条命令</span><span class="r1g-exit r1g-exit--bad">EXIT 1</span></p>
+<pre class="r1g-code"><b>›</b>docker system prune --all --volumes --force</pre><div class="r1g-out"><span class="is-bad">error during connect: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.</span></div>
+<p class="r1g-what">Docker 没在运行。</p>
+<div class="r1g-foot"><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--file"></i>COPY</button><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost">SKIP</button><button type="button" class="pk-btn"><i class="pk-i pk-i--play"></i>RETRY</button></div>
+</section></div><div class="r1g-spec"><p class="r1g-label">RULE · WAITING</p><section class="pk-mod pk-mod--wait r1g-card" style="width:384px" aria-label="加进一键清理">
+<span class="pk-card-edge" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+<p class="r1g-head"><span class="r1g-ico r1g-ico--wait"><i class="pk-i pk-i--plus"></i></span><span class="r1g-title">加进一键清理</span><span class="r1g-sum">1.2 GB</span></p>
+<p class="r1g-rule">Turborepo 的缓存</p>
+<dl class="r1g-kv"><dt>匹配</dt><dd><code>Projects\*\.turbo</code></dd><dt>重建</dt><dd>下次 turbo build 自己生成</dd><dt>默认</dt><dd>不勾</dd><dt>今天</dt><dd>3 处 · <b>1.2 GB</b></dd></dl>
+<div class="r1g-foot"><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost">SKIP</button><button type="button" class="pk-btn pk-btn--primary"><i class="pk-i pk-i--plus"></i>ADD</button></div>
+</section></div><div class="r1g-spec"><p class="r1g-label">RULE · ADDED</p><section class="pk-mod r1g-card" style="width:384px" aria-label="加进一键清理">
+
+<p class="r1g-head"><span class="r1g-ico r1g-ico--ok"><i class="pk-i pk-i--plus"></i></span><span class="r1g-title">加进一键清理</span><span class="pk-state pk-state--done">DONE</span></p>
+<p class="r1g-rule">Turborepo 的缓存</p>
+<dl class="r1g-kv"><dt>匹配</dt><dd><code>Projects\*\.turbo</code></dd><dt>重建</dt><dd>下次 turbo build 自己生成</dd><dt>默认</dt><dd>不勾</dd></dl>
+<div class="r1g-foot"><span class="r1g-hint"><i class="pk-i pk-i--check"></i>CLEAN 里单独一类</span><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--undo"></i>UNDO</button></div>
+</section></div></div></div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["深色","浅色"],"default":"深色","section":"看"},"$preview":{"width":1760,"height":1340}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      theme: (this.props.theme ?? '深色') === '浅色' ? 'light' : 'dark',
+    };
+  }
+}
+</script>
+</body>
+</html>

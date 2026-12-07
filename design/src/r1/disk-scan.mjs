@@ -12,9 +12,9 @@ const keep = (node, names, inner = {}) => {
   return { ...node, children, size: children.reduce((s, c) => s + c.size, 0), files: children.reduce((s, c) => s + c.files, 0) };
 };
 const CUR = find('Users', 'me', 'Projects', 'old-experiments');
-const done = keep(ROOT, ['$Recycle.Bin', 'Program Files', 'Program Files (x86)', 'ProgramData', 'System Volume Information', 'NTFS 元数据', 'pagefile.sys', 'hiberfil.sys', 'swapfile.sys', 'Users'], {
+const done = keep(ROOT, ['$Recycle.Bin', 'Program Files', 'Program Files (x86)', 'System Volume Information', 'NTFS 元数据', 'pagefile.sys', 'hiberfil.sys', 'swapfile.sys', 'Users'], {
   Users: (u) => keep(u, ['me'], {
-    me: (m) => keep(m, ['.cargo', '.gradle', '.nuget', '.rustup', '.vscode', 'AppData', 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Projects'], {
+    me: (m) => keep(m, ['.cargo', '.gradle', '.nuget', '.rustup', '.vscode', 'AppData', 'Desktop', 'Downloads', 'Projects'], {
       Projects: (p) => keep(p, ['ml-playground', 'notes-sync', 'old-experiments']),
     }),
   }),
@@ -48,10 +48,11 @@ const css = SHELL_CSS + `
 .r1n-mod{width:360px}
 .r1n-top{display:flex;align-items:center;gap:var(--space-6);margin-bottom:var(--space-6)}
 .r1n-top .pk-state{margin-right:auto}
-.r1n-read{display:flex;gap:var(--space-10);margin-top:var(--space-7)}
+.r1n-read{display:flex;gap:var(--space-11);margin-top:var(--space-7)}
+.r1n-read b{white-space:nowrap}
 .r1n-read div{display:flex;flex-direction:column;gap:var(--space-2)}
 .r1n-read span{font:900 var(--text-label)/16px var(--font-dots);letter-spacing:.06em;color:var(--color-text-3)}
-.r1n-at{display:flex;align-items:center;gap:var(--space-3);margin-top:var(--space-6);padding-top:var(--space-5);border-top:1px dotted var(--color-line-strong);color:var(--color-text-2);min-width:0}
+.r1n-at{display:flex;align-items:center;gap:var(--space-3);margin:var(--space-7) 0 0;padding-top:var(--space-6);border-top:1px dotted var(--color-line-strong);color:var(--color-text-2);min-width:0}
 .r1n-at .dj-code{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 `;
 
@@ -62,10 +63,8 @@ ${blocks(28, FRAC)}
 <div class="r1n-read">
 <div><span>FILES</span><b class="pk-readout pk-readout--num" style="color:var(--color-text);text-shadow:none">${count(done.files)}</b></div>
 <div><span>TIME</span><b class="pk-readout pk-readout--num" style="color:var(--color-text);text-shadow:none">1.6 s</b></div>
-<span class="dj-sp"></span>
-<button type="button" class="pk-btn" style="align-self:flex-end"><i class="pk-i pk-i--stop"></i>STOP</button>
 </div>
-<p class="r1n-at"><i class="pk-i pk-i--folder pk-i--12"></i><span class="dj-code">${esc(CUR.path)}</span></p>
+<p class="r1n-at"><i class="pk-i pk-i--folder pk-i--12"></i><span class="dj-code">${esc(CUR.path)}</span><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--sm"><i class="pk-i pk-i--stop"></i>STOP</button></p>
 </section></div>`;
 
 const body = `${topBar({ tab: 'DISK', pending: 0, right: '' })}

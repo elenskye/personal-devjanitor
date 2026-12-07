@@ -4,7 +4,7 @@
 //   node design/src/gen.mjs --board ex1/treemap.mjs   one board's file only (canvas.json untouched)
 // A board module exports default { file, title, w, h, html } (html = the whole .dc.html source).
 // canvas.json: a board that is already listed keeps its frame position (the owner may have moved it on the canvas);
-// new boards are appended to the right of their page's row.
+// a new board takes the x / y written in pages.json.
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -30,14 +30,13 @@ const index = existsSync(indexPath)
 for (const page of PAGES) {
   if (!index.pages.some((p) => p.id === page.id)) index.pages.push({ id: page.id, name: page.name });
   if (only && only !== page.id) continue;
-  let x = 0;
-  for (const b of Object.values(index.boards)) if (b.page === page.id) x = Math.max(x, b.x + b.w + 80);
-  for (const mod of page.boards) {
+  for (const entry of page.boards) {
+    // "treemap.mjs" or { mod, x, y }: x / y place a board the first time it appears; afterwards canvas.json wins
+    const { mod, x = 0, y = 0 } = typeof entry === 'string' ? { mod: entry } : entry;
     const m = (await import(pathToFileURL(join(HERE, page.id, mod)).href)).default;
     writeFileSync(join(PROJECT, m.file), m.html);
     const prev = index.boards[m.file];
-    index.boards[m.file] = { x: prev?.x ?? x, y: prev?.y ?? (page.y ?? 0), ...prev, w: m.w, h: m.h, title: m.title, page: page.id, radius: 12, ...(m.interactive ? { is_interactive: true } : {}) };
-    if (!prev) x += m.w + 80;
+    index.boards[m.file] = { x, y, ...prev, w: m.w, h: m.h, title: m.title, page: page.id, radius: 12, ...(m.interactive ? { is_interactive: true } : {}) };
     if (!index.order.includes(m.file)) index.order.push(m.file);
     console.log(`${m.file}  ${m.w}×${m.h}  ${(m.html.length / 1024).toFixed(0)} KB`);
   }

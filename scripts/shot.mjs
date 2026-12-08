@@ -1,6 +1,7 @@
 // Screenshots of the built app in ?mock, every page × dark/light, to compare with design/.shots/.
 //   pnpm build && pnpm shot [page …] [--size 1440x900] [--out .shots/app] [--states done,drill]
-// DISK is shot once per mock state (src/api/mock/backend.ts: first scan done error slow drill search) → disk-<state>-<theme>.png.
+// DISK is shot once per mock state (src/api/mock/backend.ts: first scan done error slow drill search disk-clean) → disk-<state>-<theme>.png;
+// CLEAN once per view (one done dupes big packs sys: R1-Clean, -Done, -Lists) → clean-<view>-<theme>.png.
 // Serves dist/ itself (builds nothing), drives the globally installed Playwright (Chromium, deviceScaleFactor 1).
 // The theme comes from the emulated system colour scheme (settings.theme is 'system' in a fresh mock).
 // Fails (exit 1) on console errors, page errors or failed requests.
@@ -10,7 +11,7 @@ import { launch, ROOT, serve } from './browser.mjs';
 
 const PAGES = ['disk', 'clean', 'env', 'agent', 'set'];
 const THEMES = ['dark', 'light'];
-const STATES = ['first', 'scan', 'done', 'error', 'slow', 'drill', 'search'];
+const STATES = ['first', 'scan', 'done', 'error', 'slow', 'drill', 'search', 'disk-clean'];
 /** What must be on screen before a DISK state is shot. */
 const READY = {
   first: '.dj-first-drv',
@@ -20,8 +21,19 @@ const READY = {
   done: '.dj-trow.is-on',
   drill: '.dj-crumb .is-here',
   search: '.dj-hit.is-on',
+  'disk-clean': '.dj-legend--clean',
 };
-const DRAWN = new Set(['done', 'drill', 'search', 'error']); // states with a map: wait for the canvas paint
+const DRAWN = new Set(['done', 'drill', 'search', 'error', 'disk-clean']); // states with a map: wait for the canvas paint
+/** CLEAN's views: the mock state, the hash and what must be on screen. */
+const CLEAN = {
+  one: { state: 'done', hash: 'clean', ready: '.dj-cl-band .dj-cl-b.is-on' },
+  done: { state: 'clean-done', hash: 'clean', ready: '.dj-cl-res .dj-cl-skip' },
+  dupes: { state: 'clean-dupes', hash: 'clean/dupes', ready: '.dj-cl-dg .dj-cl-copy' },
+  big: { state: 'done', hash: 'clean/big', ready: '.dj-cl-frow' },
+  packs: { state: 'done', hash: 'clean/packs', ready: '.dj-cl-frow' },
+  sys: { state: 'done', hash: 'clean/sys', ready: '.dj-cl-srow' },
+};
+const SET_READY = '.dj-set-names';
 
 const args = process.argv.slice(2);
 const flag = (n, d) => { const i = args.indexOf(n); return i < 0 ? d : args.splice(i, 2)[1]; };
@@ -37,25 +49,24 @@ const chromium = await launch();
 mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch();
 let failed = 0;
-const shots = pages.flatMap((p) => (p === 'disk' ? states.map((s) => ({ p, s })) : [{ p, s: null }]));
+const shots = pages.flatMap((p) => p === 'disk' ? states.map((s) => ({ p, s, name: `disk-${s}`, url: `?mock&state=${s}#/disk`, ready: READY[s], drawn: DRAWN.has(s) }))
+  : p === 'clean' ? Object.entries(CLEAN).map(([v, c]) => ({ p, s: v, name: `clean-${v}`, url: `?mock&state=${c.state}#/${c.hash}`, ready: c.ready, drawn: false }))
+  : [{ p, s: null, name: p, url: `?mock${p === 'set' ? '&state=done' : ''}#/${p}`, ready: p === 'set' ? SET_READY : null, drawn: false }]);
 try {
   for (const theme of THEMES) {
     const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1, colorScheme: theme, reducedMotion: 'reduce' });
-    for (const { p, s } of shots) {
+    for (const { p, name, url, ready, drawn } of shots) {
       const page = await ctx.newPage();
       const errors = [];
       page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
       page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
       page.on('requestfailed', (r) => errors.push(`request failed: ${r.url()} ${r.failure()?.errorText ?? ''}`));
-      await page.goto(`${base}/?mock${s ? `&state=${s}` : ''}#/${p}`, { waitUntil: 'networkidle' });
+      await page.goto(`${base}/${url}`, { waitUntil: 'networkidle' });
       await page.waitForSelector(`.dj[data-theme="${theme}"] [role="tab"][aria-selected="true"]#dj-tab-${p}`);
-      if (s) {
-        await page.waitForSelector(READY[s], { timeout: 20_000 });
-        if (DRAWN.has(s)) await page.waitForFunction(() => performance.getEntriesByName('dj-map-draw').length > 0, null, { timeout: 20_000 });
-      }
+      if (ready) await page.waitForSelector(ready, { timeout: 20_000 });
+      if (drawn) await page.waitForFunction(() => performance.getEntriesByName('dj-map-draw').length > 0, null, { timeout: 20_000 });
       await page.evaluate(() => document.fonts.ready);
       await page.waitForTimeout(150);
-      const name = s ? `${p}-${s}` : p;
       const file = join(OUT, `${name}-${theme}${W === 1440 && H === 900 ? '' : `-${W}x${H}`}.png`);
       await page.screenshot({ path: file });
       if (errors.length) { failed++; console.error(`✗ ${name} ${theme}\n  ${errors.join('\n  ')}`); }

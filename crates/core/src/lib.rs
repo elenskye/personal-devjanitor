@@ -7,6 +7,7 @@ pub mod error;
 pub mod mode;
 pub mod paths;
 pub mod sandbox;
+pub mod scan;
 pub mod settings;
 
 pub use error::{Error, Result};

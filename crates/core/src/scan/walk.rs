@@ -1,13 +1,33 @@
 //! Directory-listing reader: other file systems, no admin, and the sandbox's fake drive.
 //! Windows: `GetFileInformationByHandleEx(FileIdBothDirectoryInfo)` per folder (a batch of entries per
 //! call, with allocation size and file id, no per-file open). Elsewhere (dev / CI on Linux): `std::fs`.
-//! Several threads take folders from a shared queue. Reparse points are listed and not entered;
-//! folders that can't be opened are listed (empty) and counted.
+//! Several threads take folders from a shared queue (listing is latency-bound: more threads than
+//! cores, see [`default_threads`]). Folders that can't be opened are listed (empty) and counted.
+//!
+//! Reparse points keep `attr::REPARSE`. Folders that are links to another name (the tag's
+//! name-surrogate bit: symlinks, junctions, mount points) are listed and not entered: their files
+//! are elsewhere, as in the MFT. Every other reparse folder (cloud-files placeholders, …) holds its
+//! own files on this volume and is entered, opened with `FILE_FLAG_OPEN_REPARSE_POINT` (no filter
+//! driver runs, nothing is fetched).
 //!
 //! Resident data: NTFS keeps a small file's data inside its MFT record, so it occupies no cluster
 //! of its own (the MFT reader says `alloc` 0). A directory listing still reports an AllocationSize
 //! for it: the data size rounded up to 8. Real allocations are whole clusters, so on Windows an
 //! AllocationSize that is not a multiple of the volume's cluster size is taken as resident → 0.
+//!
+//! Reparse-point files: a listing reports the unnamed stream only. A WOF-compressed file
+//! (CompactOS, `compact /exe`; tag `IO_REPARSE_TAG_WOF`) has a sparse, empty unnamed stream and its
+//! data in the named stream `WofCompressedData`, so the listing says ~0. Such files (any file with
+//! the reparse attribute: few outside WOF and cloud placeholders) are opened with
+//! `FILE_FLAG_OPEN_REPARSE_POINT`, which skips wof.sys and shows NTFS's own streams: allocation =
+//! the named streams' (`FileStreamInfo`) + the unnamed one's (`FileCompressionInfo`: the clusters
+//! actually allocated when it is sparse or compressed), what the MFT counts. Should wof.sys answer
+//! anyway (no named stream seen), its compressed size is taken, rounded up to clusters.
+//! `GetCompressedFileSizeW` is not used: it opens the file the normal way, through wof.sys, which
+//! is expected to answer with the compressed data's size (bytes, not clusters) and hides other
+//! streams; `scancheck --probe` prints it next to the walk's figure. Dedup files
+//! (`IO_REPARSE_TAG_DEDUP`) get the same raw view: their sparse stub, as the MFT; the shared chunks
+//! are counted once, under `System Volume Information`.
 
 use super::{attr, Entry, Progress};
 use crate::error::{Error, Result};
@@ -116,6 +136,27 @@ pub fn read(
     Ok(stats)
 }
 
+/// Walk threads for a drive: listing a folder mostly waits on the file system, so several per core;
+/// capped so a spinning disk's queue stays reasonable.
+pub fn default_threads() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_mul(4).clamp(8, 32)
+}
+
+/// Reparse tags (in a listing: `EaSize`, when the entry has the reparse attribute).
+pub mod tag {
+    /// Windows Overlay Filter: CompactOS / `compact /exe` compressed file.
+    pub const WOF: u32 = 0x8000_0017;
+    /// Data Deduplication: the data is in the volume's chunk store.
+    pub const DEDUP: u32 = 0x8000_0013;
+    /// Bit set on links to another name: symlinks (0xA000000C), junctions / mount points (0xA0000003).
+    pub const NAME_SURROGATE: u32 = 0x2000_0000;
+}
+
+/// Whether a listed entry is a folder to walk into: not a link to another name (module doc).
+pub fn enters(attrs: u32, reparse_tag: u32) -> bool {
+    attrs & attr::DIRECTORY != 0 && (attrs & attr::REPARSE == 0 || reparse_tag & tag::NAME_SURROGATE == 0)
+}
+
 /// `alloc` as a listing reports it → bytes in clusters of their own: not a whole number of clusters
 /// means resident data (see the module doc). `cluster` 0 = unknown, left as is.
 pub fn cluster_alloc(alloc: u64, cluster: u64) -> u64 {
@@ -123,6 +164,15 @@ pub fn cluster_alloc(alloc: u64, cluster: u64) -> u64 {
         0
     } else {
         alloc
+    }
+}
+
+/// A byte count rounded up to whole clusters (`cluster` 0 = unknown, left as is).
+pub fn round_up(bytes: u64, cluster: u64) -> u64 {
+    if cluster > 0 {
+        bytes.div_ceil(cluster) * cluster
+    } else {
+        bytes
     }
 }
 
@@ -134,6 +184,7 @@ fn worker(
     cluster: u64,
     tx: mpsc::Sender<Vec<Entry>>,
 ) {
+    let mut scratch = sys::Scratch::new();
     loop {
         let job = {
             let mut q = queue.lock().unwrap();
@@ -150,7 +201,7 @@ fn worker(
                 q = wake.wait(q).unwrap();
             }
         };
-        let mut listing = sys::list_dir(&job, next_id);
+        let mut listing = sys::list_dir(&job, next_id, cluster, &mut scratch);
         for e in &mut listing.entries {
             e.alloc = cluster_alloc(e.alloc, cluster);
         }
@@ -176,9 +227,11 @@ mod sys {
     use windows::core::{HRESULT, PCWSTR};
     use windows::Win32::Foundation::{CloseHandle, ERROR_NO_MORE_FILES, HANDLE};
     use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo, GetDiskFreeSpaceW,
-        GetFileInformationByHandleEx, GetVolumePathNameW, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_BOTH_DIR_INFO,
-        FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        CreateFileW, FileCompressionInfo, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo, FileStreamInfo,
+        GetDiskFreeSpaceW, GetFileInformationByHandleEx, GetVolumePathNameW, FILE_ACCESS_RIGHTS, FILE_COMPRESSION_INFO,
+        FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO,
+        FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_STREAM_INFO, OPEN_EXISTING,
     };
 
     /// Cluster size of the volume `p` is on; 0 if it can't be found out.
@@ -223,7 +276,7 @@ mod sys {
         }
     }
 
-    /// Closes the directory handle on every exit path.
+    /// Closes the handle on every exit path.
     struct Handle(HANDLE);
     impl Drop for Handle {
         fn drop(&mut self) {
@@ -235,42 +288,73 @@ mod sys {
     }
 
     const BUF_LEN: usize = 64 * 1024;
+    const STREAM_BUF_LEN: usize = 16 * 1024;
     // Field offsets inside FILE_ID_BOTH_DIR_INFO (taken from the bindings, not typed in).
     const O_LAST_WRITE: usize = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, LastWriteTime);
     const O_EOF: usize = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, EndOfFile);
     const O_ALLOC: usize = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, AllocationSize);
     const O_ATTRS: usize = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileAttributes);
     const O_NAME_LEN: usize = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileNameLength);
+    /// Holds the reparse tag when the entry has the reparse attribute.
+    const O_EA: usize = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, EaSize);
     const O_FILE_ID: usize = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileId);
     const O_NAME: usize = std::mem::offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
+    // FILE_STREAM_INFO.
+    const S_NAME_LEN: usize = std::mem::offset_of!(FILE_STREAM_INFO, StreamNameLength);
+    const S_ALLOC: usize = std::mem::offset_of!(FILE_STREAM_INFO, StreamAllocationSize);
+    const S_NAME: usize = std::mem::offset_of!(FILE_STREAM_INFO, StreamName);
+
+    /// Per-thread buffers, reused for every folder. u64 elements: records start 8-byte aligned, as
+    /// the API requires.
+    pub struct Scratch {
+        dir: Vec<u64>,
+        streams: Vec<u64>,
+    }
+
+    impl Scratch {
+        pub fn new() -> Self {
+            Scratch { dir: vec![0; BUF_LEN / 8], streams: vec![0; STREAM_BUF_LEN / 8] }
+        }
+    }
 
     fn rd<const N: usize>(buf: &[u8], at: usize) -> Option<[u8; N]> {
         buf.get(at..at + N)?.try_into().ok()
     }
 
-    pub fn list_dir(job: &Job, next_id: &AtomicU64) -> Listing {
-        let mut out = Listing { entries: Vec::new(), subdirs: Vec::new(), denied: false };
-        let mut wide: Vec<u16> = job.path.as_os_str().encode_wide().collect();
-        wide.push(0);
-        // SAFETY: `wide` is NUL-terminated and outlives the call; the other arguments are plain values.
-        let handle = unsafe {
+    fn wide(p: &Path) -> Vec<u16> {
+        p.as_os_str().encode_wide().chain([0]).collect()
+    }
+
+    fn open(path: &Path, access: FILE_ACCESS_RIGHTS, flags: FILE_FLAGS_AND_ATTRIBUTES) -> Option<Handle> {
+        let w = wide(path);
+        // SAFETY: `w` is NUL-terminated and outlives the call; the other arguments are plain values.
+        let h = unsafe {
             CreateFileW(
-                PCWSTR(wide.as_ptr()),
-                FILE_LIST_DIRECTORY.0,
+                PCWSTR(w.as_ptr()),
+                access.0,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 None,
                 OPEN_EXISTING,
-                FILE_FLAG_BACKUP_SEMANTICS,
+                flags,
                 None,
             )
         };
-        let Ok(handle) = handle else {
+        h.ok().map(Handle)
+    }
+
+    pub fn list_dir(job: &Job, next_id: &AtomicU64, cluster: u64, scratch: &mut Scratch) -> Listing {
+        let mut out = Listing { entries: Vec::new(), subdirs: Vec::new(), denied: false };
+        // Below the root, the folder itself even if it is a reparse point (enters() let it in).
+        let flags = if job.id == 0 {
+            FILE_FLAG_BACKUP_SEMANTICS
+        } else {
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+        };
+        let Some(handle) = open(&job.path, FILE_LIST_DIRECTORY, flags) else {
             out.denied = true;
             return out;
         };
-        let handle = Handle(handle);
-        // u64 elements: the records start 8-byte aligned, as the API requires.
-        let mut buf = vec![0u64; BUF_LEN / 8];
+        let Scratch { dir: buf, streams } = scratch;
         let mut class = FileIdBothDirectoryRestartInfo;
         loop {
             // SAFETY: `buf` is BUF_LEN writable bytes, 8-aligned; the handle is open for listing.
@@ -286,8 +370,13 @@ mod sys {
             let mut at = 0usize;
             loop {
                 let next = rd::<4>(bytes, at).map(u32::from_le_bytes).unwrap_or(0) as usize;
-                if let Some(e) = parse(bytes, at) {
-                    push(job, next_id, e, &mut out);
+                if let Some((mut e, tag)) = parse(bytes, at) {
+                    if !e.is_dir && e.attrs & attr::REPARSE != 0 {
+                        let listed = cluster_alloc(e.alloc, cluster);
+                        let path = job.path.join(&e.name);
+                        e.alloc = stream_alloc(&path, listed, e.attrs, tag, cluster, streams).unwrap_or(listed);
+                    }
+                    push(job, next_id, e, tag, &mut out);
                 }
                 if next == 0 {
                     break;
@@ -298,8 +387,8 @@ mod sys {
         out
     }
 
-    /// One record at `at` → (name, entry fields); `.`/`..` and anything malformed give `None`.
-    fn parse(b: &[u8], at: usize) -> Option<Entry> {
+    /// One record at `at` → (entry, reparse tag or 0); `.`/`..` and anything malformed give `None`.
+    fn parse(b: &[u8], at: usize) -> Option<(Entry, u32)> {
         let i64_at = |o: usize| rd::<8>(b, at + o).map(i64::from_le_bytes);
         let attrs = u32::from_le_bytes(rd::<4>(b, at + O_ATTRS)?);
         let name_len = u32::from_le_bytes(rd::<4>(b, at + O_NAME_LEN)?) as usize;
@@ -311,7 +400,8 @@ mod sys {
         }
         let is_dir = attrs & attr::DIRECTORY != 0;
         let file_id = i64_at(O_FILE_ID)? as u64;
-        Some(Entry {
+        let tag = if attrs & attr::REPARSE != 0 { u32::from_le_bytes(rd::<4>(b, at + O_EA)?) } else { 0 };
+        let e = Entry {
             id: 0,
             parent: 0,
             name,
@@ -322,13 +412,75 @@ mod sys {
             attrs,
             // Low 48 bits = MFT record number, as the MFT reader's keys.
             file_key: (!is_dir).then_some(file_id & 0x0000_FFFF_FFFF_FFFF),
-        })
+        };
+        Some((e, tag))
     }
 
-    fn push(job: &Job, next_id: &AtomicU64, mut e: Entry, out: &mut Listing) {
+    /// A reparse-point file's allocation from NTFS's own view of its streams (module doc); `None`:
+    /// it couldn't be opened, keep the listing's figure.
+    fn stream_alloc(path: &Path, listed: u64, attrs: u32, tag: u32, cluster: u64, buf: &mut [u64]) -> Option<u64> {
+        let h = open(path, FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)?;
+        let (named, wof_stream) = named_streams(&h, cluster, buf);
+        let unnamed = if attrs & (attr::SPARSE | attr::COMPRESSED) != 0 || tag == super::tag::WOF {
+            match compressed_size(&h) {
+                // NTFS's view: clusters allocated to the sparse / compressed stream.
+                Some(c) if wof_stream => cluster_alloc(c, cluster),
+                // wof.sys answered (or no WOF): a byte size, in clusters.
+                Some(c) => round_up(c, cluster),
+                None => listed,
+            }
+        } else {
+            listed
+        };
+        Some(unnamed + named)
+    }
+
+    /// `FileCompressionInfo.CompressedFileSize`: allocated bytes of a sparse / compressed stream.
+    fn compressed_size(h: &Handle) -> Option<u64> {
+        let mut info = FILE_COMPRESSION_INFO::default();
+        let size = std::mem::size_of::<FILE_COMPRESSION_INFO>() as u32;
+        // SAFETY: `info` is a live FILE_COMPRESSION_INFO of `size` bytes; the handle is open.
+        unsafe { GetFileInformationByHandleEx(h.0, FileCompressionInfo, (&raw mut info).cast(), size) }.ok()?;
+        Some(info.CompressedFileSize.max(0) as u64)
+    }
+
+    /// Named data streams: (allocated bytes in clusters of their own, `WofCompressedData` among them).
+    fn named_streams(h: &Handle, cluster: u64, buf: &mut [u64]) -> (u64, bool) {
+        let len = std::mem::size_of_val(buf);
+        // SAFETY: `buf` is `len` writable bytes, 8-aligned; the handle is open.
+        let r = unsafe { GetFileInformationByHandleEx(h.0, FileStreamInfo, buf.as_mut_ptr().cast(), len as u32) };
+        if r.is_err() {
+            return (0, false); // no streams at all, or more than fit: the unnamed figure stands
+        }
+        // SAFETY: viewing the u64 buffer as bytes (same allocation, same length in bytes).
+        let b = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), len) };
+        let (mut alloc, mut wof) = (0u64, false);
+        let mut at = 0usize;
+        loop {
+            let next = rd::<4>(b, at).map(u32::from_le_bytes).unwrap_or(0) as usize;
+            let name_len = rd::<4>(b, at + S_NAME_LEN).map_or(0, u32::from_le_bytes) as usize;
+            let name: Vec<u16> = b
+                .get(at + S_NAME..at + S_NAME + name_len)
+                .map(|r| r.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).collect())
+                .unwrap_or_default();
+            let name = String::from_utf16_lossy(&name);
+            if name != "::$DATA" && name.ends_with(":$DATA") {
+                let a = rd::<8>(b, at + S_ALLOC).map_or(0, i64::from_le_bytes).max(0) as u64;
+                alloc += cluster_alloc(a, cluster);
+                wof |= name.eq_ignore_ascii_case(":WofCompressedData:$DATA");
+            }
+            if next == 0 {
+                break;
+            }
+            at += next;
+        }
+        (alloc, wof)
+    }
+
+    fn push(job: &Job, next_id: &AtomicU64, mut e: Entry, tag: u32, out: &mut Listing) {
         e.id = next_id.fetch_add(1, Ordering::Relaxed);
         e.parent = job.id;
-        if e.is_dir && e.attrs & attr::REPARSE == 0 {
+        if enters(e.attrs, tag) {
             out.subdirs.push(Job { id: e.id, path: job.path.join(&e.name) });
         }
         out.entries.push(e);
@@ -363,6 +515,14 @@ mod sys {
         p.to_path_buf()
     }
 
+    pub struct Scratch;
+
+    impl Scratch {
+        pub fn new() -> Self {
+            Scratch
+        }
+    }
+
     #[cfg(unix)]
     fn alloc_and_key(md: &std::fs::Metadata) -> (u64, Option<u64>) {
         use std::os::unix::fs::MetadataExt;
@@ -374,7 +534,7 @@ mod sys {
         (md.len().div_ceil(4096) * 4096, None)
     }
 
-    pub fn list_dir(job: &Job, next_id: &AtomicU64) -> Listing {
+    pub fn list_dir(job: &Job, next_id: &AtomicU64, _cluster: u64, _scratch: &mut Scratch) -> Listing {
         let mut out = Listing { entries: Vec::new(), subdirs: Vec::new(), denied: false };
         let Ok(rd) = std::fs::read_dir(&job.path) else {
             out.denied = true;
@@ -410,7 +570,8 @@ mod sys {
                 attrs,
                 file_key: if is_dir { None } else { file_key },
             };
-            if is_dir && !link {
+            // A symlink stands for a name surrogate (it points elsewhere).
+            if enters(attrs, if link { tag::NAME_SURROGATE } else { 0 }) {
                 out.subdirs.push(Job { id: e.id, path });
             }
             out.entries.push(e);
@@ -559,6 +720,25 @@ mod tests {
         assert_eq!(cluster_alloc(3 * 65536, 65536), 3 * 65536);
         assert_eq!(cluster_alloc(4096, 65536), 0);
         assert_eq!(cluster_alloc(56, 0), 56, "unknown cluster size: unchanged");
+        assert_eq!(round_up(0, 4096), 0);
+        assert_eq!(round_up(1, 4096), 4096);
+        assert_eq!(round_up(8192, 4096), 8192);
+        assert_eq!(round_up(77, 0), 77);
+    }
+
+    #[test]
+    fn only_links_to_other_names_are_not_entered() {
+        let dir = attr::DIRECTORY;
+        let rp = attr::DIRECTORY | attr::REPARSE;
+        assert!(enters(dir, 0));
+        assert!(!enters(0, 0), "a file");
+        assert!(!enters(attr::REPARSE, tag::WOF), "a file");
+        assert!(!enters(rp, 0xA000_0003), "junction / mount point");
+        assert!(!enters(rp, 0xA000_000C), "symlink");
+        assert!(enters(rp, 0x9000_601A), "cloud-files placeholder folder");
+        assert!(enters(rp, 0x9000_001A), "cloud-files placeholder folder");
+        assert!(enters(dir, 0xA000_0003), "tag without the reparse attribute: ignored");
+        assert!((8..=32).contains(&default_threads()));
     }
 
     #[test]

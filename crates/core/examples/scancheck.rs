@@ -3,6 +3,7 @@
 //! ```text
 //! cargo run --release -p devjanitor-core --example scancheck -- <X:> [--compare] [--expect-exact]
 //!     [--via-helper] [--summary <file>] [--dump-image <out.djimg>] [--allow-diff <folder>]… [--worst <n>]
+//!     [--probe <file>]…
 //! ```
 //!
 //! Reads the drive twice, $MFT in-process and with the directory walk, and prints counts and timings.
@@ -22,6 +23,8 @@
 //! - `--summary <file>`: append the report as markdown (`$GITHUB_STEP_SUMMARY`).
 //! - `--dump-image <file>`: the volume as `mft::image::encode_trimmed` (only the blocks the MFT
 //!   reader needs; the fixture volume).
+//! - `--probe <file>`: report a file's length, allocation as the walk sees it, and what
+//!   `GetCompressedFileSizeW` says (through wof.sys for a WOF-compressed file). Information only.
 //!
 //! The comparison counts every name of a hard-linked file as a file, and its bytes once, at the
 //! name with the smallest path, the group's largest (a listing's index entries of the other names
@@ -35,7 +38,7 @@
 // The readers are Windows-only; elsewhere this only builds (clippy) and says so.
 #![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
-use devjanitor_core::scan::{attr, helper, mft, tree::Tree, Entry, Source};
+use devjanitor_core::scan::{attr, helper, mft, tree::Tree, walk, Entry, Source};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -67,7 +70,7 @@ fn main() {
             2
         }),
         Err(e) => {
-            eprintln!("scancheck: {e}\nusage: scancheck <X:> [--compare] [--expect-exact] [--via-helper] [--summary <file>] [--dump-image <file>] [--allow-diff <folder>]... [--worst <n>]");
+            eprintln!("scancheck: {e}\nusage: scancheck <X:> [--compare] [--expect-exact] [--via-helper] [--summary <file>] [--dump-image <file>] [--allow-diff <folder>]... [--worst <n>] [--probe <file>]...");
             2
         }
     };
@@ -83,6 +86,7 @@ struct Args {
     dump: Option<PathBuf>,
     allow: Vec<String>,
     worst: usize,
+    probe: Vec<PathBuf>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -95,6 +99,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         dump: None,
         allow: Vec::new(),
         worst: 20,
+        probe: Vec::new(),
     };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
@@ -107,6 +112,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--dump-image" => a.dump = Some(value()?.into()),
             "--allow-diff" => a.allow.push(value()?.trim_matches(['\\', '/']).replace('/', "\\").to_lowercase()),
             "--worst" => a.worst = value()?.parse().map_err(|_| "--worst needs a number")?,
+            "--probe" => a.probe.push(value()?.into()),
             d if a.letter == ' ' && !d.starts_with("--") => {
                 a.letter = devjanitor_core::scan::engine::drive_letter(d).map_err(|e| e.to_string())?;
             }
@@ -143,11 +149,51 @@ fn read_mft(letter: char) -> devjanitor_core::Result<Read> {
 fn read_walk(letter: char) -> devjanitor_core::Result<(Read, u64)> {
     let t = Instant::now();
     let mut entries = Vec::new();
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let threads = walk::default_threads();
     let root = PathBuf::from(format!("{letter}:\\"));
-    let s = devjanitor_core::scan::walk::read(&root, threads, &mut |e| entries.push(e), &mut |_| {})?;
-    let detail = format!("{} folders, {} files, {} not listed", s.dirs, s.files, s.denied);
+    let s = walk::read(&root, threads, &mut |e| entries.push(e), &mut |_| {})?;
+    let detail = format!("{} folders, {} files, {} not listed, {threads} threads", s.dirs, s.files, s.denied);
     Ok((Read { entries, ms: t.elapsed().as_millis(), detail, used_bytes: None }, s.denied))
+}
+
+/// `--probe`: one markdown line on how big `file` is to the walk and to `GetCompressedFileSizeW`.
+#[cfg(windows)]
+fn probe(file: &Path) -> String {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{GetCompressedFileSizeW, INVALID_FILE_SIZE};
+    let w: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
+    let mut high = 0u32;
+    // SAFETY: `w` is NUL-terminated and outlives the call; `high` is a live local.
+    let low = unsafe { GetCompressedFileSizeW(PCWSTR(w.as_ptr()), Some(&raw mut high)) };
+    let failed = low == INVALID_FILE_SIZE && std::io::Error::last_os_error().raw_os_error() != Some(0);
+    let compressed = if failed { "failed".to_string() } else { (u64::from(high) << 32 | u64::from(low)).to_string() };
+    // The walk's view: list the parent folder and pick the file out.
+    let (parent, name) = match (file.parent(), file.file_name()) {
+        (Some(p), Some(n)) => (p, n.to_string_lossy().to_lowercase()),
+        _ => return format!("`{}`: not a file path", file.display()),
+    };
+    let mut found = None;
+    let _ = walk::read(
+        parent,
+        1,
+        &mut |e| {
+            if e.parent == 0 && e.id != 0 && e.name.to_lowercase() == name {
+                found = Some(e);
+            }
+        },
+        &mut |_| {},
+    );
+    match found {
+        Some(e) => format!(
+            "`{}`: length {} B · walk allocated {} B · attributes 0x{:x} · GetCompressedFileSizeW {compressed} B",
+            file.display(),
+            e.len,
+            e.alloc,
+            e.attrs
+        ),
+        None => format!("`{}`: not found by the walk · GetCompressedFileSizeW {compressed} B", file.display()),
+    }
 }
 
 /// Entry count, total allocated, stats: through the helper process vs in-process.
@@ -201,6 +247,10 @@ fn run(a: &Args) -> devjanitor_core::Result<i32> {
         let len = dump_image(letter, out)?;
         let size = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
         let _ = writeln!(md, "Image: `{}` ({} volume → {} file)\n", out.display(), bytes(len), bytes(size));
+    }
+
+    for f in &a.probe {
+        let _ = writeln!(md, "Probe: {}\n", probe(f));
     }
 
     let mft_read = read_mft(letter)?;
@@ -498,12 +548,18 @@ fn rollup(entries: &[Entry], root: u64, hidden_in_root: &[&str]) -> Rolled {
 }
 
 /// Walk folders that came back empty because they could not be listed (lower-case paths).
-/// Reparse points are empty by design (never entered) and not counted.
+/// Links to another name (symlinks, junctions, mount points: std's `is_symlink` on Windows is the
+/// tag's name-surrogate bit) are empty by design (never entered) and not counted; other reparse
+/// folders are walked into like any folder.
 fn denied_dirs(letter: char, walk: &Rolled) -> HashSet<String> {
     let root = PathBuf::from(format!("{letter}:\\"));
+    let is_link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
     walk.dirs
         .iter()
-        .filter(|(_, d)| d.children == 0 && !d.reparse && std::fs::read_dir(root.join(&d.path)).is_err())
+        .filter(|(_, d)| {
+            let p = root.join(&d.path);
+            d.children == 0 && !(d.reparse && is_link(&p)) && std::fs::read_dir(&p).is_err()
+        })
         .map(|(k, _)| k.clone())
         .collect()
 }

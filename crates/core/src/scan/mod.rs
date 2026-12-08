@@ -11,10 +11,12 @@
 //!
 //! Size rules (docs/requirements.md「磁盘」) live in one place each:
 //! - allocated vs length: the reader fills both on [`Entry`]; compressed / sparse files report what is
-//!   really allocated (MFT: compressed size or the non-sparse runs; walk: `AllocationSize`).
+//!   really allocated (MFT: compressed size or the non-sparse runs, named streams included; walk:
+//!   `AllocationSize`, and a reparse-point file's own streams, e.g. WOF-compressed: see `walk`).
 //! - hard links: every name is an entry, the bytes count once ([`Entry::file_key`], applied by `tree`).
-//! - reparse points (symlinks, junctions): listed, never descended (the reader doesn't descend; the
-//!   MFT has no edge to the target anyway).
+//! - links to another name (symlinks, junctions, mount points): listed, never descended (the walk
+//!   doesn't; the MFT has no edge to the target anyway). Other reparse folders (cloud-files
+//!   placeholders) hold their own files: both readers see them.
 //! - system files ($MFT, pagefile.sys …) are ordinary entries; what the tree can't account for against
 //!   the volume's used bytes is a separate gap ([`tree::Tree::gap_bytes`]).
 

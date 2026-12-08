@@ -87,11 +87,6 @@ fn drive_root(letter: char) -> PathBuf {
     PathBuf::from(format!("{letter}:\\"))
 }
 
-/// Walk threads: enough to keep an SSD busy, not so many they fight over a spinning disk.
-fn walk_threads() -> usize {
-    std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8)
-}
-
 /// Scans one drive. `helper` is the app's helper connection: started here on first need, kept for
 /// later scans, dropped when it broke.
 pub fn scan_drive(
@@ -122,7 +117,7 @@ pub fn scan_drive(
 
 fn walk_entries(root: &std::path::Path, progress: &mut dyn FnMut(Progress)) -> Result<(Vec<Entry>, u64)> {
     let mut entries = Vec::new();
-    let stats = walk::read(root, walk_threads(), &mut |e| entries.push(e), progress)?;
+    let stats = walk::read(root, walk::default_threads(), &mut |e| entries.push(e), progress)?;
     Ok((entries, stats.denied))
 }
 

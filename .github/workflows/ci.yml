@@ -55,7 +55,7 @@ jobs:
         run: cargo test --workspace
 
       # Scan engine on real NTFS (the runner is admin). A small VHD with the hard cases (hard links, attribute
-      # lists, compressed, sparse, streams, reparse points, a large index) must read the same through the
+      # lists, compressed, sparse, WOF, streams, reparse points, a large index) must read the same through the
       # MFT (in-process and through the helper process) and the directory walk; its raw image is kept for
       # the Linux unit tests. Then the runner's own C:, tolerant (it changes while it is read twice).
       # Thresholds: crates/core/examples/scancheck.rs. Results land in the run's summary page.
@@ -73,6 +73,7 @@ jobs:
           cargo run --release -p devjanitor-core --example scancheck --
           ${{ steps.fixture.outputs.letter }} --compare --expect-exact --via-helper --allow-diff ads\nonresident --allow-diff links\many
           --dump-image target/ntfs-fixture.djimg --summary $env:GITHUB_STEP_SUMMARY
+          --probe ${{ steps.fixture.outputs.letter }}\wof\packed.bin
       - name: Scan check (C:, tolerant)
         continue-on-error: false
         shell: pwsh

@@ -125,6 +125,15 @@ Invoke-Tool fsutil @('sparse', 'setflag', $sparse)
 Invoke-Tool fsutil @('sparse', 'setrange', $sparse, '0', '1048576')
 Invoke-Tool fsutil @('sparse', 'setrange', $sparse, '1114112', '3080192')
 
+# WOF-compressed (compact /exe, as CompactOS): the unnamed stream goes sparse and empty, the data moves
+# to the named stream WofCompressedData (~20 KB here: non-resident). 256 KiB of a 251-byte pattern.
+$wof = "$R\wof\packed.bin"
+$pattern = [byte[]]::new(262144)
+for ($k = 0; $k -lt $pattern.Length; $k++) { $pattern[$k] = [byte](($k * 7) % 251) }
+New-Dir "$R\wof"
+[IO.File]::WriteAllBytes($wof, $pattern)
+Invoke-Tool compact @('/c', '/q', '/exe:xpress4k', $wof)
+
 # Reparse points (listed, never followed): a junction and a directory symlink, both on this volume.
 New-Dir "$R\reparse"
 New-Item -ItemType Junction -Path "$R\reparse\junction" -Target "$R\nested" | Out-Null

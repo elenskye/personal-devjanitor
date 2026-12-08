@@ -22,6 +22,12 @@ pub enum Error {
     },
     /// A safety check refused the operation (e.g. the sandbox asked to touch a path outside itself).
     Refused(String),
+    /// The volume is not NTFS, or its structures don't parse (boot sector, $MFT, records).
+    Ntfs(String),
+    /// The elevated scan helper: not started (UAC refused → `uacDenied`), died, or broke the protocol.
+    Helper(String),
+    /// The user said no to the UAC prompt for the scan helper.
+    UacDenied,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -40,6 +46,9 @@ impl Error {
             Error::NoDataDir => "noDataDir",
             Error::DbTooNew { .. } => "dbTooNew",
             Error::Refused(_) => "refused",
+            Error::Ntfs(_) => "ntfs",
+            Error::Helper(_) => "helper",
+            Error::UacDenied => "uacDenied",
         }
     }
 }
@@ -55,6 +64,9 @@ impl fmt::Display for Error {
                 write!(f, "app.db schema v{found} is newer than this build (v{known})")
             }
             Error::Refused(why) => write!(f, "refused: {why}"),
+            Error::Ntfs(why) => write!(f, "ntfs: {why}"),
+            Error::Helper(why) => write!(f, "scan helper: {why}"),
+            Error::UacDenied => f.write_str("administrator permission was refused"),
         }
     }
 }

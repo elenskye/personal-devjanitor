@@ -38,3 +38,21 @@ describe('litBlocks', () => {
     expect(litBlocks(10, 5, 12)).toBe(12);
   });
 });
+
+describe('counts, shares, ages, durations', () => {
+  it('formats them the way the design writes them', async () => {
+    const { formatCount, formatPct, formatAge, formatTook, formatDate, daysSince } = await import('./size');
+    expect(formatCount(1429959)).toBe('1,429,959');
+    expect(formatPct(19.8, 397.9)).toBe('5.0%');
+    expect(formatPct(1, 0)).toBe('0.0%');
+    const now = Date.UTC(2026, 11, 7, 12);
+    expect(formatAge(now - 213 * 864e5 - 1000, now)).toBe('213 天');
+    expect(formatAge(0, now)).toBe('–');
+    expect(daysSince(now + 5000, now)).toBe(0);
+    expect(formatTook(2400)).toBe('2.4 s');
+    expect(formatTook(221_000)).toBe('03:41');
+    expect(formatTook(3_723_000)).toBe('1:02:03');
+    expect(formatDate(0)).toBe('–');
+    expect(formatDate(new Date(2026, 4, 8, 10).getTime())).toBe('2026-05-08');
+  });
+});

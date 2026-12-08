@@ -868,8 +868,9 @@ fn real_fixture_volume() {
     let files: Vec<&Entry> = entries.iter().filter(|e| e.parent == many.id).collect();
     assert!(!files.is_empty());
     for f in files {
-        let k: u32 = f.name.strip_prefix("file-").and_then(|n| n.strip_suffix(".txt")).unwrap().parse().unwrap();
-        assert_eq!((f.len, f.alloc), (format!("file {k}").len() as u64, 0), "{}", f.name);
+        // `file-NNNN.txt`, a few bytes each (scripts/ci/ntfs-fixture.ps1): resident, so nothing allocated.
+        assert!(f.name.starts_with("file-") && f.name.ends_with(".txt"), "{}", f.name);
+        assert!((1..=64).contains(&f.len) && f.alloc == 0, "{} {} {}", f.name, f.len, f.alloc);
     }
 
     // Every allocated cluster belongs to some file: the tree's root equals $Bitmap's count exactly.

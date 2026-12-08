@@ -1215,9 +1215,17 @@ mod tests {
         let name = pipe_name();
         let server = win::PipeServer::create(&name).unwrap();
         let n2 = name.clone();
-        let t = std::thread::spawn(move || win::open_client(&n2, std::process::id()).map(drop));
+        // The client stays connected until the server has looked at it: once it hangs up, the server
+        // can no longer ask for its pid and would report a pipe error instead of a refusal.
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let t = std::thread::spawn(move || {
+            let c = win::open_client(&n2, std::process::id());
+            let _ = done_rx.recv();
+            c.map(drop)
+        });
         let r = server.accept(std::process::id() + 1, &mut || false, std::time::Duration::from_secs(10));
-        assert!(matches!(r, Err(Error::Refused(_))));
+        done_tx.send(()).unwrap();
+        assert!(matches!(r, Err(Error::Refused(_))), "{:?}", r.err());
         t.join().unwrap().unwrap();
         // and the helper side refuses a pipe not served by the pid in its name
         let name = pipe_name();

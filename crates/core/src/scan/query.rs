@@ -2,7 +2,7 @@
 //! `scan_search`): pure functions of a [`Tree`] and its [`Labels`]. Shapes and field names are the
 //! contract in `src/api/types.ts` (JSON camelCase).
 
-use super::labels::{ext_of, Cat, Labels};
+use super::labels::{ext_of, Cat, CleanMark, Labels};
 use super::tree::{cmp_ci, NodeId, Tree};
 use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,10 @@ pub struct Row {
     pub cat: Cat,
     pub lock: bool,
     pub link_dup: bool,
+    /// `auto` = in one-click cleaning, `ask` = listed for the owner; none for protected / private.
+    pub clean: Option<CleanMark>,
+    /// A privacy folder or inside one: shown closed (`kids` 0).
+    pub private: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -60,6 +64,30 @@ pub const MAP_DIR: u8 = 1;
 pub const MAP_CUT: u8 = 2;
 pub const MAP_LOCK: u8 = 4;
 pub const MAP_REST: u8 = 8;
+/// One-click cleanable / for the owner to decide (cut and rest blocks: the larger share of their bytes).
+pub const MAP_AUTO: u8 = 16;
+pub const MAP_ASK: u8 = 32;
+/// A privacy folder, drawn closed.
+pub const MAP_PRIVATE: u8 = 64;
+
+/// `MapData.cleans` slots.
+const CL_AUTO: usize = 0;
+const CL_ASK: usize = 1;
+const CL_NONE: usize = 2;
+const CL_LOCK: usize = 3;
+
+/// Which `cleans` slot a node's own bytes go to: lock wins, then auto / ask; private is none.
+fn clean_slot(labels: &Labels, id: NodeId) -> usize {
+    if labels.lock(id) {
+        CL_LOCK
+    } else {
+        match labels.clean(id) {
+            Some(CleanMark::Auto) => CL_AUTO,
+            Some(CleanMark::Ask) => CL_ASK,
+            None => CL_NONE,
+        }
+    }
+}
 
 /// The treemap of one folder, pruned to what can be drawn (parallel arrays; index 0 = the folder).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -76,6 +104,8 @@ pub struct MapData {
     pub names: Vec<String>,
     /// Bytes per category below the root.
     pub cats: Vec<u64>,
+    /// Bytes below the root by cleanability: [auto, ask, none, lock].
+    pub cleans: Vec<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -148,6 +178,24 @@ pub fn check(tree: &Tree, id: NodeId) -> Result<()> {
     Ok(())
 }
 
+/// [`check`], and not inside a privacy folder (the folder itself is visible, closed).
+pub fn visible(tree: &Tree, labels: &Labels, id: NodeId) -> Result<()> {
+    check(tree, id)?;
+    if labels.inside_private(tree, id) {
+        return Err(Error::Refused(format!("node {id} is inside a privacy folder")));
+    }
+    Ok(())
+}
+
+/// The children a query may look at: none below a privacy folder.
+pub fn open_children<'t>(tree: &'t Tree, labels: &Labels, id: NodeId) -> &'t [NodeId] {
+    if labels.private(id) {
+        &[]
+    } else {
+        tree.children(id)
+    }
+}
+
 pub fn row(tree: &Tree, labels: &Labels, id: NodeId) -> Row {
     let n = tree.node(id);
     Row {
@@ -158,11 +206,13 @@ pub fn row(tree: &Tree, labels: &Labels, id: NodeId) -> Row {
         alloc: n.alloc,
         files: n.files,
         dirs: n.dirs,
-        kids: tree.children(id).len() as u64,
+        kids: open_children(tree, labels, id).len() as u64,
         modified: filetime_ms(n.modified),
         cat: labels.cat(id),
         lock: labels.lock(id),
         link_dup: n.link_dup,
+        clean: labels.clean(id),
+        private: labels.private(id),
     }
 }
 
@@ -177,8 +227,8 @@ pub fn children(
     offset: usize,
     limit: usize,
 ) -> Result<Page<Row>> {
-    check(tree, node)?;
-    let kids = tree.children(node);
+    visible(tree, labels, node)?;
+    let kids = open_children(tree, labels, node);
     let total = kids.len() as u64;
     let take =
         |ids: &mut dyn Iterator<Item = NodeId>| ids.skip(offset).take(limit).map(|id| row(tree, labels, id)).collect();
@@ -210,7 +260,7 @@ pub fn children(
 
 /// `node` with its full path and the chain of ids from the root.
 pub fn node(tree: &Tree, labels: &Labels, letter: char, id: NodeId) -> Result<NodeInfo> {
-    check(tree, id)?;
+    visible(tree, labels, id)?;
     let mut chain = vec![id];
     let mut cur = id;
     while cur != 0 && chain.len() <= tree.len() {
@@ -228,7 +278,7 @@ pub fn node(tree: &Tree, labels: &Labels, letter: char, id: NodeId) -> Result<No
 /// Parents come before children, a folder's children largest first. `ids.len()` ≤ 1 + `max_blocks` +
 /// the rest blocks.
 pub fn map(tree: &Tree, labels: &Labels, node: NodeId, max_blocks: usize) -> Result<MapData> {
-    check(tree, node)?;
+    visible(tree, labels, node)?;
     const NONE: u32 = u32::MAX;
     let min = (tree.root_alloc() / 400_000).max(1);
 
@@ -243,7 +293,7 @@ pub fn map(tree: &Tree, labels: &Labels, node: NodeId, max_blocks: usize) -> Res
     let mut heap: BinaryHeap<Cand> = BinaryHeap::new();
     let mut seq = 0u64;
     let offer = |heap: &mut BinaryHeap<Cand>, seq: &mut u64, dir: NodeId, at: u32, pos: u32| {
-        if let Some(&c) = tree.children(dir).get(pos as usize) {
+        if let Some(&c) = open_children(tree, labels, dir).get(pos as usize) {
             let a = tree.node(c).alloc;
             if a > 0 {
                 heap.push((a, Reverse(*seq), at, pos));
@@ -284,7 +334,7 @@ pub fn map(tree: &Tree, labels: &Labels, node: NodeId, max_blocks: usize) -> Res
             continue;
         }
         if taken[j] == 0 {
-            cut[j] = tree.children(ids[j]).first().is_some_and(|&c| tree.node(c).alloc > 0);
+            cut[j] = labels.private(ids[j]) || tree.children(ids[j]).first().is_some_and(|&c| tree.node(c).alloc > 0);
         } else {
             rest[j] = n.alloc.saturating_sub(taken_sum[j]);
         }
@@ -294,18 +344,24 @@ pub fn map(tree: &Tree, labels: &Labels, node: NodeId, max_blocks: usize) -> Res
     // A rest block is locked only if everything it stands for is.
     let index: HashMap<NodeId, u32> = ids.iter().enumerate().map(|(j, &id)| (id, j as u32)).collect();
     let mut counters = vec![[0u64; 8]; m];
+    let mut clean_counters = vec![[0u64; 4]; m];
     let mut rest_lock: Vec<bool> = ids.iter().map(|&id| labels.lock(id)).collect();
     let mut cats = [0u64; 8];
+    let mut cleans = [0u64; 4];
     // (node, block its bytes go to, picked index)
     let mut stack: Vec<(NodeId, u32, u32)> = vec![(node, NONE, 0)];
     while let Some((id, owner, pk)) = stack.pop() {
         let n = tree.node(id);
         let cat = labels.cat(id) as usize;
+        let slot = clean_slot(labels, id);
         let to = if pk != NONE { pk } else { owner };
-        if !n.is_dir {
+        // a privacy folder is one block of its own category: never looked into
+        if !n.is_dir || labels.private(id) {
             cats[cat] += n.alloc;
+            cleans[slot] += n.alloc;
             if to != NONE {
                 counters[to as usize][cat] += n.alloc;
+                clean_counters[to as usize][slot] += n.alloc;
             }
             continue;
         }
@@ -328,8 +384,10 @@ pub fn map(tree: &Tree, labels: &Labels, node: NodeId, max_blocks: usize) -> Res
         }
         let own = n.alloc.saturating_sub(sum);
         cats[cat] += own;
+        cleans[slot] += own;
         if to != NONE {
             counters[to as usize][cat] += own;
+            clean_counters[to as usize][slot] += own;
         }
     }
     let top = |j: usize, fallback: Cat| -> u8 {
@@ -339,6 +397,23 @@ pub fn map(tree: &Tree, labels: &Labels, node: NodeId, max_blocks: usize) -> Res
             fallback as u8
         } else {
             best as u8
+        }
+    };
+    // A cut / rest block: auto or ask when that is the larger share of its bytes.
+    let clean_flag = |j: usize| -> u8 {
+        let c = &clean_counters[j];
+        let best = (0..4).max_by_key(|&k| (c[k], Reverse(k))).unwrap_or(CL_NONE);
+        match best {
+            CL_AUTO if c[best] > 0 => MAP_AUTO,
+            CL_ASK if c[best] > 0 => MAP_ASK,
+            _ => 0,
+        }
+    };
+    let own_flag = |id: NodeId| -> u8 {
+        match labels.clean(id) {
+            Some(CleanMark::Auto) => MAP_AUTO,
+            Some(CleanMark::Ask) => MAP_ASK,
+            None => 0,
         }
     };
 
@@ -363,7 +438,7 @@ pub fn map(tree: &Tree, labels: &Labels, node: NodeId, max_blocks: usize) -> Res
             kids[j].insert(at, Item::Rest(j as u32));
         }
     }
-    let mut out = MapData { root: node, cats: cats.to_vec(), ..MapData::default() };
+    let mut out = MapData { root: node, cats: cats.to_vec(), cleans: cleans.to_vec(), ..MapData::default() };
     let mut queue: std::collections::VecDeque<(Item, i32)> = std::collections::VecDeque::from([(Item::Picked(0), -1)]);
     while let Some((it, up)) = queue.pop_front() {
         let at = out.ids.len() as i32;
@@ -383,6 +458,13 @@ pub fn map(tree: &Tree, labels: &Labels, node: NodeId, max_blocks: usize) -> Res
                 if labels.lock(id) {
                     flags |= MAP_LOCK;
                 }
+                if labels.private(id) {
+                    flags |= MAP_PRIVATE;
+                } else if cut[j] {
+                    flags |= clean_flag(j);
+                } else {
+                    flags |= own_flag(id);
+                }
                 out.ids.push(id);
                 out.flags.push(flags);
                 out.cat.push(if cut[j] { top(j, labels.cat(id)) } else { labels.cat(id) as u8 });
@@ -392,7 +474,7 @@ pub fn map(tree: &Tree, labels: &Labels, node: NodeId, max_blocks: usize) -> Res
             Item::Rest(j) => {
                 let j = j as usize;
                 out.ids.push(ids[j]);
-                out.flags.push(MAP_REST | if rest_lock[j] { MAP_LOCK } else { 0 });
+                out.flags.push(MAP_REST | if rest_lock[j] { MAP_LOCK } else { 0 } | clean_flag(j));
                 out.cat.push(top(j, labels.cat(ids[j])));
                 out.names.push(String::new());
             }
@@ -404,7 +486,7 @@ pub fn map(tree: &Tree, labels: &Labels, node: NodeId, max_blocks: usize) -> Res
 /// Files below `node` grouped by extension (lower-cased), largest first; `cat`: only files of that
 /// category. A row's category is the one with the most bytes among its files.
 pub fn types(tree: &Tree, labels: &Labels, node: NodeId, cat: Option<Cat>, limit: usize) -> Result<Vec<TypeRow>> {
-    check(tree, node)?;
+    visible(tree, labels, node)?;
     struct Acc {
         bytes: u64,
         files: u64,
@@ -416,7 +498,7 @@ pub fn types(tree: &Tree, labels: &Labels, node: NodeId, cat: Option<Cat>, limit
     while let Some(id) = stack.pop() {
         let n = tree.node(id);
         if n.is_dir {
-            stack.extend_from_slice(tree.children(id));
+            stack.extend_from_slice(open_children(tree, labels, id));
             continue;
         }
         if n.link_dup {
@@ -498,7 +580,7 @@ pub fn search(
     limit: usize,
     now_ms: i64,
 ) -> Result<SearchResult> {
-    check(tree, node)?;
+    visible(tree, labels, node)?;
     let glob = q.text.as_deref().filter(|t| !t.trim().is_empty()).map(Glob::new);
     let exts: Option<Vec<String>> = q.exts.as_ref().filter(|v| !v.is_empty()).map(|v| {
         v.iter().map(|e| e.trim().trim_start_matches('.').chars().flat_map(char::to_lowercase).collect()).collect()
@@ -579,7 +661,7 @@ pub fn search(
                 }
             }
         }
-        let kids = tree.children(id);
+        let kids = open_children(tree, labels, id);
         if !kids.is_empty() {
             path.push((id, false, under_hit || is_hit));
             stack.extend(kids.iter().rev().map(|&c| (c, depth + 1)));
@@ -677,11 +759,14 @@ mod tests {
         let r = &children(&t, &l, 0, SortKey::Alloc, true, 0, 1).unwrap().rows[0];
         assert_eq!((r.name.as_str(), r.kids, r.files, r.dirs, r.cat, r.lock), ("Users", 1, 6, 3, Cat::Other, true));
         let v = serde_json::to_value(r).unwrap();
-        for k in ["id", "name", "isDir", "len", "alloc", "files", "dirs", "kids", "modified", "cat", "lock", "linkDup"]
-        {
+        for k in [
+            "id", "name", "isDir", "len", "alloc", "files", "dirs", "kids", "modified", "cat", "lock", "linkDup",
+            "clean", "private",
+        ] {
             assert!(v.get(k).is_some(), "missing {k}");
         }
-        assert_eq!(v.as_object().unwrap().len(), 12);
+        assert_eq!(v.as_object().unwrap().len(), 14);
+        assert_eq!((v["clean"].clone(), v["private"].clone()), (serde_json::Value::Null, serde_json::json!(false)));
         assert_eq!(v["cat"], "other");
         let iso = children(&t, &l, dl, SortKey::Alloc, true, 0, 1).unwrap().rows.remove(0);
         assert_eq!(iso.modified, filetime_ms(t.node(id(&t, r"Users\me\Downloads\big.iso")).modified));
@@ -747,6 +832,7 @@ mod tests {
             }
         }
         assert_eq!(md.cats.iter().sum::<u64>(), t.node(md.root).alloc);
+        assert_eq!(md.cleans.iter().sum::<u64>(), t.node(md.root).alloc);
     }
 
     #[test]
@@ -770,7 +856,7 @@ mod tests {
         want[Cat::Other as usize] = 1;
         assert_eq!(md.cats, want);
         let v = serde_json::to_value(&md).unwrap();
-        for k in ["root", "ids", "parent", "alloc", "flags", "cat", "names", "cats"] {
+        for k in ["root", "ids", "parent", "alloc", "flags", "cat", "names", "cats", "cleans"] {
             assert!(v.get(k).is_some(), "missing {k}");
         }
 

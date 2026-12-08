@@ -44,6 +44,21 @@ impl Place {
         Ok(Place { letter: letter.to_ascii_uppercase(), sandbox })
     }
 
+    /// A drive whose root is a folder: what the sandbox's fake drives are; tests point it at a temp dir.
+    /// Recycled items go to `bin`.
+    pub fn rooted(letter: char, root: PathBuf, bin: PathBuf) -> Place {
+        Place { letter: letter.to_ascii_uppercase(), sandbox: Some((root, bin)) }
+    }
+
+    pub fn letter(&self) -> char {
+        self.letter
+    }
+
+    /// The folder standing for the drive root (sandbox / tests); `None` for a real drive.
+    pub fn root(&self) -> Option<&Path> {
+        self.sandbox.as_ref().map(|(r, _)| r.as_path())
+    }
+
     /// The item at `rel` (relative to the drive root, `\`-separated) on disk. Sandbox: inside the fake
     /// drive, refused if it would resolve outside it.
     pub fn path_of(&self, rel: &str) -> Result<PathBuf> {
@@ -110,6 +125,107 @@ impl Place {
     }
 }
 
+/// Moves several items to the Recycle Bin: real drives in one Windows operation (so Windows asks at most
+/// once about deleting for good), sandbox items one by one into its own bin. One result per item, in
+/// order: `Ok` when it is gone from disk afterwards; `Gone` if it was not there to begin with;
+/// `Cancelled` when the owner said no to Windows' prompt.
+pub fn recycle_many(items: &[(Place, String)], owner: Option<isize>) -> Vec<Result<()>> {
+    let mut out: Vec<Option<Result<()>>> = (0..items.len()).map(|_| None).collect();
+    let mut real: Vec<(usize, PathBuf)> = Vec::new();
+    for (i, (place, rel)) in items.iter().enumerate() {
+        if rel.split('\\').all(str::is_empty) {
+            out[i] = Some(Err(Error::Protected("the drive root".into())));
+            continue;
+        }
+        let path = match place.path_of(rel).and_then(|p| exists(&p, rel).map(|()| p)) {
+            Ok(p) => p,
+            Err(e) => {
+                out[i] = Some(Err(e));
+                continue;
+            }
+        };
+        if place.sandbox.is_some() {
+            out[i] = Some(place.recycle(rel, None));
+        } else {
+            real.push((i, path));
+        }
+    }
+    if !real.is_empty() {
+        let paths: Vec<PathBuf> = real.iter().map(|(_, p)| p.clone()).collect();
+        let op = recycle_real_many(&paths, owner);
+        for (i, path) in real {
+            let gone = matches!(std::fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+            out[i] = Some(match (&op, gone) {
+                (_, true) => Ok(()),
+                (Err(Error::Cancelled), false) => Err(Error::Cancelled),
+                (Err(e), false) => Err(Error::io(&path, std::io::Error::other(e.to_string()))),
+                (Ok(()), false) => Err(Error::io(&path, std::io::Error::other("still there after recycling"))),
+            });
+        }
+    }
+    out.into_iter().map(|r| r.unwrap_or_else(|| Err(Error::Refused("not handled".into())))).collect()
+}
+
+#[cfg(windows)]
+fn recycle_real_many(paths: &[PathBuf], owner: Option<isize>) -> Result<()> {
+    win::recycle_many(paths, owner)
+}
+
+#[cfg(not(windows))]
+fn recycle_real_many(paths: &[PathBuf], owner: Option<isize>) -> Result<()> {
+    let _ = owner;
+    Err(Error::Unsupported(format!("the Recycle Bin is Windows only ({} items)", paths.len())))
+}
+
+/// The page's item, checked for a recycle or a show: not in or holding a privacy folder.
+pub fn not_private(tree: &Tree, labels: &Labels, id: NodeId) -> Result<()> {
+    if labels.private(id) || labels.holds_private(id) {
+        return Err(Error::Refused(format!("{} is or holds a privacy folder", tree.path(id))));
+    }
+    Ok(())
+}
+
+/// Windows Settings → System → Storage (where the admin-only cleanups live).
+pub fn open_storage_settings() -> Result<()> {
+    #[cfg(windows)]
+    {
+        win::open_uri("ms-settings:storagesense")
+    }
+    #[cfg(not(windows))]
+    {
+        Err(Error::Unsupported("Windows Settings".into()))
+    }
+}
+
+/// The Windows folder picker (owner = the app window); `None` when cancelled, and off Windows.
+pub fn pick_folder(owner: Option<isize>) -> Result<Option<PathBuf>> {
+    #[cfg(windows)]
+    {
+        win::pick_folder(owner)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = owner;
+        Ok(None)
+    }
+}
+
+/// A picked folder as the app names it: a folder inside a sandbox drive becomes its drive path
+/// (`<data>\sandbox\drives\C\Users\me\Documents` → `C:\Users\me\Documents`); others stay as they are.
+pub fn logical_folder(paths: &Paths, picked: &Path) -> String {
+    if let Some(drives) = paths.sandbox_drives_dir() {
+        let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        if let Ok(rest) = canon(picked).strip_prefix(canon(&drives)) {
+            let mut comps = rest.components().map(|c| c.as_os_str().to_string_lossy().into_owned());
+            if let Some(letter) = comps.next().filter(|l| l.len() == 1) {
+                let tail: Vec<String> = comps.collect();
+                return format!("{}:\\{}", letter.to_ascii_uppercase(), tail.join("\\"));
+            }
+        }
+    }
+    shell_path(picked)
+}
+
 /// `Gone` if nothing is at `path`.
 fn exists(path: &Path, rel: &str) -> Result<()> {
     match std::fs::symlink_metadata(path) {
@@ -120,13 +236,15 @@ fn exists(path: &Path, rel: &str) -> Result<()> {
 }
 
 /// The page's item, checked for a recycle: in the tree, not removed, not protected (the label or the
-/// single-path rule, whichever says so). Returns its path relative to the drive root.
+/// single-path rule, whichever says so), not in or holding a privacy folder. Returns its path relative
+/// to the drive root.
 pub fn recyclable(tree: &Tree, labels: &Labels, protect: &Protect, id: NodeId) -> Result<String> {
     crate::scan::query::check(tree, id)?;
     let rel = tree.path(id);
     if id == 0 || labels.lock(id) || protect.is_protected(&rel) {
         return Err(Error::Protected(rel));
     }
+    not_private(tree, labels, id)?;
     Ok(rel)
 }
 
@@ -177,27 +295,93 @@ fn recycle_real(path: &Path, owner: Option<isize>) -> Result<()> {
 pub mod win {
     use crate::error::{Error, Result};
     use std::os::windows::ffi::OsStrExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use windows::core::{HRESULT, PCWSTR};
     use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+        COINIT_DISABLE_OLE1DDE,
     };
     use windows::Win32::UI::Shell::{
-        FileOperation, IFileOperation, IFileOperationProgressSink, IShellItem, SHCreateItemFromParsingName,
-        COPYENGINE_E_USER_CANCELLED, FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
-        FOF_SILENT, FOF_WANTNUKEWARNING,
+        FileOpenDialog, FileOperation, IFileOpenDialog, IFileOperation, IFileOperationProgressSink, IShellItem,
+        SHCreateItemFromParsingName, ShellExecuteW, COPYENGINE_E_USER_CANCELLED, FOFX_EARLYFAILURE,
+        FOFX_RECYCLEONDELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_SILENT, FOF_WANTNUKEWARNING, FOS_FORCEFILESYSTEM,
+        FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
     };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     /// Recycles `path` through `IFileOperation`, on a thread of its own (COM, single-threaded apartment).
     pub fn recycle(path: &Path, owner: Option<isize>) -> Result<()> {
         let path = path.to_path_buf();
+        sta("recycle", move || recycle_sta(&[path], owner, true))
+    }
+
+    /// Recycles all `paths` in one `IFileOperation`; no early failure, so one bad item doesn't keep the
+    /// rest. The caller checks each path afterwards.
+    pub fn recycle_many(paths: &[PathBuf], owner: Option<isize>) -> Result<()> {
+        let paths = paths.to_vec();
+        sta("recycle", move || recycle_sta(&paths, owner, false))
+    }
+
+    /// Runs `f` on a thread of its own with COM initialised single-threaded.
+    fn sta<T: Send + 'static>(name: &str, f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+        let label = name.to_owned();
         std::thread::Builder::new()
-            .name("recycle".into())
-            .spawn(move || recycle_sta(&path, owner))
-            .map_err(|e| Error::io("recycle thread", e))?
+            .name(label.clone())
+            .spawn(move || {
+                // SAFETY: a fresh thread; uninitialised by `Com` when it returns.
+                unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }
+                    .ok()
+                    .map_err(|e| com("CoInitializeEx", e))?;
+                let _com = Com;
+                f()
+            })
+            .map_err(|e| Error::io("COM thread", e))?
             .join()
-            .unwrap_or_else(|_| Err(Error::Refused("the recycle thread panicked".into())))
+            .unwrap_or_else(|_| Err(Error::Refused(format!("the {label} thread panicked"))))
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        std::ffi::OsStr::new(s).encode_wide().chain([0]).collect()
+    }
+
+    /// The folder picker (`IFileOpenDialog` with `FOS_PICKFOLDERS`); `None` when cancelled.
+    pub fn pick_folder(owner: Option<isize>) -> Result<Option<PathBuf>> {
+        sta("pick folder", move || {
+            // SAFETY: COM is initialised on this thread; the returned name is freed once copied.
+            unsafe {
+                let dlg: IFileOpenDialog =
+                    CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).map_err(|e| com("IFileOpenDialog", e))?;
+                let opts = dlg.GetOptions().map_err(|e| com("GetOptions", e))?;
+                dlg.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
+                    .map_err(|e| com("SetOptions", e))?;
+                let hwnd = owner.map(|h| HWND(h as *mut _));
+                match dlg.Show(hwnd) {
+                    Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => return Ok(None),
+                    Err(e) => return Err(com("Show", e)),
+                    Ok(()) => {}
+                }
+                let item = dlg.GetResult().map_err(|e| com("GetResult", e))?;
+                let name = item.GetDisplayName(SIGDN_FILESYSPATH).map_err(|e| com("GetDisplayName", e))?;
+                let path = name.to_string().map_err(|e| Error::Refused(format!("folder name: {e}")));
+                CoTaskMemFree(Some(name.0 as *const _));
+                Ok(Some(PathBuf::from(path?)))
+            }
+        })
+    }
+
+    /// Opens a URI with its handler (`ms-settings:…`).
+    pub fn open_uri(uri: &str) -> Result<()> {
+        let (verb, target) = (wide("open"), wide(uri));
+        // SAFETY: both strings are NUL-terminated and outlive the call.
+        let h =
+            unsafe { ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(target.as_ptr()), None, None, SW_SHOWNORMAL) };
+        // ShellExecute reports success as a value above 32.
+        if h.0 as isize > 32 {
+            Ok(())
+        } else {
+            Err(Error::io(uri, std::io::Error::other(format!("ShellExecute failed ({})", h.0 as isize))))
+        }
     }
 
     struct Com;
@@ -213,32 +397,28 @@ pub mod win {
         Error::Io { path: what.into(), source: std::io::Error::other(e.message()) }
     }
 
-    fn recycle_sta(path: &Path, owner: Option<isize>) -> Result<()> {
-        // SAFETY: a fresh thread; uninitialised by `Com` on every path below.
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }
-            .ok()
-            .map_err(|e| com("CoInitializeEx", e))?;
-        let _com = Com;
-        let wide: Vec<u16> = std::ffi::OsStr::new(&super::shell_path(path)).encode_wide().chain([0]).collect();
-        // SAFETY: COM is initialised on this thread; `wide` is NUL-terminated and outlives the calls.
+    /// On a COM (STA) thread. `early`: stop at the first failure (one item).
+    fn recycle_sta(paths: &[PathBuf], owner: Option<isize>, early: bool) -> Result<()> {
+        let path = paths.first().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        // SAFETY: COM is initialised on this thread; each wide string is NUL-terminated and outlives its call.
         unsafe {
             let op: IFileOperation =
                 CoCreateInstance(&FileOperation, None, CLSCTX_ALL).map_err(|e| com("IFileOperation", e))?;
-            op.SetOperationFlags(
-                FOF_ALLOWUNDO
-                    | FOF_NOCONFIRMATION
-                    | FOF_WANTNUKEWARNING
-                    | FOF_SILENT
-                    | FOFX_RECYCLEONDELETE
-                    | FOFX_EARLYFAILURE,
-            )
-            .map_err(|e| com("SetOperationFlags", e))?;
+            let mut flags =
+                FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_SILENT | FOFX_RECYCLEONDELETE;
+            if early {
+                flags |= FOFX_EARLYFAILURE;
+            }
+            op.SetOperationFlags(flags).map_err(|e| com("SetOperationFlags", e))?;
             if let Some(h) = owner {
                 op.SetOwnerWindow(HWND(h as *mut _)).map_err(|e| com("SetOwnerWindow", e))?;
             }
-            let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None)
-                .map_err(|e| com(&path.to_string_lossy(), e))?;
-            op.DeleteItem(&item, None::<&IFileOperationProgressSink>).map_err(|e| com("DeleteItem", e))?;
+            for p in paths {
+                let w = wide(&super::shell_path(p));
+                let item: IShellItem =
+                    SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None).map_err(|e| com(&p.to_string_lossy(), e))?;
+                op.DeleteItem(&item, None::<&IFileOperationProgressSink>).map_err(|e| com("DeleteItem", e))?;
+            }
             let done = op.PerformOperations();
             let aborted = op.GetAnyOperationsAborted().map(|b| b.as_bool()).unwrap_or(false);
             match done {
@@ -248,7 +428,7 @@ pub mod win {
                 {
                     Err(Error::Cancelled)
                 }
-                Err(e) => Err(com(&path.to_string_lossy(), e)),
+                Err(e) => Err(com(&path, e)),
                 Ok(()) if aborted => Err(Error::Cancelled),
                 Ok(()) => Ok(()),
             }

@@ -75,8 +75,12 @@ pub struct Node {
     pub clean: Option<Clean>,
     /// `YYYY-MM-DD`.
     pub modified: String,
-    /// Children are pseudo files `#0.<ext>..#n.<ext>` (the design's `grain`), not spelled out by name.
+    /// Children are pseudo files `#0.<ext>..#n.<ext>` (the design's `grain`), not spelled out by name
+    /// (plus any named extras, after them).
     pub grain: bool,
+    /// Files: what their bytes on disk are made from. Files with the same key have the same bytes (the
+    /// planted duplicates); otherwise the path is the key, so no two files are alike by accident.
+    pub content: Option<String>,
     /// Dirs: largest first (as the design sorts them); pseudo files in generation order.
     pub children: Vec<Node>,
 }
@@ -108,6 +112,9 @@ struct Raw {
     cat: Option<Cat>,
     clean: Option<Clean>,
     modified: Option<&'static str>,
+    /// Grain folders: named children beside the pseudo files; their bytes come out of the grain's total.
+    extra: Vec<Raw>,
+    content: Option<&'static str>,
 }
 
 enum Body {
@@ -117,14 +124,25 @@ enum Body {
     Grain(f64, u32),
 }
 
+fn raw_node(name: &'static str, body: Body) -> Raw {
+    Raw { name, body, cat: None, clean: None, modified: None, extra: Vec::new(), content: None }
+}
 fn d(name: &'static str, children: Vec<Raw>) -> Raw {
-    Raw { name, body: Body::Dir(children), cat: None, clean: None, modified: None }
+    raw_node(name, Body::Dir(children))
 }
 fn f(name: &'static str, gb: f64) -> Raw {
-    Raw { name, body: Body::File(gb), cat: None, clean: None, modified: None }
+    raw_node(name, Body::File(gb))
 }
 fn g(name: &'static str, gb: f64, n: u32) -> Raw {
-    Raw { name, body: Body::Grain(gb, n), cat: None, clean: None, modified: None }
+    raw_node(name, Body::Grain(gb, n))
+}
+/// A project marker (`package.json`, `Cargo.toml` …): empty, dated like the project's sources.
+fn marker(name: &'static str, date: &'static str) -> Raw {
+    f(name, 0.0).modified(date)
+}
+/// One copy of a planted duplicate: same name, size and bytes wherever it appears.
+fn dup(name: &'static str, mb: f64, cat: Cat, date: &'static str) -> Raw {
+    f(name, mb / 1024.0).cat(cat).modified(date).same(name)
 }
 
 impl Raw {
@@ -138,6 +156,14 @@ impl Raw {
     }
     fn modified(mut self, date: &'static str) -> Self {
         self.modified = Some(date);
+        self
+    }
+    fn with(mut self, extra: Vec<Raw>) -> Self {
+        self.extra = extra;
+        self
+    }
+    fn same(mut self, key: &'static str) -> Self {
+        self.content = Some(key);
         self
     }
 }
@@ -156,38 +182,97 @@ fn raw() -> Raw {
                         d("Packages", vec![d("Ubuntu", vec![f("ext4.vhdx", 7.1).cat(Dev).clean(Ask)]), g("其他", 2.7, 18)]).cat(App),
                         g("npm-cache", 6.4, 40).cat(Cache).clean(Auto),
                         g("Temp", 4.9, 50).cat(Cache).clean(Auto),
-                        d("Google", vec![d("Chrome", vec![g("User Data", 3.8, 24).clean(Auto)])]).cat(Cache),
+                        d("Google", vec![d("Chrome", vec![d("User Data", vec![
+                            d("Default", vec![
+                                g("Cache", 2.1, 10).clean(Auto),
+                                g("Code Cache", 0.9, 6).clean(Auto),
+                                d("Service Worker", vec![g("CacheStorage", 0.4, 4).clean(Auto)]),
+                                f("Bookmarks", 0.0),
+                                f("Preferences", 0.0),
+                            ]),
+                            g("GrShaderCache", 0.2, 2).clean(Auto),
+                            g("ShaderCache", 0.2, 2).clean(Auto),
+                        ])])]).cat(Cache),
                         g("Programs", 3.1, 16).cat(App),
-                        g("JetBrains", 2.9, 14).cat(Cache).clean(Auto),
-                        d("Microsoft", vec![g("Edge", 2.4, 16).clean(Auto)]).cat(Cache),
+                        d("JetBrains", vec![d("IntelliJIdea2025.3", vec![g("caches", 2.9, 14).clean(Auto), f("port", 0.0)])]).cat(Cache),
+                        d("Microsoft", vec![d("Edge", vec![d("User Data", vec![
+                            d("Default", vec![
+                                g("Cache", 1.5, 8).clean(Auto),
+                                g("Code Cache", 0.6, 4).clean(Auto),
+                                g("GPUCache", 0.2, 2).clean(Auto),
+                                f("Bookmarks", 0.0),
+                            ]),
+                            g("GrShaderCache", 0.1, 2).clean(Auto),
+                        ])])]).cat(Cache),
                         d("pip", vec![g("cache", 1.4, 12).clean(Auto)]).cat(Cache),
                     ]),
                     d("Roaming", vec![g("Code", 2.2, 12), g("Slack", 1.3, 8), g("discord", 1.1, 8), g("npm", 0.6, 6), g("其他", 4.4, 30)]).cat(App),
                     g("LocalLow", 2.1, 12).cat(App),
                 ]),
                 d("Projects", vec![
-                    d("notes-sync", vec![g("target", 19.8, 70).cat(Dev).clean(Auto), g("src", 0.4, 10), g("其他", 1.5, 8)]),
-                    d("ml-playground", vec![g("data", 9.9, 14).cat(Doc), g(".venv", 7.6, 40).clean(Auto), g("其他", 0.9, 8)]),
-                    d("weather-cli", vec![g("node_modules", 4.9, 60).clean(Auto), g("dist", 0.4, 6).clean(Auto), g("其他", 1.0, 8)]),
+                    // project dates: idle 74 / 41 / 0 / 3 days before TODAY, as the design's one-click board
+                    d("notes-sync", vec![
+                        g("target", 19.8, 70).cat(Dev).clean(Auto),
+                        g("src", 0.4, 10).modified("2026-09-24"),
+                        g("其他", 1.5, 8).modified("2026-09-24"),
+                        marker("Cargo.toml", "2026-09-24"),
+                    ]),
+                    d("ml-playground", vec![
+                        g("data", 9.9, 14).cat(Doc).modified("2026-10-27")
+                            .with(vec![dup("ml-dataset-v3.zip", 2457.6, Pack, "2026-03-02")]),
+                        g(".venv", 7.6, 40).clean(Auto).with(vec![f("pyvenv.cfg", 0.0)]),
+                        g("其他", 0.9, 8).modified("2026-10-27"),
+                        marker("pyproject.toml", "2026-10-27"),
+                    ]),
+                    d("weather-cli", vec![
+                        g("node_modules", 4.9, 60).clean(Auto),
+                        g("dist", 0.4, 6).clean(Auto),
+                        g("其他", 1.0, 8).modified("2026-12-07"),
+                        marker("package.json", "2026-12-07"),
+                    ]),
                     g("old-experiments", 4.5, 22).clean(Ask),
-                    d("pomelo-site", vec![g("node_modules", 2.8, 40).clean(Auto), g(".next", 0.7, 8).clean(Auto), g("其他", 0.4, 6)]),
+                    d("pomelo-site", vec![
+                        g("node_modules", 2.8, 40).clean(Auto),
+                        g(".next", 0.7, 8).clean(Auto),
+                        g("其他", 0.4, 6).modified("2026-12-04"),
+                        marker("package.json", "2026-12-04"),
+                    ]),
                 ]).cat(Dev),
+                // the planted duplicates (design DUPES): extras of grain folders, their bytes taken from the grain
                 d("Downloads", vec![
-                    g("压缩包", 12.4, 9).cat(Pack).clean(Ask),
-                    g("视频", 9.7, 6).cat(Media),
-                    g("安装包", 8.3, 14).cat(Pack).clean(Ask),
+                    g("压缩包", 12.4, 9).cat(Pack).clean(Ask).with(vec![
+                        dup("ml-dataset-v3.zip", 2457.6, Pack, "2026-03-02"),
+                        dup("2026 相册导出.zip", 1228.8, Pack, "2026-10-03"),
+                    ]),
+                    g("视频", 9.7, 6).cat(Media).with(vec![dup("GX010231.MP4", 3686.4, Media, "2026-08-14")]),
+                    g("安装包", 8.3, 14).cat(Pack).clean(Ask)
+                        .with(vec![dup("node-v24.11.0-x64.msi", 31.0, Pack, "2026-11-02")]),
                     f("ubuntu-26.04-desktop-amd64.iso", 6.1).cat(Pack).clean(Ask).modified("2026-05-08"),
-                    g("其他", 5.1, 30).cat(Doc),
+                    g("其他", 5.1 - (48.0 + 31.0) / 1024.0, 30).cat(Doc),
+                    dup("论文终稿.pdf", 48.0, Doc, "2026-05-22"),
+                    dup("node-v24.11.0-x64.msi", 31.0, Pack, "2026-11-02"),
                 ]),
-                g("Videos", 17.9, 16).cat(Media),
-                g("Pictures", 18.4, 60).cat(Media),
-                g("Documents", 12.9, 50).cat(Doc),
+                g("Videos", 17.9, 16).cat(Media)
+                    .with(vec![d("2026-08 海边", vec![dup("GX010231.MP4", 3686.4, Media, "2026-08-14")])]),
+                g("Pictures", 18.4, 60).cat(Media).with(vec![dup("2026 相册导出.zip", 1228.8, Pack, "2026-10-03")]),
+                g("Documents", 12.9, 50).cat(Doc).with(vec![
+                    d("备份", vec![
+                        dup("ml-dataset-v3.zip", 2457.6, Pack, "2026-04-19"),
+                        // same size, other bytes: never a duplicate
+                        f("ml-dataset-v2.zip", 2.4).cat(Pack).modified("2026-01-15"),
+                    ]),
+                    d("论文", vec![dup("论文终稿.pdf", 48.0, Doc, "2026-05-21")]),
+                    d("装机", vec![dup("node-v24.11.0-x64.msi", 31.0, Pack, "2026-11-03")]),
+                ]),
                 d(".gradle", vec![g("caches", 5.2, 30).clean(Auto), g("其他", 0.7, 6)]).cat(Cache),
                 d(".cargo", vec![g("registry", 4.1, 30).clean(Auto), g("bin", 0.7, 6)]).cat(Cache),
                 g(".rustup", 3.6, 14).cat(Dev),
-                g(".nuget", 3.2, 20).cat(Cache).clean(Auto),
+                d(".nuget", vec![g("packages", 3.2, 20).clean(Auto)]).cat(Cache),
                 g(".vscode", 1.1, 10).cat(App),
-                g("Desktop", 0.9, 10).cat(Doc),
+                g("Desktop", 0.9, 10).cat(Doc).with(vec![
+                    dup("论文终稿.pdf", 48.0, Doc, "2026-05-21"),
+                    dup("node-v24.11.0-x64.msi", 31.0, Pack, "2026-11-03"),
+                ]),
             ]),
             g("Public", 1.2, 8).cat(Doc),
         ]),
@@ -232,8 +317,16 @@ fn raw_d() -> Raw {
         d("Media", vec![g("Videos", 64.0, 30), g("Photos", 38.5, 60), g("Music", 9.5, 40)]).cat(Media),
         g("Backup", 42.0, 12).cat(Pack).clean(Ask),
         d("Code", vec![
-            d("big-monorepo", vec![g("node_modules", 6.2, 50).clean(Auto), g("src", 1.1, 20)]),
-            d("rust-lab", vec![g("target", 12.4, 40).clean(Auto), g("src", 0.3, 8)]),
+            d("big-monorepo", vec![
+                g("node_modules", 6.2, 50).clean(Auto),
+                g("src", 1.1, 20).modified("2026-06-30"),
+                marker("package.json", "2026-06-30"),
+            ]),
+            d("rust-lab", vec![
+                g("target", 12.4, 40).clean(Auto),
+                g("src", 0.3, 8).modified("2026-11-28"),
+                marker("Cargo.toml", "2026-11-28"),
+            ]),
         ]).cat(Dev),
         g("VMs", 14.0, 4).cat(Dev).clean(Ask),
         g("Documents", 2.0, 30).cat(Doc),
@@ -321,6 +414,7 @@ fn finish(raw: Raw, parent: Option<&Parent>) -> Node {
         clean,
         modified: String::new(),
         grain: false,
+        content: raw.content.map(str::to_string),
         children: Vec::new(),
     };
 
@@ -329,6 +423,12 @@ fn finish(raw: Raw, parent: Option<&Parent>) -> Node {
             // heavy-tailed size mix, as in the design
             let ws: Vec<f64> = (0..n).map(|_| r.next().powf(2.6) + 0.02).collect();
             let sum: f64 = ws.iter().sum();
+            // named extras (own seeds: the grain's draws stay as in the design); their bytes come out of
+            // the pseudo files' share, so the folder keeps the design's size
+            let me = Parent { path: &node.path, cat, clean };
+            let extra: Vec<Node> = raw.extra.into_iter().map(|c| finish(c, Some(&me))).collect();
+            let extra_gb = extra.iter().map(|c| c.bytes as f64).sum::<f64>() / GIB;
+            let share = gb - extra_gb;
             node.grain = true;
             node.children = ws
                 .iter()
@@ -337,22 +437,26 @@ fn finish(raw: Raw, parent: Option<&Parent>) -> Node {
                     name: format!("#{i}.{}", pseudo_ext(cat, i)),
                     path: format!("{}\\#{i}.{}", node.path, pseudo_ext(cat, i)),
                     kind: Kind::File,
-                    bytes: (gb * w / sum * GIB).round() as u64,
+                    bytes: (share * w / sum * GIB).round() as u64,
                     files: 1,
                     cat,
                     clean,
                     modified: String::new(), // filled below (inherits the folder's)
                     grain: false,
+                    content: None,
                     children: Vec::new(),
                 })
                 .collect();
+            let pseudo = node.children.len();
+            node.children.extend(extra);
             node.bytes = node.children.iter().map(|c| c.bytes).sum();
             let k = match cat {
                 Cat::Media => 180.0,
                 Cat::Pack => 6.0,
                 _ => 5200.0,
             };
-            node.files = ((gb * k * (0.6 + r.next() * 0.8)).round() as u64).max(3);
+            let extra_files: u64 = node.children[pseudo..].iter().map(|c| c.files).sum();
+            node.files = ((gb * k * (0.6 + r.next() * 0.8)).round() as u64).max(3) + extra_files;
         }
         Body::File(gb) => {
             node.kind = Kind::File;
@@ -374,7 +478,8 @@ fn finish(raw: Raw, parent: Option<&Parent>) -> Node {
             as i64;
     node.modified = raw.modified.map(str::to_string).unwrap_or_else(|| date_string(days_before_today(days)));
     if node.grain {
-        for c in &mut node.children {
+        // pseudo files inherit the folder's date; named extras keep their own
+        for c in node.children.iter_mut().filter(|c| c.name.starts_with('#') && c.kind == Kind::File) {
             c.modified = node.modified.clone();
         }
     }
@@ -461,7 +566,7 @@ mod tests {
             Kind::Dir if !n.grain => dirs += 1,
             Kind::Dir => {}
         });
-        assert_eq!((files, dirs), (1493, 29));
+        assert_eq!((files, dirs), (1517, 42));
     }
 
     #[test]
@@ -494,10 +599,12 @@ mod tests {
         assert_eq!(store.children[0].name, "#0.bin");
         assert_eq!(store.children[3].name, "#3.cache");
         let vids = c.find(&["Users", "me", "Videos"]).unwrap();
-        assert!(vids
-            .children
-            .iter()
-            .all(|f| [".jpg", ".mp4", ".png", ".mov", ".heic"].iter().any(|x| f.name.ends_with(x))));
+        // the pseudo files (a planted duplicate sits in a folder of its own)
+        assert!(vids.children.iter().filter(|f| f.kind == Kind::File).all(|f| [
+            ".jpg", ".mp4", ".png", ".mov", ".heic"
+        ]
+        .iter()
+        .any(|x| f.name.ends_with(x))));
     }
 
     #[test]

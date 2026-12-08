@@ -20,7 +20,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 /// Bump whenever `spec` or the on-disk layout changes: existing sandboxes are then rebuilt.
-pub const SPEC_VERSION: u32 = 2;
+pub const SPEC_VERSION: u32 = 3;
 
 /// Logical bytes per on-disk byte.
 pub const DEFAULT_SCALE: u64 = 1 << 20;
@@ -178,9 +178,10 @@ fn build(root: &Path, rel: &Path, node: &Node, scale: u64, out: &mut Vec<Entry>)
             sum
         }
         Kind::File => {
-            // Rounded, at least 1 byte so every file has content (and a cluster) on disk.
-            let len = ((node.bytes + scale / 2) / scale).max(1);
-            write_file(&abs, len, &node.modified)?;
+            // Rounded, at least 1 byte so every file has content (and a cluster) on disk; markers
+            // (`package.json` …, logical 0) stay empty.
+            let len = if node.bytes == 0 { 0 } else { ((node.bytes + scale / 2) / scale).max(1) };
+            write_file(&abs, len, &node.modified, node.content.as_deref().unwrap_or(&node.path))?;
             len
         }
     };
@@ -188,17 +189,59 @@ fn build(root: &Path, rel: &Path, node: &Node, scale: u64, out: &mut Vec<Entry>)
     Ok(disk)
 }
 
-fn write_file(path: &Path, len: u64, modified: &str) -> Result<()> {
+fn write_file(path: &Path, len: u64, modified: &str, content_key: &str) -> Result<()> {
     let io = |e| Error::io(path, e);
     let mut f = File::create(path).map_err(io)?;
     // Real bytes rather than set_len: a sparse/zero-length file would allocate nothing, and later
     // phases compare allocated sizes.
-    f.write_all(&vec![b'.'; len as usize]).map_err(io)?;
+    f.write_all(&content(content_key, len as usize)).map_err(io)?;
     if let Some(days) = spec::parse_date(modified) {
         let t = SystemTime::UNIX_EPOCH + Duration::from_secs(days.max(0) as u64 * 86_400 + 12 * 3600);
         f.set_times(FileTimes::new().set_modified(t).set_accessed(t)).map_err(io)?;
     }
     Ok(())
+}
+
+/// `len` bytes made from `key` (a splitmix64 stream seeded by its FNV-1a hash): files with the same key
+/// are byte-for-byte equal, any other two differ (the duplicate finder must find only the planted ones).
+pub fn content(key: &str, len: usize) -> Vec<u8> {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in key.bytes() {
+        h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+    }
+    let mut out = Vec::with_capacity(len + 8);
+    while out.len() < len {
+        h = h.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = h;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        out.extend_from_slice(&(z ^ (z >> 31)).to_le_bytes());
+    }
+    out.truncate(len);
+    out
+}
+
+/// The sandbox's process list (`clean::inuse`): what "runs" while you develop, so the design's IN USE rows
+/// appear. (exe name, image path, command line); paths are the fake drives' (`C:\…`).
+pub const PROCESSES: &[(&str, &str, &str)] = &[
+    (
+        "node.exe",
+        r"C:\Program Files\nodejs\node.exe",
+        r#""C:\Program Files\nodejs\node.exe" C:\Users\me\Projects\weather-cli\node_modules\vite\bin\vite.js --port 5173"#,
+    ),
+    (
+        "chrome.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r#""C:\Program Files\Google\Chrome\Application\chrome.exe" --restore-last-session"#,
+    ),
+    ("explorer.exe", r"C:\Windows\explorer.exe", r"C:\Windows\Explorer.EXE"),
+];
+
+/// The sandbox's "today" (the spec's dates count back from it) as Unix ms, noon UTC: clean and list
+/// ages in sandbox mode are taken against it, so the app shows the design's numbers whatever the clock says.
+pub fn today_ms() -> i64 {
+    let (y, m, d) = spec::TODAY;
+    (spec::days_from_civil(y, m, d) * 86_400 + 12 * 3600) * 1000
 }
 
 fn remove_if_exists(p: &Path, dir: bool) -> Result<()> {
@@ -290,7 +333,7 @@ mod tests {
         assert!(took < Duration::from_secs(5), "took {took:?}");
 
         let (files, dirs, bytes) = du(&root);
-        assert_eq!(files, 1493);
+        assert_eq!(files, 1517);
         assert_eq!(files + dirs, m.entries.len() as u64);
         assert!(bytes < 1 << 20, "{bytes} bytes on disk"); // ~400 KiB
         let top_disk: u64 = m.entries.iter().filter(|e| !e.path.contains('\\')).map(|e| e.disk_bytes).sum();

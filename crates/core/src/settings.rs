@@ -1,7 +1,9 @@
 //! Typed settings over the `settings` key/value table (one row per field, value = JSON).
-//! A missing, unparsable or unknown stored value falls back to the default: settings never fail the app.
+//! A missing, unparsable, unknown or out-of-range stored value falls back to the default: settings never
+//! fail the app. A patch is validated (and normalised) before anything is written: a bad field refuses the
+//! whole patch.
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
@@ -14,12 +16,42 @@ pub enum ThemePref {
     Light,
 }
 
-/// What the page sees (`Settings` in `src/api/types.ts`). Grows in later phases: add a field, its
-/// key constant, a line in `get` and in `patch`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub const MIB: u64 = 1 << 20;
+pub const DEFAULT_IDLE_DAYS: u32 = 30;
+pub const DEFAULT_BIG_MIN_BYTES: u64 = 500 * MIB;
+pub const DEFAULT_BIG_OLD_DAYS: u32 = 90;
+/// Day settings: 1 ..= this.
+pub const MAX_DAYS: u32 = 3650;
+
+/// What the page sees (`Settings` in `src/api/types.ts`). Add a field: its key constant, a line in `get`,
+/// in `patch` and in `SettingsPatch`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub theme: ThemePref,
+    /// A project is idle after this many days without a change outside its deps / build output.
+    pub idle_days: u32,
+    /// BIG list: files of at least this many allocated bytes.
+    pub big_min_bytes: u64,
+    /// BIG list: files unchanged this long are marked `old`.
+    pub big_old_days: u32,
+    /// Clean rule ids left out of one-click cleaning.
+    pub skip_rules: Vec<String>,
+    /// Privacy folders, full paths (`D:\Diary`), normalised (see [`normalize_folder`]).
+    pub privacy: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            theme: ThemePref::System,
+            idle_days: DEFAULT_IDLE_DAYS,
+            big_min_bytes: DEFAULT_BIG_MIN_BYTES,
+            big_old_days: DEFAULT_BIG_OLD_DAYS,
+            skip_rules: Vec::new(),
+            privacy: Vec::new(),
+        }
+    }
 }
 
 /// `Partial<Settings>` from the page: absent fields are left alone; unknown fields are ignored
@@ -28,22 +60,125 @@ pub struct Settings {
 #[serde(rename_all = "camelCase")]
 pub struct SettingsPatch {
     pub theme: Option<ThemePref>,
+    pub idle_days: Option<u32>,
+    pub big_min_bytes: Option<u64>,
+    pub big_old_days: Option<u32>,
+    pub skip_rules: Option<Vec<String>>,
+    pub privacy: Option<Vec<String>>,
 }
 
 const THEME: &str = "theme";
+const IDLE_DAYS: &str = "idleDays";
+const BIG_MIN_BYTES: &str = "bigMinBytes";
+const BIG_OLD_DAYS: &str = "bigOldDays";
+const SKIP_RULES: &str = "skipRules";
+const PRIVACY: &str = "privacy";
 
-pub fn get(conn: &Connection) -> Result<Settings> {
-    Ok(Settings { theme: read(conn, THEME)?.unwrap_or_default() })
+fn days_ok(d: u32) -> bool {
+    (1..=MAX_DAYS).contains(&d)
 }
 
-/// Applies `patch` in one transaction and returns the stored result.
+pub fn get(conn: &Connection) -> Result<Settings> {
+    let d = Settings::default();
+    Ok(Settings {
+        theme: read(conn, THEME)?.unwrap_or_default(),
+        idle_days: read(conn, IDLE_DAYS)?.filter(|&v| days_ok(v)).unwrap_or(d.idle_days),
+        big_min_bytes: read(conn, BIG_MIN_BYTES)?.filter(|&v| v >= MIB).unwrap_or(d.big_min_bytes),
+        big_old_days: read(conn, BIG_OLD_DAYS)?.filter(|&v| days_ok(v)).unwrap_or(d.big_old_days),
+        skip_rules: read::<Vec<String>>(conn, SKIP_RULES)?.and_then(|v| skip_rules(v).ok()).unwrap_or_default(),
+        privacy: read::<Vec<String>>(conn, PRIVACY)?.and_then(|v| privacy(v).ok()).unwrap_or_default(),
+    })
+}
+
+/// Validates and applies `patch` in one transaction and returns the stored result.
+/// Refused (nothing written): days outside 1..=3650, `bigMinBytes` under 1 MiB, an unknown rule id, a
+/// privacy entry that is not an absolute drive path.
 pub fn patch(conn: &Connection, patch: SettingsPatch) -> Result<Settings> {
+    for (name, v) in [("idleDays", patch.idle_days), ("bigOldDays", patch.big_old_days)] {
+        if v.is_some_and(|d| !days_ok(d)) {
+            return Err(Error::Refused(format!("{name} must be 1..={MAX_DAYS}")));
+        }
+    }
+    if patch.big_min_bytes.is_some_and(|b| b < MIB) {
+        return Err(Error::Refused("bigMinBytes must be at least 1 MiB".into()));
+    }
+    let skip = patch.skip_rules.map(skip_rules).transpose()?;
+    let priv_ = patch.privacy.map(privacy).transpose()?;
+
     let tx = conn.unchecked_transaction()?;
     if let Some(theme) = patch.theme {
         write(&tx, THEME, &theme)?;
     }
+    if let Some(v) = patch.idle_days {
+        write(&tx, IDLE_DAYS, &v)?;
+    }
+    if let Some(v) = patch.big_min_bytes {
+        write(&tx, BIG_MIN_BYTES, &v)?;
+    }
+    if let Some(v) = patch.big_old_days {
+        write(&tx, BIG_OLD_DAYS, &v)?;
+    }
+    if let Some(v) = skip {
+        write(&tx, SKIP_RULES, &v)?;
+    }
+    if let Some(v) = priv_ {
+        write(&tx, PRIVACY, &v)?;
+    }
     tx.commit()?;
     get(conn)
+}
+
+/// Known rule ids only, deduplicated, in the given order.
+fn skip_rules(ids: Vec<String>) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for id in ids {
+        if crate::clean::rules::rule(&id).is_none() {
+            return Err(Error::Refused(format!("no clean rule {id:?}")));
+        }
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
+/// Normalised absolute folders, deduplicated case-insensitively, in the given order.
+fn privacy(paths: Vec<String>) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for p in paths {
+        let n = normalize_folder(&p).ok_or_else(|| Error::Refused(format!("not a full folder path: {p:?}")))?;
+        if !out.iter().any(|o| o.to_lowercase() == n.to_lowercase()) {
+            out.push(n);
+        }
+    }
+    Ok(out)
+}
+
+/// `d:/Diary//2026\` → `D:\Diary\2026`; a drive root stays `D:\`. `None` for anything that is not an
+/// absolute path on a drive letter (relative, UNC, `.` / `..` parts, characters Windows forbids in names).
+pub fn normalize_folder(p: &str) -> Option<String> {
+    let p = p.trim();
+    let p = p.strip_prefix(r"\\?\").unwrap_or(p);
+    let mut chars = p.chars();
+    let letter = chars.next().filter(char::is_ascii_alphabetic)?.to_ascii_uppercase();
+    if chars.next() != Some(':') {
+        return None;
+    }
+    let rest: &str = chars.as_str();
+    if !rest.is_empty() && !rest.starts_with(['\\', '/']) {
+        return None; // `C:foo` is relative to C:'s current dir
+    }
+    let mut parts = Vec::new();
+    for c in rest.split(['\\', '/']).filter(|c| !c.is_empty()) {
+        if c == "." || c == ".." || c.contains(['<', '>', ':', '"', '|', '?', '*']) || c.chars().any(char::is_control) {
+            return None;
+        }
+        parts.push(c.trim_end_matches([' ', '.']));
+    }
+    if parts.iter().any(|c| c.is_empty()) {
+        return None;
+    }
+    Some(format!("{letter}:\\{}", parts.join("\\")))
 }
 
 /// `Ok(None)` when the key is missing or its value doesn't parse as `T`.
@@ -71,43 +206,109 @@ mod tests {
     #[test]
     fn defaults_on_empty_db() {
         let conn = open_in_memory().unwrap();
-        assert_eq!(get(&conn).unwrap(), Settings { theme: ThemePref::System });
+        let s = get(&conn).unwrap();
+        assert_eq!(s, Settings::default());
+        assert_eq!((s.theme, s.idle_days, s.big_min_bytes, s.big_old_days), (ThemePref::System, 30, 500 << 20, 90));
+        assert!(s.skip_rules.is_empty() && s.privacy.is_empty());
     }
 
     #[test]
     fn patch_stores_and_returns() {
         let conn = open_in_memory().unwrap();
-        let s = patch(&conn, SettingsPatch { theme: Some(ThemePref::Dark) }).unwrap();
+        let s = patch(&conn, SettingsPatch { theme: Some(ThemePref::Dark), ..Default::default() }).unwrap();
         assert_eq!(s.theme, ThemePref::Dark);
         assert_eq!(get(&conn).unwrap().theme, ThemePref::Dark);
         let raw: String = conn.query_row("SELECT value FROM settings WHERE key='theme'", [], |r| r.get(0)).unwrap();
         assert_eq!(raw, "\"dark\"");
         // empty patch changes nothing
         assert_eq!(patch(&conn, SettingsPatch::default()).unwrap().theme, ThemePref::Dark);
-        assert_eq!(patch(&conn, SettingsPatch { theme: Some(ThemePref::Light) }).unwrap().theme, ThemePref::Light);
+        let p = SettingsPatch {
+            theme: Some(ThemePref::Light),
+            idle_days: Some(7),
+            big_min_bytes: Some(MIB),
+            big_old_days: Some(3650),
+            skip_rules: Some(vec!["npm".into(), "chrome".into(), "npm".into()]),
+            privacy: Some(vec![r"d:/Diary//".into(), r"D:\diary".into(), r"C:\".into()]),
+        };
+        let s = patch(&conn, p).unwrap();
+        assert_eq!(s.theme, ThemePref::Light);
+        assert_eq!((s.idle_days, s.big_min_bytes, s.big_old_days), (7, MIB, 3650));
+        assert_eq!(s.skip_rules, ["npm", "chrome"]);
+        assert_eq!(s.privacy, [r"D:\Diary", r"C:\"]);
+        assert_eq!(get(&conn).unwrap(), s);
+    }
+
+    #[test]
+    fn bad_patches_are_refused_whole() {
+        let conn = open_in_memory().unwrap();
+        let bad = [
+            SettingsPatch { idle_days: Some(0), ..Default::default() },
+            SettingsPatch { idle_days: Some(3651), ..Default::default() },
+            SettingsPatch { big_old_days: Some(0), ..Default::default() },
+            SettingsPatch { big_min_bytes: Some(MIB - 1), ..Default::default() },
+            SettingsPatch { skip_rules: Some(vec!["nope".into()]), ..Default::default() },
+            SettingsPatch { privacy: Some(vec!["Diary".into()]), ..Default::default() },
+            SettingsPatch { privacy: Some(vec![r"\\server\share".into()]), ..Default::default() },
+            SettingsPatch { privacy: Some(vec![r"C:\Users\..\Windows".into()]), ..Default::default() },
+            SettingsPatch { theme: Some(ThemePref::Dark), privacy: Some(vec!["C:x".into()]), ..Default::default() },
+        ];
+        for p in bad {
+            let e = patch(&conn, p.clone()).unwrap_err();
+            assert_eq!(e.code(), "refused", "{p:?}");
+        }
+        assert_eq!(get(&conn).unwrap(), Settings::default(), "nothing written");
+    }
+
+    #[test]
+    fn folder_normalisation() {
+        assert_eq!(normalize_folder(r"c:\Users\me\").as_deref(), Some(r"C:\Users\me"));
+        assert_eq!(normalize_folder("d:").as_deref(), Some(r"D:\"));
+        assert_eq!(normalize_folder(r"\\?\E:\x\\y/z").as_deref(), Some(r"E:\x\y\z"));
+        assert_eq!(normalize_folder(r"C:\名字 \"), Some(r"C:\名字".into()));
+        for bad in ["", "x", r"\Users", "1:\\", r"C:\a\..\b", r"C:\a\.", r"C:\a?b", "C:rel"] {
+            assert_eq!(normalize_folder(bad), None, "{bad}");
+        }
     }
 
     #[test]
     fn bad_stored_values_fall_back() {
         let conn = open_in_memory().unwrap();
-        for bad in ["\"purple\"", "not json", "42", "null"] {
+        let set = |k: &str, v: &str| {
             conn.execute(
-                "INSERT INTO settings(key, value) VALUES ('theme', ?1)
+                "INSERT INTO settings(key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                [bad],
+                [k, v],
             )
             .unwrap();
+        };
+        for bad in ["\"purple\"", "not json", "42", "null"] {
+            set("theme", bad);
             assert_eq!(get(&conn).unwrap().theme, ThemePref::System, "stored {bad}");
         }
+        set("idleDays", "0");
+        set("bigMinBytes", "5");
+        set("bigOldDays", "\"x\"");
+        set("skipRules", r#"["npm","bogus"]"#);
+        set("privacy", r#"["relative"]"#);
+        let s = get(&conn).unwrap();
+        assert_eq!(Settings { theme: ThemePref::System, ..s }, Settings::default());
     }
 
     #[test]
     fn json_shape_matches_contract() {
-        assert_eq!(serde_json::to_string(&Settings::default()).unwrap(), r#"{"theme":"system"}"#);
+        assert_eq!(
+            serde_json::to_string(&Settings::default()).unwrap(),
+            r#"{"theme":"system","idleDays":30,"bigMinBytes":524288000,"bigOldDays":90,"skipRules":[],"privacy":[]}"#
+        );
         let p: SettingsPatch = serde_json::from_str(r#"{"theme":"light","future":1}"#).unwrap();
         assert_eq!(p.theme, Some(ThemePref::Light));
         let p: SettingsPatch = serde_json::from_str("{}").unwrap();
         assert_eq!(p, SettingsPatch::default());
+        let p: SettingsPatch = serde_json::from_str(
+            r#"{"idleDays":5,"bigMinBytes":1048576,"bigOldDays":9,"skipRules":["npm"],"privacy":["D:\\x"]}"#,
+        )
+        .unwrap();
+        assert_eq!((p.idle_days, p.big_min_bytes, p.big_old_days), (Some(5), Some(MIB), Some(9)));
         assert!(serde_json::from_str::<SettingsPatch>(r#"{"theme":"purple"}"#).is_err());
     }
 }

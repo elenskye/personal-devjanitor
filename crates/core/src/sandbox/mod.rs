@@ -1,7 +1,8 @@
-//! The sandbox: a fake C: drive made of real folders and files under `<data>\sandbox\drives\C`, so
-//! scanning, deleting and the Agent can be developed and tested without touching the real disk.
+//! The sandbox: fake drives made of real folders and files under `<data>\sandbox\drives\C` (and `D`,
+//! `E`), so scanning, deleting and the Agent can be developed and tested without touching the real disk.
+//! Recycled items go to `<data>\sandbox\recycle`, never the real Recycle Bin (`crate::actions`).
 //!
-//! The tree is `spec::tree()` (the design's invented drive). Sizes are scaled down
+//! The trees are `spec::drive(..)` (C: is the design's invented drive). Sizes are scaled down
 //! (`DEFAULT_SCALE`: 1 GiB logical → 1 KiB on disk, ~400 KiB of content for the ~398 GiB drive);
 //! `C.manifest.json`, written beside the root (outside the drive, so a scan never sees it), maps every
 //! on-disk path back to its logical size, file count, category and cleanability.
@@ -19,7 +20,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 /// Bump whenever `spec` or the on-disk layout changes: existing sandboxes are then rebuilt.
-pub const SPEC_VERSION: u32 = 1;
+pub const SPEC_VERSION: u32 = 2;
 
 /// Logical bytes per on-disk byte.
 pub const DEFAULT_SCALE: u64 = 1 << 20;
@@ -97,13 +98,28 @@ pub fn load_manifest(root: &Path) -> Result<Option<Manifest>> {
     }
 }
 
-/// Builds the fake drive at `root` (must be `paths.sandbox_drive_root(..)`), or does nothing if an
+/// Builds every fake drive (C:, D:, E:); see [`materialise`].
+pub fn materialise_all(paths: &Paths, scale: u64) -> Result<Vec<Manifest>> {
+    spec::DRIVES
+        .iter()
+        .map(|d| {
+            let root = paths
+                .sandbox_drive_root(d.letter)
+                .ok_or_else(|| Error::Refused("sandbox drive outside sandbox mode".into()))?;
+            materialise(paths, &root, scale)
+        })
+        .collect()
+}
+
+/// Builds the fake drive at `root` (must be `paths.sandbox_drive_root(<letter>)`), or does nothing if an
 /// up-to-date one is already there (same `SPEC_VERSION` and `scale`). Returns its manifest.
 pub fn materialise(paths: &Paths, root: &Path, scale: u64) -> Result<Manifest> {
     check_root(paths, root)?;
     if scale == 0 {
         return Err(Error::Refused("scale must be > 0".into()));
     }
+    let letter = root.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let (drive, tree) = spec::drive(letter).ok_or_else(|| Error::Refused(format!("no invented drive {letter:?}")))?;
     if let Some(m) = load_manifest(root)? {
         if m.spec_version == SPEC_VERSION && m.scale == scale && root.is_dir() {
             return Ok(m);
@@ -116,7 +132,6 @@ pub fn materialise(paths: &Paths, root: &Path, scale: u64) -> Result<Manifest> {
     remove_if_exists(root, true)?;
     fs::create_dir_all(root).map_err(|e| Error::io(root, e))?;
 
-    let tree = spec::tree();
     let mut entries = Vec::new();
     for child in &tree.children {
         build(root, Path::new(""), child, scale, &mut entries)?;
@@ -124,10 +139,10 @@ pub fn materialise(paths: &Paths, root: &Path, scale: u64) -> Result<Manifest> {
     let manifest = Manifest {
         spec_version: SPEC_VERSION,
         scale,
-        letter: spec::DISK.letter.into(),
-        label: spec::DISK.label.into(),
-        fs: spec::DISK.fs.into(),
-        total_bytes: (spec::DISK.total_gb * spec::GIB) as u64,
+        letter: drive.letter.into(),
+        label: drive.label.into(),
+        fs: drive.fs.into(),
+        total_bytes: (drive.total_gb * spec::GIB) as u64,
         used_bytes: tree.bytes,
         entries,
     };
@@ -294,7 +309,7 @@ mod tests {
         let e = m.entry(r"Users\me\AppData\Local\pnpm\store").unwrap();
         assert!(e.grain);
         assert_eq!((e.kind, e.files, e.cat, e.clean), (Kind::Dir, 70070, Cat::Cache, Some(Clean::Auto)));
-        assert!(m.entry(r"Users\me\AppData\Local\pnpm\store\#59").is_some());
+        assert!(m.entry(r"Users\me\AppData\Local\pnpm\store\#59.idx").is_some());
 
         // modified times come from the spec
         let mt = fs::metadata(&iso).unwrap().modified().unwrap();
@@ -305,6 +320,26 @@ mod tests {
         assert_eq!(manifest_path(&root), root.with_file_name("C.manifest.json"));
         assert!(manifest_path(&root).is_file());
         assert_eq!(load_manifest(&root).unwrap().unwrap(), m);
+    }
+
+    #[test]
+    fn every_drive_is_built() {
+        let t = TempDir::new("sb-all");
+        let p = Paths::at(t.path(), Mode::Sandbox);
+        let ms = materialise_all(&p, DEFAULT_SCALE).unwrap();
+        let letters: Vec<&str> = ms.iter().map(|m| m.letter.as_str()).collect();
+        assert_eq!(letters, ["C:", "D:", "E:"]);
+        for m in &ms {
+            let root = p.sandbox_drive_root(&m.letter).unwrap();
+            assert!(root.is_dir() && manifest_path(&root).is_file());
+            let top: u64 = m.entries.iter().filter(|e| !e.path.contains('\\')).map(|e| e.logical_bytes).sum();
+            assert_eq!(top, m.used_bytes);
+        }
+        assert_eq!(ms[1].fs, "NTFS");
+        assert_eq!(ms[2].fs, "exFAT");
+        // an unknown letter is refused
+        let x = p.sandbox_drive_root("X").unwrap();
+        assert_eq!(materialise(&p, &x, DEFAULT_SCALE).unwrap_err().code(), "refused");
     }
 
     #[test]

@@ -11,6 +11,8 @@
 //! hello    0x01  magic "DJSH" · version u16          both ways, first frame: helper → UI, then UI → helper
 //! scan     0x10  letter u8 (ASCII 'A'..='Z')           UI → helper
 //! quit     0x11                                        UI → helper (EOF means the same)
+//! cancel   0x12                                        UI → helper, during a scan: stop it (ends with
+//!                                                      error `cancelled`); ignored between scans
 //! progress 0x20  entries · bytes · done · total u64    helper → UI
 //! entries  0x21  count u32 · entry × count             helper → UI, up to BATCH per frame
 //! done     0x22  records · in_use · bad · used u64      helper → UI, ends a scan (used: u64::MAX = unknown)
@@ -22,18 +24,24 @@
 //!
 //! All integers little-endian. Oversized frames, unknown tags, truncated or over-long bodies are
 //! protocol errors ([`Error::Helper`]) and end the connection.
+//!
+//! Cancel: the helper reads its pipe only between requests, so during a scan it polls whether a
+//! frame is waiting (`PeekNamedPipe`) at each progress report; a waiting `cancel` makes the volume
+//! reads fail, the scan ends with `cancelled` and the helper stays connected for the next scan (a new
+//! helper would mean another UAC prompt). The UI keeps reading, discarding entries, until that end.
 
-use super::{mft, Entry, Progress};
+use super::{mft, Entry, Progress, ReadAt};
 use crate::error::{Error, Result};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const HELPER_ARG: &str = "--scan-helper";
 /// Every pipe the UI creates is `<prefix><ui pid>-<16 hex digits>`.
 pub const PIPE_PREFIX: &str = r"\\.\pipe\devjanitor-scan-";
 /// Bump on any change to the frames above: an old helper and a new UI then refuse each other.
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 const MAGIC: [u8; 4] = *b"DJSH";
 /// Largest accepted frame payload.
 pub const MAX_FRAME: usize = 64 << 20;
@@ -44,6 +52,7 @@ mod tag {
     pub const HELLO: u8 = 0x01;
     pub const SCAN: u8 = 0x10;
     pub const QUIT: u8 = 0x11;
+    pub const CANCEL: u8 = 0x12;
     pub const PROGRESS: u8 = 0x20;
     pub const ENTRIES: u8 = 0x21;
     pub const DONE: u8 = 0x22;
@@ -58,6 +67,7 @@ const FLAG_KEY: u8 = 2;
 pub enum Request {
     Scan { letter: char },
     Quit,
+    Cancel,
 }
 
 /// Helper → UI.
@@ -210,6 +220,7 @@ impl Request {
                 enc.0
             }
             Request::Quit => vec![tag::QUIT],
+            Request::Cancel => vec![tag::CANCEL],
         })
     }
 
@@ -220,6 +231,7 @@ impl Request {
             // The letter is validated by the serving side (it answers with an error, not a hang-up).
             tag::SCAN => Request::Scan { letter: char::from(dec.u8()?) },
             tag::QUIT => Request::Quit,
+            tag::CANCEL => Request::Cancel,
             t => return Err(proto(format!("unknown request tag {t:#04x}"))),
         };
         dec.finish()?;
@@ -375,14 +387,32 @@ pub fn read_hello(r: &mut dyn Read) -> Result<()> {
 // ---- the two ends, over any byte stream ----
 
 /// What the helper runs for one `scan` request (the real one opens the volume and reads its $MFT).
-pub type ScanFn<'a> = dyn FnMut(char, &mut dyn FnMut(Entry), &mut dyn FnMut(Progress)) -> Result<mft::Stats> + 'a;
+/// Set `cancel` → stop soon (any error; the helper reports `cancelled`).
+pub type ScanFn<'a> =
+    dyn FnMut(char, &AtomicBool, &mut dyn FnMut(Entry), &mut dyn FnMut(Progress)) -> Result<mft::Stats> + 'a;
+
+/// A volume whose reads fail once `cancel` is set: how a running $MFT read is stopped.
+pub struct Cancelable<'a, R> {
+    pub inner: R,
+    pub cancel: &'a AtomicBool,
+}
+
+impl<R: ReadAt> ReadAt for Cancelable<'_, R> {
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled"));
+        }
+        self.inner.read_at(offset, buf)
+    }
+}
 
 /// Helper side after the hello: answers requests until `quit` or EOF. Errors = the connection is gone
-/// or broke the protocol.
-pub fn serve(r: &mut dyn Read, w: &mut dyn Write, scan: &mut ScanFn) -> Result<()> {
+/// or broke the protocol. `pending`: a frame from the UI is waiting to be read (polled during a scan).
+pub fn serve(r: &mut dyn Read, w: &mut dyn Write, scan: &mut ScanFn, pending: &mut dyn FnMut() -> bool) -> Result<()> {
     loop {
         let letter = match read_request(r)? {
             None | Some(Request::Quit) => return Ok(()),
+            Some(Request::Cancel) => continue, // the scan it was meant for has ended already
             Some(Request::Scan { letter }) => letter,
         };
         if !letter.is_ascii_uppercase() {
@@ -392,8 +422,12 @@ pub fn serve(r: &mut dyn Read, w: &mut dyn Write, scan: &mut ScanFn) -> Result<(
         }
         // Both callbacks write to `w`; the first write error is kept and stops further output.
         let out = RefCell::new(Out { w: &mut *w, batch: Vec::with_capacity(BATCH), err: None });
+        let cancel = AtomicBool::new(false);
+        // Set when the UI said `quit` (or hung up) during the scan; a protocol error is kept in `out`.
+        let quit = Cell::new(false);
         let result = scan(
             letter,
+            &cancel,
             &mut |e| {
                 let mut o = out.borrow_mut();
                 if o.err.is_none() {
@@ -403,7 +437,19 @@ pub fn serve(r: &mut dyn Read, w: &mut dyn Write, scan: &mut ScanFn) -> Result<(
                     }
                 }
             },
-            &mut |p| out.borrow_mut().send(&Response::Progress(p)),
+            &mut |p| {
+                let mut o = out.borrow_mut();
+                o.send(&Response::Progress(p));
+                if o.err.is_none() && !cancel.load(Ordering::Relaxed) && pending() {
+                    match read_request(r) {
+                        Ok(Some(Request::Cancel)) => {}
+                        Ok(None | Some(Request::Quit)) => quit.set(true),
+                        Ok(Some(Request::Scan { .. })) => o.err = Some(proto("scan request during a scan")),
+                        Err(e) => o.err = Some(e),
+                    }
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            },
         );
         let mut o = out.into_inner();
         o.flush();
@@ -412,9 +458,13 @@ pub fn serve(r: &mut dyn Read, w: &mut dyn Write, scan: &mut ScanFn) -> Result<(
         }
         let end = match result {
             Ok(stats) => Response::Done(stats),
+            Err(_) if cancel.load(Ordering::Relaxed) => error_response(&Error::Cancelled),
             Err(e) => error_response(&e),
         };
         write_response(o.w, &end)?;
+        if quit.get() {
+            return Ok(());
+        }
     }
 }
 
@@ -454,25 +504,35 @@ fn remote_error(code: &str, message: String) -> Error {
         "ntfs" => Error::Ntfs(message),
         "refused" => Error::Refused(message),
         "helper" => Error::Helper(message),
+        "cancelled" => Error::Cancelled,
         code => Error::Helper(format!("{code}: {message}")),
     }
 }
 
 /// UI side of one scan. Outer error: transport / protocol (the connection is unusable); inner error:
-/// the helper reported a failure and is ready for the next request.
+/// the helper reported a failure and is ready for the next request. Once `cancel` is set, the helper
+/// is told to stop and what still arrives is dropped; the inner result is then [`Error::Cancelled`].
 pub fn client_scan(
     r: &mut dyn Read,
     w: &mut dyn Write,
     letter: char,
+    cancel: &AtomicBool,
     sink: &mut dyn FnMut(Entry),
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Result<mft::Stats>> {
     write_request(w, &Request::Scan { letter })?;
+    let mut cancelled = false;
     loop {
+        if !cancelled && cancel.load(Ordering::Relaxed) {
+            write_request(w, &Request::Cancel)?;
+            cancelled = true;
+        }
         match read_response(r)? {
             None => return Err(proto("helper closed the pipe during a scan")),
+            Some(Response::Progress(_) | Response::Entries(_)) if cancelled => {}
             Some(Response::Progress(p)) => progress(p),
             Some(Response::Entries(list)) => list.into_iter().for_each(&mut *sink),
+            Some(Response::Done(_) | Response::Error { .. }) if cancelled => return Ok(Err(Error::Cancelled)),
             Some(Response::Done(stats)) => return Ok(Ok(stats)),
             Some(Response::Error { code, message }) => return Ok(Err(remote_error(&code, message))),
         }
@@ -533,10 +593,15 @@ fn helper_main(pipe_name: &str) -> Result<()> {
     let (mut r, mut w) = (&pipe, &pipe);
     write_hello(&mut w)?;
     read_hello(&mut r)?;
-    serve(&mut r, &mut w, &mut |letter, sink, progress| {
-        let mut vol = mft::volume::open(letter)?;
-        mft::read(&mut vol, sink, progress)
-    })
+    serve(
+        &mut r,
+        &mut w,
+        &mut |letter, cancel, sink, progress| {
+            let mut vol = Cancelable { inner: mft::volume::open(letter)?, cancel };
+            mft::read(&mut vol, sink, progress)
+        },
+        &mut || win::pending(&pipe),
+    )
 }
 
 #[cfg(not(windows))]
@@ -575,14 +640,16 @@ const _: () = {
 
 impl HelperClient {
     /// Starts the helper through UAC (`runas`) and waits for it to connect. The user refusing the
-    /// prompt is [`Error::UacDenied`].
-    pub fn start() -> Result<HelperClient> {
+    /// prompt is [`Error::UacDenied`]. `owner`: the app window's HWND, so the prompt comes up in front of
+    /// and attached to it.
+    pub fn start(owner: Option<isize>) -> Result<HelperClient> {
         #[cfg(windows)]
         {
-            Ok(HelperClient { inner: win::Client::start_elevated()?, broken: false })
+            Ok(HelperClient { inner: win::Client::start_elevated(owner)?, broken: false })
         }
         #[cfg(not(windows))]
         {
+            let _ = owner;
             Err(Error::Helper("the scan helper runs on Windows only".into()))
         }
     }
@@ -612,11 +679,13 @@ impl HelperClient {
         self.broken
     }
 
-    /// Reads drive `letter`'s $MFT in the helper. Errors the helper reports (e.g. [`Error::Ntfs`]) leave
-    /// the client usable; transport errors mark it broken.
+    /// Reads drive `letter`'s $MFT in the helper. Errors the helper reports (e.g. [`Error::Ntfs`],
+    /// [`Error::Cancelled`] after `cancel` was set) leave the client usable; transport errors mark it
+    /// broken.
     pub fn scan(
         &mut self,
         letter: char,
+        cancel: &AtomicBool,
         sink: &mut dyn FnMut(Entry),
         progress: &mut dyn FnMut(Progress),
     ) -> Result<mft::Stats> {
@@ -626,11 +695,11 @@ impl HelperClient {
         #[cfg(windows)]
         let res = {
             let (mut r, mut w) = (self.inner.pipe(), self.inner.pipe());
-            client_scan(&mut r, &mut w, letter, sink, progress)
+            client_scan(&mut r, &mut w, letter, cancel, sink, progress)
         };
         #[cfg(not(windows))]
         let res: Result<Result<mft::Stats>> = {
-            let _ = (letter, sink, progress);
+            let _ = (letter, cancel, sink, progress);
             Err(proto("the scan helper runs on Windows only"))
         };
         res.unwrap_or_else(|e| {
@@ -658,6 +727,7 @@ mod win {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
     use windows::core::PCWSTR;
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::Foundation::{
         ERROR_CANCELLED, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, WAIT_TIMEOUT,
     };
@@ -667,7 +737,7 @@ mod win {
         SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
     };
     use windows::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId,
+        ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId, PeekNamedPipe,
         PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
     };
     use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessId, OpenProcessToken, WaitForSingleObject};
@@ -690,6 +760,14 @@ mod win {
 
     fn raw(h: &impl AsRawHandle) -> HANDLE {
         HANDLE(h.as_raw_handle())
+    }
+
+    /// Bytes are waiting in the pipe (no read; a broken pipe counts as waiting: the read then fails).
+    pub fn pending(pipe: &File) -> bool {
+        let mut avail = 0u32;
+        // SAFETY: valid pipe handle; only the available-bytes out-pointer is asked for.
+        let ok = unsafe { PeekNamedPipe(raw(pipe), None, 0, None, Some(&raw mut avail), None) };
+        ok.is_err() || avail > 0
     }
 
     pub fn is_elevated() -> bool {
@@ -882,11 +960,11 @@ mod win {
     }
 
     impl Client {
-        pub fn start_elevated() -> Result<Client> {
+        pub fn start_elevated(owner: Option<isize>) -> Result<Client> {
             let exe = std::env::current_exe().map_err(|e| Error::io("current exe", e))?;
             let name = super::pipe_name();
             let server = PipeServer::create(&name)?;
-            let proc = Proc::Elevated(runas(&exe, &format!("{HELPER_ARG} {name}"))?);
+            let proc = Proc::Elevated(runas(&exe, &format!("{HELPER_ARG} {name}"), owner)?);
             Client::connect(server, proc)
         }
 
@@ -938,14 +1016,15 @@ mod win {
         }
     }
 
-    /// `ShellExecuteExW(runas)`: the UAC prompt. Returns the helper's process handle.
-    fn runas(exe: &std::path::Path, params: &str) -> Result<OwnedHandle> {
+    /// `ShellExecuteExW(runas)`: the UAC prompt, owned by window `owner`. Returns the helper's process handle.
+    fn runas(exe: &std::path::Path, params: &str, owner: Option<isize>) -> Result<OwnedHandle> {
         let file = wide(exe.as_os_str());
         let params = wide(OsStr::new(params));
         let verb = wide(OsStr::new("runas"));
         let mut info = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+            hwnd: HWND(owner.unwrap_or(0) as *mut _),
             lpVerb: PCWSTR(verb.as_ptr()),
             lpFile: PCWSTR(file.as_ptr()),
             lpParameters: PCWSTR(params.as_ptr()),
@@ -1132,15 +1211,25 @@ mod tests {
         assert!(matches!(&e, Error::Helper(m) if m.starts_with("io: ")), "{e}");
     }
 
-    /// What the fake helper produces for drive `letter`: `n` entries, progress every 1000.
-    fn fake_scan(letter: char, sink: &mut dyn FnMut(Entry), progress: &mut dyn FnMut(Progress)) -> Result<mft::Stats> {
+    /// What the fake helper produces for drive `letter`: `n` entries, progress every 1000. `E` goes on
+    /// until cancelled.
+    fn fake_scan(
+        letter: char,
+        cancel: &AtomicBool,
+        sink: &mut dyn FnMut(Entry),
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<mft::Stats> {
         let n = match letter {
             'C' => 10_000,
             'D' => 3,
+            'E' => u64::MAX,
             _ => return Err(Error::Ntfs(format!("{letter}: is not NTFS"))),
         };
         for i in 0..n {
-            sink(entry(i));
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Error::Ntfs("read interrupted".into()));
+            }
+            sink(entry(i % 50_000));
             if i % 1000 == 999 {
                 progress(Progress { entries: i + 1, bytes: 0, done: i + 1, total: n });
             }
@@ -1173,22 +1262,70 @@ mod tests {
             let (mut r, mut w) = (&helper, &helper);
             write_hello(&mut w)?;
             read_hello(&mut r)?;
-            serve(&mut r, &mut w, &mut fake_scan)
+            serve(&mut r, &mut w, &mut fake_scan, &mut || false)
         });
         let (mut r, mut w) = (&ui, &ui);
         read_hello(&mut r).unwrap();
         write_hello(&mut w).unwrap();
+        let no = AtomicBool::new(false);
         exercise_client(&mut |letter, got, prog| {
             let (mut r, mut w) = (&ui, &ui);
-            client_scan(&mut r, &mut w, letter, &mut |e| got.push(e), &mut |p| prog.push(p)).unwrap()
+            client_scan(&mut r, &mut w, letter, &no, &mut |e| got.push(e), &mut |p| prog.push(p)).unwrap()
         });
+        // a stray cancel between scans is ignored
+        write_request(&mut w, &Request::Cancel).unwrap();
         // a lower-case letter on the wire is refused by the helper, not fatal
         write_frame(&mut w, &[tag::SCAN, b'c']).unwrap();
         assert!(matches!(read_response(&mut r).unwrap(), Some(Response::Error { code, .. }) if code == "refused"));
         write_request(&mut w, &Request::Quit).unwrap();
         server.join().unwrap().unwrap();
         // helper gone mid-conversation → transport error
-        assert!(client_scan(&mut r, &mut w, 'C', &mut |_| {}, &mut |_| {}).is_err());
+        assert!(client_scan(&mut r, &mut w, 'C', &no, &mut |_| {}, &mut |_| {}).is_err());
+    }
+
+    /// Cancel mid-scan: the scan ends `cancelled`, the helper stays connected and scans again.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_keeps_the_helper() {
+        use std::os::unix::net::UnixStream;
+        use std::sync::Arc;
+        let (ui, helper) = UnixStream::pair().unwrap();
+        // The test's `pending`: the UI has been asked to cancel (it writes the frame right after; the
+        // helper's read waits for it).
+        let flag = Arc::new(AtomicBool::new(false));
+        let f2 = flag.clone();
+        let server = std::thread::spawn(move || {
+            let (mut r, mut w) = (&helper, &helper);
+            serve(&mut r, &mut w, &mut fake_scan, &mut || f2.load(Ordering::SeqCst))
+        });
+        let (mut r, mut w) = (&ui, &ui);
+        let (mut got, mut ticks) = (0u64, 0);
+        let res = client_scan(&mut r, &mut w, 'E', &flag, &mut |_| got += 1, &mut |_| {
+            ticks += 1;
+            if ticks == 3 {
+                flag.store(true, Ordering::SeqCst);
+            }
+        })
+        .unwrap();
+        assert!(matches!(res, Err(Error::Cancelled)), "{res:?}");
+        assert!(got < 50_000, "{got} entries: the rest was dropped");
+        flag.store(false, Ordering::SeqCst);
+        let mut small = Vec::new();
+        let stats = client_scan(&mut r, &mut w, 'D', &flag, &mut |e| small.push(e), &mut |_| {}).unwrap().unwrap();
+        assert_eq!((stats.records, small.len()), (3, 3));
+        write_request(&mut w, &Request::Quit).unwrap();
+        server.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn cancelable_reads_fail_once_cancelled() {
+        let data = [7u8; 64];
+        let stop = AtomicBool::new(false);
+        let mut v = Cancelable { inner: &data[..], cancel: &stop };
+        let mut buf = [0u8; 8];
+        v.read_at(8, &mut buf).unwrap();
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(v.read_at(8, &mut buf).unwrap_err().kind(), std::io::ErrorKind::Interrupted);
     }
 
     /// The real named pipe, both ends in this process (the helper is a thread).
@@ -1205,11 +1342,24 @@ mod tests {
             let (mut r, mut w) = (&pipe, &pipe);
             write_hello(&mut w)?;
             read_hello(&mut r)?;
-            serve(&mut r, &mut w, &mut fake_scan)
+            serve(&mut r, &mut w, &mut fake_scan, &mut || win::pending(&pipe))
         });
         let mut client = HelperClient { inner: win::Client::connect_in_process(server).unwrap(), broken: false };
-        exercise_client(&mut |letter, got, prog| client.scan(letter, &mut |e| got.push(e), &mut |p| prog.push(p)));
+        let no = AtomicBool::new(false);
+        exercise_client(&mut |letter, got, prog| client.scan(letter, &no, &mut |e| got.push(e), &mut |p| prog.push(p)));
         assert!(!client.is_broken());
+        // cancel through the real pipe (PeekNamedPipe on the helper's side), then scan again
+        let stop = AtomicBool::new(false);
+        let mut ticks = 0;
+        let res = client.scan('E', &stop, &mut |_| {}, &mut |_| {
+            ticks += 1;
+            if ticks == 2 {
+                stop.store(true, Ordering::SeqCst);
+            }
+        });
+        assert!(matches!(res, Err(Error::Cancelled)), "{res:?}");
+        assert!(!client.is_broken());
+        assert_eq!(client.scan('D', &no, &mut |_| {}, &mut |_| {}).unwrap().records, 3);
         drop(client); // sends quit
         helper.join().unwrap().unwrap();
     }

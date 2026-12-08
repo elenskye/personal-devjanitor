@@ -32,6 +32,7 @@ pub struct Node {
     pub link_dup: bool,
 }
 
+#[derive(Clone)]
 pub struct Tree {
     pub source: Source,
     /// The volume's used bytes (total − free) when known; drives the gap.
@@ -43,6 +44,18 @@ pub struct Tree {
     /// `ranges[i]` = (start, len) of node `i`'s children inside `children`.
     ranges: Vec<(u32, u32)>,
     children: Vec<NodeId>,
+    /// Nodes detached by [`Tree::remove`] (their whole subtrees); empty until the first removal.
+    removed: Vec<bool>,
+    removed_count: usize,
+}
+
+/// What [`Tree::remove`] took away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Removed {
+    pub len: u64,
+    pub alloc: u64,
+    /// Nodes in the subtree, itself included.
+    pub nodes: u64,
 }
 
 impl Tree {
@@ -172,7 +185,7 @@ impl Tree {
         let (ranges, mut children) = link_children(&par);
         roll_up(&mut nodes, &ranges, &children);
         sort_children(&nodes, &names, &spans, &ranges, &mut children);
-        Tree { source, volume_used, nodes, names, spans, ranges, children }
+        Tree { source, volume_used, nodes, names, spans, ranges, children, removed: Vec::new(), removed_count: 0 }
     }
 
     /// Rebuilds a tree from nodes that are already rolled up (what [`Tree::build`] produced and the
@@ -199,11 +212,110 @@ impl Tree {
         let par: Vec<u32> = nodes.iter().map(|x| x.parent).collect();
         let (ranges, mut children) = link_children(&par);
         sort_children(&nodes, &names, &spans, &ranges, &mut children);
-        Some(Tree { source, volume_used, nodes, names, spans, ranges, children })
+        Some(Tree { source, volume_used, nodes, names, spans, ranges, children, removed: Vec::new(), removed_count: 0 })
     }
 
+    /// Every node ever built, removed ones included (ids are `0..len`).
     pub fn len(&self) -> usize {
         self.nodes.len()
+    }
+
+    /// Nodes still in the tree (not removed).
+    pub fn live_len(&self) -> usize {
+        self.nodes.len() - self.removed_count
+    }
+
+    /// A node of this tree that was not removed.
+    pub fn is_live(&self, id: NodeId) -> bool {
+        (id as usize) < self.nodes.len() && !self.removed.get(id as usize).copied().unwrap_or(false)
+    }
+
+    /// Detaches `id`'s subtree: gone from its parent's children, its sizes and counts subtracted up to
+    /// the root (whose children stay largest first). Every other id stays valid. `None` for the root,
+    /// an unknown or already removed node.
+    pub fn remove(&mut self, id: NodeId) -> Option<Removed> {
+        if id == 0 || !self.is_live(id) {
+            return None;
+        }
+        if self.removed.is_empty() {
+            self.removed = vec![false; self.nodes.len()];
+        }
+        let n = self.nodes[id as usize].clone();
+        let mut count = 0u64;
+        let mut stack = vec![id];
+        while let Some(x) = stack.pop() {
+            self.removed[x as usize] = true;
+            count += 1;
+            stack.extend_from_slice(self.children(x));
+        }
+        self.removed_count += count as usize;
+
+        let p = n.parent;
+        let (s, l) = self.ranges[p as usize];
+        let kids = &mut self.children[s as usize..(s + l) as usize];
+        if let Some(at) = kids.iter().position(|&c| c == id) {
+            kids[at..].rotate_left(1);
+            self.ranges[p as usize].1 -= 1;
+        }
+        let mut cur = p;
+        loop {
+            let a = &mut self.nodes[cur as usize];
+            a.len = a.len.saturating_sub(n.len);
+            a.alloc = a.alloc.saturating_sub(n.alloc);
+            a.files = a.files.saturating_sub(n.files);
+            a.dirs = a.dirs.saturating_sub(n.dirs + u64::from(n.is_dir));
+            if cur == 0 {
+                break;
+            }
+            let up = a.parent;
+            self.resort_in_parent(cur);
+            cur = up;
+        }
+        Some(Removed { len: n.len, alloc: n.alloc, nodes: count })
+    }
+
+    /// Roots of the removed subtrees, each with its node count (what `scan.db` records).
+    pub fn removed_roots(&self) -> Vec<(NodeId, u64)> {
+        let mut out = Vec::new();
+        for (i, &gone) in self.removed.iter().enumerate() {
+            if gone && !self.removed[self.nodes[i].parent as usize] {
+                let mut count = 0u64;
+                let mut stack = vec![i as NodeId];
+                while let Some(x) = stack.pop() {
+                    count += 1;
+                    stack.extend_from_slice(self.children(x));
+                }
+                out.push((i as NodeId, count));
+            }
+        }
+        out
+    }
+
+    /// `id` got smaller: moves it towards the end of its parent's children until the order holds again.
+    fn resort_in_parent(&mut self, id: NodeId) {
+        let p = self.nodes[id as usize].parent;
+        let (s, l) = self.ranges[p as usize];
+        let (s, l) = (s as usize, l as usize);
+        let Some(mut at) = self.children[s..s + l].iter().position(|&c| c == id) else { return };
+        while at + 1 < l {
+            let next = self.children[s + at + 1];
+            if self.child_order(id, next) != Ordering::Greater {
+                break;
+            }
+            self.children.swap(s + at, s + at + 1);
+            at += 1;
+        }
+    }
+
+    /// The children order: `alloc` desc, then name (case-insensitive, then exact), then id.
+    fn child_order(&self, a: NodeId, b: NodeId) -> Ordering {
+        let (na, nb) = (self.name(a), self.name(b));
+        self.nodes[b as usize]
+            .alloc
+            .cmp(&self.nodes[a as usize].alloc)
+            .then_with(|| cmp_ci(na, nb))
+            .then_with(|| na.cmp(nb))
+            .then(a.cmp(&b))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -268,7 +380,7 @@ impl Tree {
 }
 
 /// Case-insensitive name order without allocating.
-fn cmp_ci(a: &str, b: &str) -> Ordering {
+pub fn cmp_ci(a: &str, b: &str) -> Ordering {
     a.chars().flat_map(char::to_lowercase).cmp(b.chars().flat_map(char::to_lowercase))
 }
 
@@ -524,6 +636,57 @@ mod tests {
         assert_eq!(t.node(0).dirs, n);
         assert_eq!(t.path(n as NodeId + 1).len(), (n as usize) * 2 + 4);
         drop(t); // no recursive Drop either
+    }
+
+    #[test]
+    fn remove_detaches_and_rolls_up() {
+        let mut t = sample();
+        let before = t.len();
+        let alpha = t.find("Alpha").unwrap();
+        let small = t.find(r"Alpha\small.txt").unwrap();
+        let r = t.remove(small).unwrap();
+        assert_eq!((r.len, r.alloc, r.nodes), (5, 4096, 1));
+        assert_eq!(t.node(alpha).alloc, 8192);
+        assert_eq!((t.node(0).alloc, t.node(0).files), (24576 - 4096, 3));
+        assert!(t.find(r"Alpha\small.txt").is_none());
+        assert!(!t.is_live(small) && t.is_live(alpha));
+        assert_eq!((t.len(), t.live_len()), (before, before - 1));
+        assert!(t.remove(small).is_none(), "twice");
+        assert!(t.remove(0).is_none(), "the root");
+        assert!(t.remove(t.len() as NodeId).is_none());
+        // Alpha (8192) now ties with beta (8192): ordered by name again
+        let names: Vec<&str> = t.children(0).iter().map(|&c| t.name(c)).collect();
+        assert_eq!(names, ["Alpha", "beta", "$Orphans", "Junction"]);
+
+        // a folder: its whole subtree goes, the counts too
+        let r = t.remove(alpha).unwrap();
+        assert_eq!((r.alloc, r.nodes), (8192, 2));
+        let a_bin = t.ids().find(|&i| t.name(i) == "a.bin").unwrap();
+        assert!(!t.is_live(a_bin));
+        assert_eq!((t.node(0).alloc, t.node(0).files, t.node(0).dirs), (12288, 2, 3));
+        let names: Vec<&str> = t.children(0).iter().map(|&c| t.name(c)).collect();
+        assert_eq!(names, ["beta", "$Orphans", "Junction"]);
+        assert_eq!(t.live_len(), before - 3);
+    }
+
+    #[test]
+    fn remove_keeps_ancestors_sorted() {
+        let entries = vec![
+            dir(0, 0, ""),
+            dir(1, 0, "a"),
+            dir(2, 0, "b"),
+            dir(3, 0, "c"),
+            file(4, 1, "big", 1, 30_000),
+            file(5, 1, "x", 1, 1000),
+            file(6, 2, "y", 1, 20_000),
+            file(7, 3, "z", 1, 10_000),
+        ];
+        let mut t = Tree::build(Source::Walk, 0, entries, None);
+        let order = |t: &Tree| t.children(0).iter().map(|&c| t.name(c).to_string()).collect::<Vec<_>>();
+        assert_eq!(order(&t), ["a", "b", "c"]);
+        t.remove(t.find(r"a\big").unwrap()).unwrap();
+        assert_eq!(order(&t), ["b", "c", "a"]);
+        assert_eq!(t.node(0).alloc, 31_000);
     }
 
     /// `n` entries below the root: n/20 folders (a bushy tree), the rest files.

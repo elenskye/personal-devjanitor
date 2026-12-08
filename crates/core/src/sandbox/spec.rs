@@ -1,5 +1,7 @@
 //! The invented C: drive: a port of the design's `design/src/lib/data.mjs` (same names, sizes in binary GB,
 //! categories, cleanability, and the same seeded PRNG), so the sandbox app shows what the design boards show.
+//! D: and E: are small inventions of our own (the design only shows their size), so every sandbox drive scans.
+//! Pseudo files (a grain folder's splits) are named `#<i>.<ext>`, the extension fitting their category.
 //!
 //! Kept as Rust (not an embedded data file) because the tree is small, the compiler checks it, and the
 //! derived values (pseudo files, file counts, dates) come from code that has to be ported anyway.
@@ -12,19 +14,8 @@ pub const GIB: f64 = (1u64 << 30) as f64;
 /// The design's "today": the dates of the invented files are counted back from it.
 pub const TODAY: (i32, u32, u32) = (2026, 12, 7);
 
-/// File category (what the treemap colours by).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Cat {
-    Sys,
-    App,
-    Dev,
-    Cache,
-    Media,
-    Doc,
-    Pack,
-    Other,
-}
+/// File category (what the treemap colours by); shared with the scan labels.
+pub use crate::scan::labels::Cat;
 
 /// What DevJanitor can do with it: auto = one-click clean, ask = you decide, lock = protected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -50,6 +41,23 @@ pub struct DriveSpec {
 }
 
 pub const DISK: DriveSpec = DriveSpec { letter: "C:", label: "Windows", fs: "NTFS", total_gb: 476.0 };
+pub const DATA: DriveSpec = DriveSpec { letter: "D:", label: "Data", fs: "NTFS", total_gb: 931.0 };
+pub const USB: DriveSpec = DriveSpec { letter: "E:", label: "USB", fs: "exFAT", total_gb: 119.0 };
+
+/// Every invented drive, in drive order.
+pub const DRIVES: [&DriveSpec; 3] = [&DISK, &DATA, &USB];
+
+/// The spec and resolved tree of drive `letter` (`C`, `C:`).
+pub fn drive(letter: &str) -> Option<(&'static DriveSpec, Node)> {
+    let want = letter.trim_end_matches([':', '\\', '/']);
+    let spec = DRIVES.into_iter().find(|d| d.letter.trim_end_matches(':').eq_ignore_ascii_case(want))?;
+    let raw = match spec.letter {
+        "C:" => raw(),
+        "D:" => raw_d(),
+        _ => raw_e(),
+    };
+    Some((spec, finish(raw, None)))
+}
 
 /// A resolved node of the invented drive.
 #[derive(Clone, Debug)]
@@ -67,7 +75,7 @@ pub struct Node {
     pub clean: Option<Clean>,
     /// `YYYY-MM-DD`.
     pub modified: String,
-    /// Children are pseudo files `#0..#n` (the design's `grain`), not spelled out by name.
+    /// Children are pseudo files `#0.<ext>..#n.<ext>` (the design's `grain`), not spelled out by name.
     pub grain: bool,
     /// Dirs: largest first (as the design sorts them); pseudo files in generation order.
     pub children: Vec<Node>,
@@ -214,6 +222,54 @@ fn raw() -> Raw {
     ])
 }
 
+/// D: "Data", 318 GB used.
+#[rustfmt::skip]
+fn raw_d() -> Raw {
+    use Cat::*;
+    use Clean::*;
+    d("D:", vec![
+        d("Games", vec![g("SteamLibrary", 120.0, 40)]).cat(App),
+        d("Media", vec![g("Videos", 64.0, 30), g("Photos", 38.5, 60), g("Music", 9.5, 40)]).cat(Media),
+        g("Backup", 42.0, 12).cat(Pack).clean(Ask),
+        d("Code", vec![
+            d("big-monorepo", vec![g("node_modules", 6.2, 50).clean(Auto), g("src", 1.1, 20)]),
+            d("rust-lab", vec![g("target", 12.4, 40).clean(Auto), g("src", 0.3, 8)]),
+        ]).cat(Dev),
+        g("VMs", 14.0, 4).cat(Dev).clean(Ask),
+        g("Documents", 2.0, 30).cat(Doc),
+        g("$Recycle.Bin", 1.0, 4).cat(Cache).clean(Auto),
+        g("System Volume Information", 7.0, 3).cat(Sys).clean(Lock),
+    ])
+}
+
+/// E: "USB", 23.4 GB used.
+#[rustfmt::skip]
+fn raw_e() -> Raw {
+    use Cat::*;
+    use Clean::*;
+    d("E:", vec![
+        g("DCIM", 9.8, 60).cat(Media),
+        g("Installers", 6.1, 10).cat(Pack).clean(Ask),
+        g("Movies", 5.2, 4).cat(Media),
+        g("Documents", 2.3, 40).cat(Doc),
+    ])
+}
+
+/// The extension of pseudo file `i` of a grain folder of category `cat`.
+fn pseudo_ext(cat: Cat, i: usize) -> &'static str {
+    let pick: &[&'static str] = match cat {
+        Cat::Media => &["jpg", "mp4", "png", "mov", "heic"],
+        Cat::Doc => &["pdf", "docx", "xlsx", "txt", "pptx"],
+        Cat::Pack => &["zip", "exe", "msi", "7z", "iso"],
+        Cat::Dev => &["js", "rs", "py", "o", "json"],
+        Cat::Sys => &["dll", "sys", "dat", "mui", "bin"],
+        Cat::App => &["dll", "pak", "dat", "bin", "json"],
+        Cat::Cache => &["bin", "dat", "tmp", "cache", "idx"],
+        Cat::Other => &["bin", "dat"],
+    };
+    pick[i % pick.len()]
+}
+
 // ---- derivation (port of data.mjs `finish`; the order of PRNG draws must stay identical) --------------
 
 /// The design's seeded PRNG (mulberry32 seeded by a string hash), bit-for-bit.
@@ -278,8 +334,8 @@ fn finish(raw: Raw, parent: Option<&Parent>) -> Node {
                 .iter()
                 .enumerate()
                 .map(|(i, w)| Node {
-                    name: format!("#{i}"),
-                    path: format!("{}\\#{i}", node.path),
+                    name: format!("#{i}.{}", pseudo_ext(cat, i)),
+                    path: format!("{}\\#{i}.{}", node.path, pseudo_ext(cat, i)),
                     kind: Kind::File,
                     bytes: (gb * w / sum * GIB).round() as u64,
                     files: 1,
@@ -422,6 +478,26 @@ mod tests {
             }
         });
         assert_eq!(a.children[0].name, "Users");
+    }
+
+    #[test]
+    fn other_drives_and_pseudo_names() {
+        let (spec, d) = drive("d").unwrap();
+        assert_eq!((spec.label, d.name.as_str()), ("Data", "D:"));
+        assert!(((d.bytes as f64 / GIB) - 318.0).abs() < 1e-6);
+        let (_, e) = drive("E:").unwrap();
+        assert!(((e.bytes as f64 / GIB) - 23.4).abs() < 1e-6);
+        assert!(drive("F:").is_none());
+        let (_, c) = drive("C:").unwrap();
+        assert_eq!(c.bytes, tree().bytes);
+        let store = c.find(&["Users", "me", "AppData", "Local", "pnpm", "store"]).unwrap();
+        assert_eq!(store.children[0].name, "#0.bin");
+        assert_eq!(store.children[3].name, "#3.cache");
+        let vids = c.find(&["Users", "me", "Videos"]).unwrap();
+        assert!(vids
+            .children
+            .iter()
+            .all(|f| [".jpg", ".mp4", ".png", ".mov", ".heic"].iter().any(|x| f.name.ends_with(x))));
     }
 
     #[test]

@@ -28,6 +28,16 @@ pub enum Error {
     Helper(String),
     /// The user said no to the UAC prompt for the scan helper.
     UacDenied,
+    /// A scan was stopped (`scan_cancel`), or the owner cancelled Windows' own prompt during a recycle.
+    Cancelled,
+    /// A protected place (`protect`): never recycled or cleaned.
+    Protected(String),
+    /// The item is no longer on disk.
+    Gone(String),
+    /// No scan of that drive (in memory or in `scan.db`), or no such node in it.
+    NotScanned(String),
+    /// Not available here (e.g. real-mode actions off Windows).
+    Unsupported(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -49,6 +59,11 @@ impl Error {
             Error::Ntfs(_) => "ntfs",
             Error::Helper(_) => "helper",
             Error::UacDenied => "uacDenied",
+            Error::Cancelled => "cancelled",
+            Error::Protected(_) => "protected",
+            Error::Gone(_) => "gone",
+            Error::NotScanned(_) => "notScanned",
+            Error::Unsupported(_) => "unsupported",
         }
     }
 }
@@ -67,6 +82,11 @@ impl fmt::Display for Error {
             Error::Ntfs(why) => write!(f, "ntfs: {why}"),
             Error::Helper(why) => write!(f, "scan helper: {why}"),
             Error::UacDenied => f.write_str("administrator permission was refused"),
+            Error::Cancelled => f.write_str("cancelled"),
+            Error::Protected(what) => write!(f, "protected: {what}"),
+            Error::Gone(what) => write!(f, "no longer on disk: {what}"),
+            Error::NotScanned(what) => write!(f, "not scanned: {what}"),
+            Error::Unsupported(what) => write!(f, "not supported here: {what}"),
         }
     }
 }

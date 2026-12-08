@@ -1,11 +1,13 @@
 //! DevJanitor's logic, independent of Tauri (the `devjanitor` crate in `src-tauri` is a thin shell).
 //! Platform-neutral code builds and tests on any OS; Win32 parts are `#[cfg(windows)]` with fallbacks.
 
+pub mod actions;
 pub mod db;
 pub mod drives;
 pub mod error;
 pub mod mode;
 pub mod paths;
+pub mod protect;
 pub mod sandbox;
 pub mod scan;
 pub mod settings;

@@ -51,6 +51,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Rust clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # Includes the Windows-only ones: actions::tests::real_recycle_bin recycles a temp file and folder through
+      # IFileOperation (gone from disk, Recycle Bin count up), and the helper's named pipe with a cancel.
       - name: Rust tests
         run: cargo test --workspace
 

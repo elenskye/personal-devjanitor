@@ -17,15 +17,15 @@
 //!
 //! Reparse-point files: a listing reports the unnamed stream only. A WOF-compressed file
 //! (CompactOS, `compact /exe`; tag `IO_REPARSE_TAG_WOF`) has a sparse, empty unnamed stream and its
-//! data in the named stream `WofCompressedData`, so the listing says ~0. Such files (any file with
-//! the reparse attribute: few outside WOF and cloud placeholders) are opened with
-//! `FILE_FLAG_OPEN_REPARSE_POINT`, which skips wof.sys and shows NTFS's own streams: allocation =
-//! the named streams' (`FileStreamInfo`) + the unnamed one's (`FileCompressionInfo`: the clusters
-//! actually allocated when it is sparse or compressed), what the MFT counts. Should wof.sys answer
-//! anyway (no named stream seen), its compressed size is taken, rounded up to clusters.
-//! `GetCompressedFileSizeW` is not used: it opens the file the normal way, through wof.sys, which
-//! is expected to answer with the compressed data's size (bytes, not clusters) and hides other
-//! streams; `scancheck --probe` prints it next to the walk's figure. Dedup files
+//! data in the named stream `WofCompressedData`. Files that list the reparse attribute (few outside
+//! cloud placeholders) are opened with `FILE_FLAG_OPEN_REPARSE_POINT`, which shows NTFS's own
+//! streams: allocation = the named streams' (`FileStreamInfo`) + the unnamed one's
+//! (`FileCompressionInfo`: clusters actually allocated when sparse or compressed), as the MFT counts.
+//! But wof.sys usually hides the reparse attribute, the sparse flag and the named stream from
+//! listings and handles alike, and lists the allocation as 0 or as the full length. So every plain
+//! file over 2 KiB is also asked `GetCompressedFileSizeW` (by path, through wof.sys): an answer
+//! below the length is the compressed size, rounded up to clusters (`wof_alloc`);
+//! `scancheck --probe` prints it next to the walk's figure. Dedup files
 //! (`IO_REPARSE_TAG_DEDUP`) get the same raw view: their sparse stub, as the MFT; the shared chunks
 //! are counted once, under `System Volume Information`.
 
@@ -371,14 +371,12 @@ mod sys {
             loop {
                 let next = rd::<4>(bytes, at).map(u32::from_le_bytes).unwrap_or(0) as usize;
                 if let Some((mut e, tag)) = parse(bytes, at) {
-                    if !e.is_dir && (e.attrs & attr::REPARSE != 0 || hidden_streams(&e, cluster)) {
+                    if !e.is_dir && e.attrs & attr::REPARSE != 0 {
                         let listed = cluster_alloc(e.alloc, cluster);
                         let path = job.path.join(&e.name);
                         e.alloc = stream_alloc(&path, listed, e.attrs, tag, cluster, streams).unwrap_or(listed);
-                        if hidden_streams(&e, cluster) {
-                            // wof.sys answers this one by path with the compressed bytes it keeps.
-                            e.alloc = e.alloc.max(path_compressed_size(&path).map_or(0, |c| round_up(c, cluster)));
-                        }
+                    } else if wof_suspect(&e) {
+                        e.alloc = wof_alloc(&job.path.join(&e.name), &e, cluster, streams);
                     }
                     push(job, next_id, e, tag, &mut out);
                 }
@@ -391,14 +389,27 @@ mod sys {
         out
     }
 
-    /// A file that looks smaller on disk than it is, with nothing in the listing to say why: wof.sys
-    /// hides a WOF file's reparse point from directory listings, so the listing shows the sparse,
-    /// empty unnamed stream and none of the `WofCompressedData` stream (CI's C: lost 13.5 % this way).
-    /// Resident files (a few hundred bytes, alloc 0 after `cluster_alloc`) are not suspects.
-    fn hidden_streams(e: &Entry, cluster: u64) -> bool {
-        e.len > 2048
-            && cluster_alloc(e.alloc, cluster) < e.len.saturating_sub(cluster)
-            && e.attrs & (attr::SPARSE | attr::COMPRESSED) == 0
+    /// A plain-looking file that may be WOF-compressed: wof.sys hides a WOF file's reparse point
+    /// and sparse flag from directory listings, and lists its allocation either as 0 (the empty
+    /// unnamed stream) or as the full uncompressed size; neither is what the disk holds (CI's C:
+    /// was 13.5 % off). Resident files (a few hundred bytes) can't be WOF.
+    fn wof_suspect(e: &Entry) -> bool {
+        e.len > 2048 && e.attrs & (attr::SPARSE | attr::COMPRESSED) == 0
+    }
+
+    /// `GetCompressedFileSizeW` is answered by wof.sys with the compressed bytes it keeps; below
+    /// the length means compressed. An allocation of (almost) nothing with no answer below the
+    /// length: look at the streams, as for a reparse point.
+    fn wof_alloc(path: &Path, e: &Entry, cluster: u64, streams: &mut [u64]) -> u64 {
+        let listed = cluster_alloc(e.alloc, cluster);
+        match path_compressed_size(path) {
+            Some(c) if c < e.len => round_up(c, cluster),
+            c if listed < e.len.saturating_sub(cluster) => {
+                let s = stream_alloc(path, listed, e.attrs, 0, cluster, streams).unwrap_or(listed);
+                s.max(c.map_or(0, |c| round_up(c, cluster)))
+            }
+            _ => listed,
+        }
     }
 
     /// One record at `at` → (entry, reparse tag or 0); `.`/`..` and anything malformed give `None`.

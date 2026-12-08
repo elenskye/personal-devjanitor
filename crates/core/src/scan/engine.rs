@@ -348,6 +348,16 @@ pub fn mark_removed(paths: &Paths, meta: &ScanMeta, id: u32, nodes: u64) -> Resu
     Store::open(&paths.scan_db_file())?.mark_removed(&meta.drive, meta.finished_at, id, nodes)
 }
 
+/// [`mark_removed`] for several (id, nodes), one open of scan.db.
+pub fn mark_removed_many(paths: &Paths, meta: &ScanMeta, removed: &[(u32, u64)]) -> Result<bool> {
+    let mut store = Store::open(&paths.scan_db_file())?;
+    let mut all = true;
+    for &(id, nodes) in removed {
+        all &= store.mark_removed(&meta.drive, meta.finished_at, id, nodes)?;
+    }
+    Ok(all)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

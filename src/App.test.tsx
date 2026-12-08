@@ -2,27 +2,39 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { MOCK_SETTINGS_KEY } from './api/mock';
+import { resetMockBackend } from './api/mock/backend';
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  // nothing scanned yet, a small fake drive, scans 50× faster than the screenshots' pace
+  resetMockBackend({ state: 'first', nodes: 4000, speed: 50 });
 });
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); window.location.hash = ''; });
 
 describe('App (mock)', () => {
-  it('DISK picks drives; SCAN stays disabled until scanning exists', async () => {
+  it('DISK first open: pick drives, SCAN scans them, then the map and the drive chips show', async () => {
     render(<App />);
     const c = await screen.findByRole('checkbox', { name: /^C: Windows/ });
     const d = screen.getByRole('checkbox', { name: /^D: Data/ });
     expect(c.getAttribute('aria-checked')).toBe('true');
     expect(d.getAttribute('aria-checked')).toBe('false');
+    // nothing scanned yet: the top bar has no drive chips (R1-Disk-First)
+    expect(document.querySelectorAll('header .dj-drive')).toHaveLength(0);
     fireEvent.click(d);
     fireEvent.click(c);
     expect(d.getAttribute('aria-checked')).toBe('true');
     expect(c.getAttribute('aria-checked')).toBe('false');
-    expect((screen.getByRole('button', { name: 'SCAN' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: '发送' }) as HTMLButtonElement).disabled).toBe(true);
-    // nothing scanned yet: the top bar has no drive chips (R1-Disk-First)
-    expect(document.querySelectorAll('header .dj-drive')).toHaveLength(0);
+    const scan = screen.getByRole('button', { name: 'SCAN' }) as HTMLButtonElement;
+    expect(scan.disabled).toBe(false);
+    fireEvent.click(d);
+    expect(scan.disabled).toBe(true); // nothing picked
+    fireEvent.click(d);
+    fireEvent.click(scan);
+    expect(await screen.findByRole('region', { name: '扫描' })).toBeTruthy();
+    await screen.findByRole('button', { name: 'RESCAN' }, { timeout: 5000 });
+    expect(document.querySelectorAll('header .dj-drive')).toHaveLength(3); // every drive, scanned or not
+    expect(screen.queryByRole('region', { name: '扫描' })).toBeNull();
   });
 
   it('pages not built yet say which phase builds them', async () => {

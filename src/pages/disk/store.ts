@@ -1,0 +1,257 @@
+// DISK's state in one place, outside React: which drive is shown, scans (running, failed, finished) and each drive's
+// view (drill root, selection, open folders, search, type highlight). Lives as long as the app, so switching pages or
+// drives keeps every drive's view. Nothing here is persisted (settings stay as they are).
+import { useSyncExternalStore } from 'react';
+import type { Api, Cat, CmdError, Drive, Mode, NodeInfo, ScanEvent, ScanProgress, ScanSummary, SearchResult, SortKey } from '../../api/types';
+import { formatSize } from '../../lib/size';
+
+export type Sel = { kind: 'node'; id: number } | { kind: 'gap' };
+export interface Run { driveId: string; progress: ScanProgress | null; startedAt: number; restart?: boolean }
+export interface Fail { driveId: string; code: string; message: string; frac: number | null; source: 'mft' | 'walk' }
+export interface SearchState { text: string; result: SearchResult | null; busy: boolean }
+export interface TypeLit { cat: Cat; ext: string; lit: ReadonlySet<number> }
+export interface View {
+  root: number;
+  sel: Sel | null;
+  /** Of the selected node: path, chain, row (strip and map highlight). */
+  selInfo: NodeInfo | null;
+  expanded: ReadonlySet<number>;
+  search: SearchState | null;
+  types: TypeLit | null;
+  /** Bumped to ask the tree to scroll the selection into view (map click, search hit). */
+  locate: number;
+}
+export interface Toast { id: number; text: string; tone: 'ok' | 'bad' }
+export interface DiskState {
+  loaded: boolean;
+  mode: Mode | null;
+  drives: Drive[];
+  current: string | null;
+  picked: ReadonlySet<string>;
+  /** The first-open picker is shown for the current drive even though another drive has a scan. */
+  picker: boolean;
+  summaries: Readonly<Record<string, ScanSummary>>;
+  run: Run | null;
+  queue: readonly string[];
+  fails: Readonly<Record<string, Fail>>;
+  /** Bumped when a drive's tree changed (rescan, recycle): maps and tree pages refetch. */
+  version: Readonly<Record<string, number>>;
+  views: Readonly<Record<string, View>>;
+  sort: SortKey; desc: boolean;
+  sizeMode: 'alloc' | 'len';
+  wide: boolean;
+  treeOpen: boolean;
+  toast: Toast | null;
+}
+
+export const freshView = (): View => ({ root: 0, sel: null, selInfo: null, expanded: new Set(), search: null, types: null, locate: 0 });
+
+/** Scan progress 0…1: bytes / the volume's used bytes, else done / total. */
+export function progressFrac(p: ScanProgress | null, used: number | null | undefined): number {
+  if (!p) return 0;
+  const f = used && used > 0 ? p.bytes / used : p.total > 0 ? p.done / p.total : 0;
+  return Math.max(0, Math.min(p.phase === 'build' ? 1 : 0.999, f));
+}
+
+const defaultDrive = (ds: Drive[]) => (ds.find((d) => d.letter.toUpperCase() === 'C:') ?? ds[0])?.id ?? null;
+const errOf = (e: unknown): CmdError => (e && typeof e === 'object' && 'code' in e ? (e as CmdError) : { code: 'io', message: String((e as Error)?.message ?? e) });
+
+export class DiskStore {
+  private state: DiskState = {
+    loaded: false, mode: null, drives: [], current: null, picked: new Set(), picker: false, summaries: {}, run: null, queue: [], fails: {},
+    version: {}, views: {}, sort: 'alloc', desc: true, sizeMode: 'alloc', wide: false, treeOpen: true, toast: null,
+  };
+  private subs = new Set<() => void>();
+  private started = false;
+  private toastTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(readonly api: Api) {}
+
+  get = () => this.state;
+  subscribe = (fn: () => void) => { this.subs.add(fn); return () => { this.subs.delete(fn); }; };
+  private set(patch: Partial<DiskState> | ((s: DiskState) => Partial<DiskState>)) {
+    const p = typeof patch === 'function' ? patch(this.state) : patch;
+    this.state = { ...this.state, ...p };
+    this.subs.forEach((f) => f());
+  }
+  view(driveId: string | null): View { return (driveId && this.state.views[driveId]) || EMPTY_VIEW; }
+  private setView(driveId: string, fn: (v: View) => Partial<View>) {
+    this.set((s) => {
+      const v = s.views[driveId] ?? freshView();
+      return { views: { ...s.views, [driveId]: { ...v, ...fn(v) } } };
+    });
+  }
+  drive(id: string | null) { return this.state.drives.find((d) => d.id === id) ?? null; }
+
+  /** Once per app: drives, mode, stored scans, scan events. */
+  start() {
+    if (this.started) return;
+    this.started = true;
+    const api = this.api;
+    void api.scan.onEvent((e) => this.onEvent(e)).catch((e) => console.warn('scan events', e));
+    api.appInfo().then((i) => this.set({ mode: i.mode }), (e) => console.warn('app_info', e));
+    Promise.all([
+      api.drivesList(),
+      api.scan.list().then((ls) => Promise.all(ls.map((l) => api.scan.summary(l.driveId)))).catch((e) => { console.warn('scan_list', e); return []; }),
+    ]).then(([ds, sums]) => {
+      const summaries: Record<string, ScanSummary> = { ...this.state.summaries };
+      for (const s of sums) if (s) summaries[s.driveId] = s;
+      const cur = this.state.current ?? (this.state.run?.driveId ?? defaultDrive(ds));
+      this.set({ drives: ds, summaries, current: cur, picked: new Set(cur ? [cur] : []), loaded: true });
+    }, (e) => { console.warn('drives_list', e); this.set({ loaded: true }); });
+  }
+
+  // ---------------------------------------------------------------- scans
+  onEvent(e: ScanEvent) {
+    const id = e.data.driveId;
+    if (e.kind === 'progress') {
+      this.set((s) => ({ run: s.run?.driveId === id ? { ...s.run, progress: e.data } : { driveId: id, progress: e.data, startedAt: Date.now() }, current: s.run?.driveId === id ? s.current : s.current ?? id }));
+      return;
+    }
+    const run = this.state.run?.driveId === id ? this.state.run : null;
+    if (e.kind === 'done') {
+      this.set((s) => ({
+        run: null, summaries: { ...s.summaries, [id]: e.data }, fails: omit(s.fails, id), version: { ...s.version, [id]: (s.version[id] ?? 0) + 1 },
+        views: { ...s.views, [id]: { ...freshView(), locate: 0 } }, picker: s.current === id ? false : s.picker,
+      }));
+    } else {
+      const d = this.drive(id);
+      const p = run?.progress ?? null;
+      if (e.data.code === 'cancelled') {
+        this.set({ run: null, queue: run?.restart ? this.state.queue : [] });
+        if (run?.restart) { void this.begin(id); return; }
+      } else {
+        this.set((s) => ({ run: null, fails: { ...s.fails, [id]: { driveId: id, code: e.data.code, message: e.data.message, frac: p ? progressFrac(p, d?.usedBytes) : null, source: p?.at != null || (d && !d.fast) ? 'walk' : 'mft' } } }));
+      }
+    }
+    this.next();
+  }
+
+  /** SCAN on the picker: the picked drives one after another. */
+  scan(ids: readonly string[]) {
+    if (!ids.length) return;
+    this.set((s) => ({ queue: [...s.queue, ...ids.filter((i) => !s.queue.includes(i))], picker: false, current: ids[0] }));
+    if (!this.state.run) this.next();
+  }
+  private next() {
+    const [id, ...rest] = this.state.queue;
+    if (!id || this.state.run) return;
+    this.set({ queue: rest });
+    void this.begin(id);
+  }
+  private async begin(id: string) {
+    this.set((s) => ({ run: { driveId: id, progress: null, startedAt: Date.now() }, fails: omit(s.fails, id), current: s.current ?? id }));
+    try {
+      const r = await this.api.scan.start(id);
+      if (!r.started) { this.set({ run: null }); this.notify('另一个扫描还没完', 'bad'); }
+    } catch (e) {
+      const err = errOf(e);
+      this.set((s) => ({ run: null, fails: { ...s.fails, [id]: { driveId: id, code: err.code, message: err.message, frac: null, source: this.drive(id)?.fast ? 'mft' : 'walk' } } }));
+      this.next();
+    }
+  }
+  rescan(id: string) { this.scan([id]); }
+  dismiss(id: string) { this.set((s) => ({ fails: omit(s.fails, id) })); }
+  retry(id: string) { this.scan([id]); }
+  stop() { void this.api.scan.cancel(); }
+  /** The walk fallback runs: stop it and start again (the MFT path asks for admin once more). */
+  rescanAsAdmin() {
+    const r = this.state.run;
+    if (!r) return;
+    this.set({ run: { ...r, restart: true } });
+    void this.api.scan.cancel();
+  }
+
+  // ---------------------------------------------------------------- drives
+  pickDrive = (id: string) => {
+    const s = this.state;
+    const known = !!s.summaries[id] || s.run?.driveId === id || !!s.fails[id];
+    this.set({ current: id, picker: !known, picked: known ? s.picked : new Set([id]) });
+  };
+  togglePick = (id: string) => this.set((s) => {
+    const n = new Set(s.picked);
+    if (!n.delete(id)) n.add(id);
+    return { picked: n };
+  });
+
+  // ---------------------------------------------------------------- view of a drive
+  select(driveId: string, sel: Sel | null, locate = false) {
+    this.setView(driveId, (v) => ({ sel, selInfo: sel?.kind === 'node' && v.selInfo?.row.id === sel.id ? v.selInfo : null, locate: locate ? v.locate + 1 : v.locate }));
+    if (sel?.kind !== 'node') return;
+    this.api.scan.node(driveId, sel.id).then((info) => {
+      const v = this.view(driveId);
+      if (v.sel?.kind === 'node' && v.sel.id === sel.id) this.setView(driveId, () => ({ selInfo: info }));
+    }, (e) => { if (errOf(e).code === 'gone') this.setView(driveId, () => ({ sel: null, selInfo: null })); });
+  }
+  /** Map click: select and open the folders above it in the tree. */
+  locate(driveId: string, id: number) {
+    this.select(driveId, { kind: 'node', id }, true);
+    this.api.scan.node(driveId, id).then((info) => {
+      const v = this.view(driveId);
+      const at = info.chain.indexOf(v.root);
+      if (at < 0) return;
+      const above = info.chain.slice(at + 1, -1);
+      if (above.every((a) => v.expanded.has(a))) return;
+      this.setView(driveId, (w) => ({ expanded: new Set([...w.expanded, ...above]) }));
+    }, () => {});
+  }
+  toggle(driveId: string, id: number, open?: boolean) {
+    this.setView(driveId, (v) => {
+      const e = new Set(v.expanded);
+      if (open ?? !e.has(id)) e.add(id); else e.delete(id);
+      return { expanded: e };
+    });
+  }
+  drill(driveId: string, root: number, sel: Sel | null = null) {
+    this.setView(driveId, () => ({ root, sel: null, selInfo: null, expanded: new Set(), types: null }));
+    if (sel) this.select(driveId, sel);
+  }
+  /** Up one level: the parent of the drilled folder becomes the root; the folder stays selected. */
+  async up(driveId: string) {
+    const v = this.view(driveId);
+    if (!v.root) return;
+    try {
+      const info = await this.api.scan.node(driveId, v.root);
+      const parent = info.chain[info.chain.length - 2] ?? 0;
+      this.drill(driveId, parent, { kind: 'node', id: v.root });
+    } catch { this.drill(driveId, 0); }
+  }
+  setSearch(driveId: string, search: SearchState | null) { this.setView(driveId, () => ({ search })); }
+  setTypes(driveId: string, types: TypeLit | null) { this.setView(driveId, () => ({ types })); }
+  setSort(sort: SortKey, desc: boolean) { this.set({ sort, desc }); }
+  setSizeMode(sizeMode: 'alloc' | 'len') { this.set((s) => ({ sizeMode, sort: s.sort === 'alloc' || s.sort === 'len' ? sizeMode : s.sort })); }
+  setWide(wide: boolean) { this.set({ wide }); }
+  setTreeOpen(treeOpen: boolean) { this.set({ treeOpen }); }
+
+  // ---------------------------------------------------------------- row actions
+  async recycle(driveId: string, info: NodeInfo): Promise<void> {
+    try {
+      const r = await this.api.item.recycle(driveId, info.row.id);
+      const parent = info.chain[info.chain.length - 2] ?? 0;
+      this.set((s) => ({ summaries: { ...s.summaries, [driveId]: r.summary }, version: { ...s.version, [driveId]: (s.version[driveId] ?? 0) + 1 } }));
+      this.select(driveId, parent === this.view(driveId).root ? null : { kind: 'node', id: parent });
+      this.notify(`已移到回收站 · ${formatSize(r.removedBytes)}`, 'ok');
+    } catch (e) {
+      const err = errOf(e);
+      if (err.code === 'gone') this.set((s) => ({ version: { ...s.version, [driveId]: (s.version[driveId] ?? 0) + 1 } }));
+      this.notify(RECYCLE_ERR[err.code] ?? `没移成：${err.message}`, 'bad');
+      throw err;
+    }
+  }
+  async show(driveId: string, id: number) {
+    try { await this.api.item.show(driveId, id); } catch (e) { const err = errOf(e); this.notify(err.code === 'gone' ? '它已经不在盘上了' : `打不开资源管理器：${err.message}`, 'bad'); }
+  }
+  notify(text: string, tone: Toast['tone']) {
+    clearTimeout(this.toastTimer);
+    this.set({ toast: { id: Date.now(), text, tone } });
+    this.toastTimer = setTimeout(() => this.set({ toast: null }), 3500);
+  }
+}
+
+const RECYCLE_ERR: Record<string, string> = { protected: '受保护的地方，不能移', gone: '它已经不在盘上了', cancelled: '你取消了' };
+const EMPTY_VIEW = freshView();
+function omit<T>(o: Readonly<Record<string, T>>, k: string): Record<string, T> { const r = { ...o }; delete r[k]; return r; }
+
+export function useDisk<T>(store: DiskStore, pick: (s: DiskState) => T): T {
+  return useSyncExternalStore(store.subscribe, () => pick(store.get()));
+}

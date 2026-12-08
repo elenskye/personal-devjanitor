@@ -22,3 +22,36 @@ export function formatSize(bytes: number): string {
 
 /** Lit blocks of an n-block meter for used / total (the design rounds). */
 export const litBlocks = (used: number, total: number, n: number) => (total > 0 ? Math.min(n, Math.max(0, Math.round((used / total) * n))) : 0);
+
+const DAY = 864e5;
+
+/** 1429959 → "1,429,959" (the design's count()). */
+export const formatCount = (n: number) => Math.max(0, Math.round(n)).toLocaleString('en-US');
+
+/** Share as the design writes it: "5.0%". */
+export const formatPct = (part: number, whole: number) => `${whole > 0 ? ((Math.max(0, part) / whole) * 100).toFixed(1) : '0.0'}%`;
+
+/** Whole days since a Unix-ms stamp; null when unknown (0). */
+export const daysSince = (ms: number, now = Date.now()) => (ms > 0 ? Math.max(0, Math.floor((now - ms) / DAY)) : null);
+
+/** "213 天"; "–" when the time is unknown. */
+export const formatAge = (ms: number, now = Date.now()) => {
+  const d = daysSince(ms, now);
+  return d === null ? '–' : `${d} 天`;
+};
+
+/** How long a scan took: "2.4 s" under a minute, then "03:41", then "1:02:03". */
+export function formatTook(ms: number): string {
+  if (!(ms >= 0)) return '–';
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  const p = (n: number) => String(n).padStart(2, '0');
+  return h ? `${h}:${p(m)}:${p(r)}` : `${p(m)}:${p(r)}`;
+}
+
+/** Modified stamp for the wide tree: "2026-05-08"; "–" when unknown. Local date. */
+export function formatDate(ms: number): string {
+  if (!(ms > 0)) return '–';
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}

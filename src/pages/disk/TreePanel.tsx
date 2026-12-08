@@ -26,9 +26,9 @@ export function useWinH() {
 export function Crumb({ info, onGo, onUp }: { info: NodeInfo; onGo: (id: number, from: number) => void; onUp: () => void }) {
   const segs = info.path.replace(/\\$/, '').split('\\');
   const last = segs.length - 1;
-  // Middle truncation: the head also holds the size chip and three buttons, so deep paths show `C: › … › here`;
+  // The head also holds the size chip and three buttons, so deep paths show `… › here` (the drive is lit in the top bar);
   // the … goes one level up, the full path is in the title.
-  const shown = last > 2 ? [0, -1, last] : segs.map((_, i) => i);
+  const shown = last > 2 ? [-1, last] : segs.map((_, i) => i);
   return (
     <span className="dj-crumb" aria-label="位置" title={info.path}>
       <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="上一层" title="上一层 (Backspace)" onClick={onUp}><Px k="up" /></button>

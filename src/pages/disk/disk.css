@@ -78,7 +78,7 @@
 .dj-search-head{margin:0 0 8px!important}
 .dj-q{flex:1;min-width:0;height:30px;padding:0 6px 0 8px;gap:var(--space-2);overflow:hidden;cursor:text}
 .dj-q>svg{flex:none;color:var(--color-cyan-text);margin-right:var(--space-1)}
-.dj-q input{min-width:48px;font:11px/18px var(--font-code)}
+.dj-q input{flex:1 1 0;width:0;min-width:12px;font:11px/18px var(--font-code)}
 .dj-tok{flex:none;height:20px;padding:0 5px;gap:0;font:11px/18px var(--font-code);letter-spacing:0;color:var(--color-text)}
 .dj-tok b{font-weight:400;color:var(--color-text-3);margin-right:3px}
 .dj-search-gh{grid-template-columns:minmax(0,1fr) 58px 44px}

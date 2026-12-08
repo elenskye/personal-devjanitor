@@ -259,7 +259,7 @@ mod sys {
         let attrs = u32::from_le_bytes(rd::<4>(b, at + O_ATTRS)?);
         let name_len = u32::from_le_bytes(rd::<4>(b, at + O_NAME_LEN)?) as usize;
         let raw = b.get(at + O_NAME..at + O_NAME + name_len)?;
-        let units: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let units: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).collect();
         let name = OsString::from_wide(&units).to_string_lossy().into_owned();
         if name == "." || name == ".." {
             return None;

@@ -52,7 +52,7 @@ pub fn encode(vol: &mut dyn ReadAt, len: u64, out: &mut dyn std::io::Write) -> R
     while off < len {
         let n = (len - off).min(buf.len() as u64) as usize;
         vol.read_at(off, &mut buf[..n]).map_err(|e| Error::io("volume", e))?;
-        for block in buf[..n].chunks_exact(BLOCK) {
+        for block in buf[..n].as_chunks::<BLOCK>().0 {
             if block.iter().all(|&b| b == block[0]) {
                 w(out, &[TAG_FILL, block[0]])?;
             } else {

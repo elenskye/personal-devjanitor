@@ -276,7 +276,7 @@ fn le_signed(b: &[u8]) -> i64 {
 
 /// UTF-16LE bytes → String (unpaired surrogates become U+FFFD; NTFS names may hold them).
 pub fn utf16(b: &[u8]) -> String {
-    char::decode_utf16(b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])))
+    char::decode_utf16(b.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)))
         .map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect()
 }

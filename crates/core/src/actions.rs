@@ -132,9 +132,18 @@ pub fn recyclable(tree: &Tree, labels: &Labels, protect: &Protect, id: NodeId) -
 
 /// `explorer.exe`'s argument: `/select,"<path>"` (one raw argument: Explorer parses it itself).
 pub fn explorer_arg(path: &Path) -> String {
+    format!("/select,\"{}\"", shell_path(path))
+}
+
+/// The path as the Shell parses it: Explorer and `SHCreateItemFromParsingName` reject the `\\?\` prefix
+/// ("The parameter is incorrect"); `\\?\UNC\server\share` becomes `\\server\share`.
+pub fn shell_path(path: &Path) -> String {
     let p = path.to_string_lossy();
-    let p = p.strip_prefix(r"\\?\").unwrap_or(&p);
-    format!("/select,\"{p}\"")
+    if let Some(unc) = p.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else {
+        p.strip_prefix(r"\\?\").unwrap_or(&p).to_owned()
+    }
 }
 
 #[cfg(windows)]
@@ -210,7 +219,7 @@ pub mod win {
             .ok()
             .map_err(|e| com("CoInitializeEx", e))?;
         let _com = Com;
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let wide: Vec<u16> = std::ffi::OsStr::new(&super::shell_path(path)).encode_wide().chain([0]).collect();
         // SAFETY: COM is initialised on this thread; `wide` is NUL-terminated and outlives the calls.
         unsafe {
             let op: IFileOperation =
@@ -259,6 +268,7 @@ mod tests {
             r#"/select,"C:\Users\me\My Files\a b.iso""#
         );
         assert_eq!(explorer_arg(Path::new(r"\\?\C:\x")), r#"/select,"C:\x""#);
+        assert_eq!(shell_path(Path::new(r"\\?\UNC\srv\share\a")), r"\\srv\share\a");
     }
 
     #[test]

@@ -34,3 +34,6 @@ desktop.ini
 !.vscode/extensions.json
 .idea/
 *.log
+
+# Agent worktrees (local only)
+.claude/worktrees/

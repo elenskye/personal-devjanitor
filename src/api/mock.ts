@@ -1,6 +1,6 @@
 // Browser-only backend (?mock, or any page outside Tauri): no Rust. Drives are the design's invented ones;
 // settings live in localStorage so a reload keeps them.
-import type { Api, AppInfo, Drive, Settings } from './types';
+import type { Api, AppInfo, Drive, ItemApi, ScanApi, Settings } from './types';
 
 const GiB = 1024 ** 3;
 const gib = (n: number) => Math.round(n * GiB);
@@ -24,6 +24,28 @@ function load(): Settings {
 
 const noop = async () => {};
 
+// Scans, the map, the tree: ./mock/backend, imported on first use so the fake drive stays out of the main bundle.
+type Backend = import('./mock/backend').MockBackend;
+let backend: Promise<Backend> | null = null;
+const be = () => (backend ??= import('./mock/backend').then((m) => m.mockBackend()));
+
+const scan: ScanApi = {
+  list: () => be().then((b) => b.list()),
+  start: (id) => be().then((b) => b.start(id)),
+  cancel: () => be().then((b) => b.cancel()),
+  summary: (id) => be().then((b) => b.summary(id)),
+  children: (id, n, sort, desc, offset, limit) => be().then((b) => b.children(id, n, sort, desc, offset, limit)),
+  node: (id, n) => be().then((b) => b.node(id, n)),
+  map: (id, n, max) => be().then((b) => b.map(id, n, max)),
+  types: (id, n, cat, limit) => be().then((b) => b.types(id, n, cat, limit)),
+  search: (id, n, q, limit) => be().then((b) => b.search(id, n, q, limit)),
+  onEvent: (cb) => be().then((b) => b.onEvent(cb)),
+};
+const item: ItemApi = {
+  show: (id, n) => be().then((b) => b.show(id, n)),
+  recycle: (id, n) => be().then((b) => b.recycle(id, n)),
+};
+
 export const mockApi: Api = {
   appInfo: async (): Promise<AppInfo> => ({ version: __APP_VERSION__, mode: 'mock', dataDir: 'C:\\Users\\me\\AppData\\Local\\DevJanitor' }),
   settingsGet: async () => load(),
@@ -33,5 +55,7 @@ export const mockApi: Api = {
     return next;
   },
   drivesList: async () => MOCK_DRIVES.map((d) => ({ ...d })),
+  scan,
+  item,
   win: { minimize: noop, toggleMaximize: noop, close: noop, isMaximized: async () => false, onResized: async () => () => {} },
 };

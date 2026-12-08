@@ -1,0 +1,182 @@
+// The mock's scan / item backend (loaded on first use, so it stays out of the main bundle). Drives are trees from
+// ./drives; a scan is a timer that emits scan://progress and scan://done like the Rust side.
+// URL switches (screenshots, tests): ?mock&state=first|scan|done|error|slow|drill|search &nodes=1000000 &speed=4
+//   first  nothing scanned          scan   C: first scan stuck at ~38 % (MFT)
+//   done   C: scanned (default)     error  C: scanned 3 days ago; a rescan failed at 61 % (helper gone)
+//   slow   C: walk fallback (UAC refused) stuck at 93 %, two folders denied
+//   drill / search  = done (the page opens the drilled / searched view itself, see pages/disk/demo.ts)
+import type { CmdError, Drive, ItemApi, Page, RecycleResult, Row, ScanApi, ScanEvent, ScanProgress, ScanSummary, SearchQuery, SortKey } from '../types';
+import { MOCK_DRIVES } from '../mock';
+import { buildC, buildD, buildE, DEFAULT_NODES } from './drives';
+import type { FakeTree } from './tree';
+
+export type MockState = 'first' | 'scan' | 'done' | 'error' | 'slow' | 'drill' | 'search';
+export interface MockConfig { state: MockState; nodes: number; /** scan speed factor: 2 = twice as fast */ speed: number }
+const STATES: readonly MockState[] = ['first', 'scan', 'done', 'error', 'slow', 'drill', 'search'];
+
+export function configFrom(search: string): MockConfig {
+  const p = new URLSearchParams(search);
+  const s = p.get('state') as MockState;
+  const nodes = Number(p.get('nodes'));
+  const speed = Number(p.get('speed'));
+  return { state: STATES.includes(s) ? s : 'done', nodes: nodes >= 1000 ? Math.min(nodes, 5_000_000) : DEFAULT_NODES, speed: speed > 0 ? speed : 1 };
+}
+
+const fail = (code: string, message: string): CmdError => ({ code, message });
+const MiB = 1024 ** 2;
+export const HELPER_LOG = 'devjanitor.exe --scan-helper C:\nexit 0xC0000005 · 00:01.5\npipe closed · C:\\Windows\\WinSxS';
+export const SLOW_DENIED = ['C:\\System Volume Information', 'C:\\Windows\\CSC'];
+
+interface Running { driveId: string; timer: ReturnType<typeof setInterval> | null; source: 'mft' | 'walk' }
+
+export class MockBackend implements ScanApi, ItemApi {
+  private trees = new Map<string, FakeTree>();
+  private stored = new Map<string, ScanSummary>();
+  private listeners = new Set<(e: ScanEvent) => void>();
+  private running: Running | null = null;
+  private scripted = false;
+
+  constructor(readonly cfg: MockConfig) {
+    const s = cfg.state;
+    if (s === 'done' || s === 'drill' || s === 'search') this.store('C:', 2400, Date.now() - 12 * 60_000);
+    if (s === 'error') this.store('C:', 2600, Date.now() - 3 * 864e5 - 2 * 3600e3);
+  }
+
+  private drive(id: string): Drive {
+    const d = MOCK_DRIVES.find((x) => x.id === id);
+    if (!d) throw fail('io', `no drive ${id}`);
+    return d;
+  }
+  tree(id: string): FakeTree {
+    let t = this.trees.get(id);
+    if (!t) {
+      const n = this.cfg.nodes;
+      t = id === 'C:' ? buildC(n) : id === 'D:' ? buildD(n) : buildE();
+      this.trees.set(id, t);
+    }
+    return t;
+  }
+  private summarize(id: string, tookMs: number, finishedAt: number, source: 'mft' | 'walk', fallback: string | null = null, denied: string[] = []): ScanSummary {
+    const d = this.drive(id), t = this.tree(id);
+    return {
+      driveId: id, source, tookMs, finishedAt, nodes: t.live, files: t.files[0], dirs: t.dirs[0], allocBytes: t.alloc[0], volumeUsed: d.usedBytes,
+      reservedBytes: source === 'mft' ? 64 * MiB : null, gapBytes: Math.max(0, d.usedBytes - t.alloc[0]), fallback, deniedCount: denied.length, denied,
+    };
+  }
+  private store(id: string, tookMs: number, finishedAt: number) {
+    const d = this.drive(id);
+    const s = this.summarize(id, tookMs, finishedAt, d.fast ? 'mft' : 'walk');
+    this.stored.set(id, s);
+    return s;
+  }
+  /** The tree of a scanned drive; rejects like the Rust side when there is none. */
+  private scanned(id: string): FakeTree {
+    if (!this.stored.has(id)) throw fail('notScanned', `${id} has no scan`);
+    return this.tree(id);
+  }
+  private live(id: string, node: number): FakeTree {
+    const t = this.scanned(id);
+    if (!t.exists(node)) throw fail('gone', `node ${node} is gone`);
+    return t;
+  }
+  private emit(e: ScanEvent) { for (const l of [...this.listeners]) l(e); }
+
+  private progress(id: string, frac: number, source: 'mft' | 'walk', extra: Partial<ScanProgress> = {}): ScanProgress {
+    const t = this.tree(id), d = this.drive(id);
+    const at = source === 'walk' ? t.path(nearestDir(t, Math.min(t.n - 1, Math.floor(frac * t.n)))) : null;
+    return { driveId: id, phase: 'read', entries: Math.round(frac * t.n), bytes: Math.round(frac * (d.usedBytes ?? t.alloc[0])), done: source === 'mft' ? Math.round(frac * t.n) : 0, total: source === 'mft' ? t.n : 0, at, ...extra };
+  }
+
+  /** The scripted situations start once the page listens (the page learns about a scan only from events). */
+  private script() {
+    if (this.scripted) return;
+    this.scripted = true;
+    const s = this.cfg.state;
+    if (s !== 'scan' && s !== 'error' && s !== 'slow') return;
+    setTimeout(() => {
+      if (s === 'scan') {
+        this.running = { driveId: 'C:', timer: null, source: 'mft' };
+        this.emit({ kind: 'progress', data: this.progress('C:', 0.38, 'mft') });
+      } else if (s === 'error') {
+        this.emit({ kind: 'progress', data: this.progress('C:', 0.61, 'mft') });
+        this.emit({ kind: 'error', data: { driveId: 'C:', code: 'helper', message: HELPER_LOG } });
+      } else {
+        this.running = { driveId: 'C:', timer: null, source: 'walk' };
+        this.emit({ kind: 'progress', data: { ...this.progress('C:', 0.93, 'walk'), at: 'C:\\Windows\\System32', deniedCount: SLOW_DENIED.length, denied: SLOW_DENIED } });
+      }
+    }, 30);
+  }
+
+  // ---------------------------------------------------------------- ScanApi
+  async list() { return [...this.stored.values()].map(({ driveId, source, finishedAt, tookMs, nodes }) => ({ driveId, source, finishedAt, tookMs, nodes })); }
+
+  async start(driveId: string) {
+    const d = this.drive(driveId);
+    if (this.running) return { started: false };
+    const source = d.fast ? 'mft' : 'walk';
+    const t0 = performance.now();
+    this.tree(driveId);
+    const ms = (source === 'mft' ? 2500 : 9000) / this.cfg.speed;
+    const run: Running = { driveId, timer: null, source };
+    this.running = run;
+    run.timer = setInterval(() => {
+      const frac = Math.min(1, (performance.now() - t0) / ms);
+      if (frac < 1) { this.emit({ kind: 'progress', data: this.progress(driveId, frac, source) }); return; }
+      clearInterval(run.timer!);
+      this.emit({ kind: 'progress', data: { ...this.progress(driveId, 1, source), phase: 'build' } });
+      run.timer = setTimeout(() => {
+        if (this.running !== run) return;
+        this.running = null;
+        const s = this.summarize(driveId, Math.round(performance.now() - t0), Date.now(), source);
+        this.stored.set(driveId, s);
+        this.emit({ kind: 'done', data: s });
+      }, 250 / this.cfg.speed);
+    }, 100);
+    return { started: true };
+  }
+
+  async cancel() {
+    const r = this.running;
+    if (!r) return;
+    if (r.timer) { clearInterval(r.timer); clearTimeout(r.timer); }
+    this.running = null;
+    setTimeout(() => this.emit({ kind: 'error', data: { driveId: r.driveId, code: 'cancelled', message: 'stopped by the user' } }), 0);
+  }
+
+  async summary(driveId: string) { return this.stored.get(driveId) ?? null; }
+
+  async children(driveId: string, nodeId: number, sort: SortKey, desc: boolean, offset: number, limit: number): Promise<Page<Row>> {
+    return this.live(driveId, nodeId).children(nodeId, sort, desc, offset, limit);
+  }
+  async node(driveId: string, nodeId: number) { return this.live(driveId, nodeId).node(nodeId); }
+  async map(driveId: string, nodeId: number, maxBlocks: number) { return this.live(driveId, nodeId).map(nodeId, maxBlocks); }
+  async types(driveId: string, nodeId: number, cat: Parameters<ScanApi['types']>[2], limit: number) { return this.live(driveId, nodeId).types(nodeId, cat, limit); }
+  async search(driveId: string, nodeId: number, query: SearchQuery, limit: number) { return this.live(driveId, nodeId).search(nodeId, query, limit); }
+
+  async onEvent(cb: (e: ScanEvent) => void) {
+    this.listeners.add(cb);
+    this.script();
+    return () => { this.listeners.delete(cb); };
+  }
+
+  // ---------------------------------------------------------------- ItemApi
+  async show(driveId: string, nodeId: number) { this.live(driveId, nodeId); }
+
+  async recycle(driveId: string, nodeId: number): Promise<RecycleResult> {
+    const t = this.live(driveId, nodeId);
+    if (nodeId === 0 || t.isLock(nodeId)) throw fail('protected', `${t.path(nodeId)} is protected`);
+    const { bytes } = t.remove(nodeId);
+    const old = this.stored.get(driveId)!;
+    const s = this.summarize(driveId, old.tookMs, old.finishedAt, old.source, old.fallback, old.denied);
+    this.stored.set(driveId, s);
+    return { removedBytes: bytes, summary: s };
+  }
+}
+
+/** The folder a walk would be listing when it reaches node `i`. */
+function nearestDir(t: FakeTree, i: number) { let k = i; while (k > 0 && !t.isDir(k)) k = t.parent[k]; return k; }
+
+let instance: MockBackend | null = null;
+export const mockBackend = () => (instance ??= new MockBackend(configFrom(typeof location === 'undefined' ? '' : location.search)));
+/** Tests: start over with another situation. */
+export const resetMockBackend = (cfg?: Partial<MockConfig>) => { instance = new MockBackend({ ...configFrom(''), ...cfg }); return instance; };

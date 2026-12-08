@@ -77,6 +77,10 @@ export interface ScanProgress {
   total: number;
   /** Walk: a folder being listed now (full path); null for the MFT. */
   at: string | null;
+  /** PROPOSED by the UI (Phase 4, R1-Disk-Slow lists them while the walk runs). Walk only: folders that could not be
+   *  listed so far — count, and the first few full paths. Optional: the page shows no list when they are missing. */
+  deniedCount?: number;
+  denied?: string[];
 }
 export interface ScanFailure { driveId: string; code: ErrorCode | string; message: string }
 

@@ -1,9 +1,21 @@
 // The command contract, shared with the Rust side (src-tauri commands, snake_case; JSON camelCase). Keep verbatim.
-// Phase 2: app / settings / drives / window. Phase 4: scan, map, tree, search, types, row actions.
+// Phase 2: app / settings / drives / window. Phase 4: scan, map, tree, search, types, row actions. Phase 5: clean, lists, settings.
 export type Mode = 'real' | 'sandbox' | 'mock';
 export interface AppInfo { version: string; mode: Mode; dataDir: string }
 export type ThemePref = 'system' | 'dark' | 'light';
-export interface Settings { theme: ThemePref }            // grows in later phases
+export interface Settings {
+  theme: ThemePref;
+  // Phase 5 (CLEAN)
+  /** A project counts as idle after this many days without a change (outside its deps / build output). Default 30. */
+  idleDays: number;
+  /** Big-file list: at least this many bytes (default 500 MiB); files unchanged for `bigOldDays` (default 90) are marked. */
+  bigMinBytes: number;
+  bigOldDays: number;
+  /** Clean rule ids (CleanRule.id) that never appear in one-click cleaning. */
+  skipRules: string[];
+  /** Privacy folders, full paths (`D:\Diary`): never looked into, never cleaned or listed, names never sent to the model. */
+  privacy: string[];
+}
 export interface Drive {
   id: string;            // stable id, e.g. "C:"
   letter: string;        // "C:"
@@ -112,6 +124,10 @@ export interface Row {
   lock: boolean;
   /** A further name of a hard-linked file: sizes 0 (counted at another name). */
   linkDup: boolean;
+  /** Phase 5. 'auto' = in one-click cleaning; 'ask' = listed for you to decide (big file, installer, system item); null = neither. */
+  clean: 'auto' | 'ask' | null;
+  /** Phase 5. A privacy folder (or inside one): shown as one closed block, kids 0, never listed or cleaned. */
+  private: boolean;
 }
 
 export interface Page<T> { total: number; rows: T[] }
@@ -141,12 +157,19 @@ export interface MapData {
   names: string[];
   /** Bytes per category (index into CATS) below the root: the legend. */
   cats: number[];
+  /** Phase 5. Bytes below the root by cleanability: [auto, ask, none, lock] (the CLEAN legend). */
+  cleans: number[];
 }
 export const MAP_DIR = 1;   // a folder
 export const MAP_CUT = 2;   // a folder whose children were left out (drawn as one block)
 export const MAP_LOCK = 4;  // protected
 /** The part of a folder too small to draw item by item: one block, id = the folder's id, name ''. */
 export const MAP_REST = 8;
+/** Phase 5: one-click cleanable / for you to decide (cut and rest blocks: the larger share of their bytes). */
+export const MAP_AUTO = 16;
+export const MAP_ASK = 32;
+/** Phase 5: a privacy folder, drawn closed. */
+export const MAP_PRIVATE = 64;
 
 export interface TypeRow { ext: string /* '.iso'; '' = no extension */; cat: Cat; bytes: number; files: number }
 
@@ -177,6 +200,85 @@ export interface SearchResult {
 
 export interface RecycleResult { removedBytes: number; summary: ScanSummary }
 
+// ---------------------------------------------------------------- Phase 5: clean
+
+export type CleanGroup = 'proj' | 'dl' | 'app' | 'sys';
+export const CLEAN_GROUPS: readonly CleanGroup[] = ['proj', 'dl', 'app', 'sys'];
+
+/** One rule of the one-click list (the settings page lists them to switch off). */
+export interface CleanRule {
+  id: string;           // 'node_modules' | 'npm' | 'chrome' | 'user-temp' | 'windows-update' …
+  group: CleanGroup;
+  name: string;         // 'npm' · 'Chrome' · '用户 Temp' · 'Windows 更新缓存'
+  /** Needs admin: listed with its size, never cleaned by the app (OPEN WINDOWS hands it to Windows). */
+  admin: boolean;
+}
+
+/** One thing one-click cleaning would delete, found in the drive's latest scan. */
+export interface CleanItem {
+  /** Stable for the scan: `${rule}:${nodeId}`. */
+  id: string;
+  rule: string;
+  group: CleanGroup;
+  /** Rule name, or the project's folder name for proj items (`notes-sync`). */
+  name: string;
+  /** proj items: what is deleted inside the project (`target`, `node_modules`); else null. */
+  item: string | null;
+  driveId: string;
+  nodeId: number;
+  /** Full path. */
+  path: string;
+  bytes: number;
+  /** proj items: days since anything in the project outside deps / build output changed; else null. */
+  idleDays: number | null;
+  /** Checked by default: download caches, and project items idle ≥ settings.idleDays. */
+  defaultOn: boolean;
+  /** Who holds it now (`node.exe`, `chrome.exe`); null = free. Checked again right before deleting. */
+  inUse: string | null;
+  admin: boolean;
+}
+
+export type SkipReason = 'inUse' | 'protected' | 'private' | 'gone' | 'failed';
+export interface CleanReport {
+  freedBytes: number;
+  done: { id: string; bytes: number }[];
+  /** Not (or not fully) deleted; `detail` = program name for inUse, the error for failed. `bytes` = what stayed. */
+  skipped: { id: string; reason: SkipReason; detail: string | null; bytes: number }[];
+  /** The drive's free bytes before / after, as Windows reports them. */
+  freeBefore: number;
+  freeAfter: number;
+  summary: ScanSummary;
+}
+/** `clean://progress` while clean_run works. */
+export interface CleanProgress { done: number; total: number; freedBytes: number; at: string | null }
+
+/** A file of the BIG / INSTALLERS lists. */
+export interface ListRow extends Row { path: string; driveId: string; /** BIG: unchanged ≥ settings.bigOldDays. */ old: boolean }
+export interface ListResult { total: number; totalBytes: number; rows: ListRow[] }
+
+/** Size-only system items (no button: handled by system commands, later through the Agent). */
+export interface SystemItem {
+  kind: 'pagefile' | 'hiberfil' | 'swapfile' | 'winsxs' | 'restore' | 'windowsOld' | 'wsl' | 'docker';
+  name: string;         // 'pagefile.sys' · '还原点' · 'WSL 虚拟磁盘'
+  path: string;
+  bytes: number;
+  driveId: string;
+  nodeId: number | null;
+}
+
+export interface DupeCopy { driveId: string; nodeId: number; path: string; modified: number; lock: boolean }
+/** Files with identical content (size, head + tail, then the whole file). Copies oldest first. */
+export interface DupeGroup { name: string; bytes: number; copies: DupeCopy[] }
+export interface DupeResult { groups: DupeGroup[]; /** bytes of every copy but one */ wasteBytes: number; files: number }
+/** `dupes://progress`: size = grouping by length; head = first / last 64 KiB; full = whole files. */
+export interface DupeProgress { phase: 'size' | 'head' | 'full'; done: number; total: number; bytes: number }
+
+export interface RecycleManyResult {
+  removedBytes: number;
+  done: { driveId: string; nodeId: number }[];
+  skipped: { driveId: string; nodeId: number; reason: SkipReason; detail: string | null }[];
+}
+
 // scan_list() -> StoredScan[]                                   // drives with a stored scan
 // scan_start(driveId) -> { started: boolean }                   // false while another scan runs
 // scan_cancel() -> void                                         // the running scan ends with scan://error code 'cancelled'
@@ -189,6 +291,21 @@ export interface RecycleResult { removedBytes: number; summary: ScanSummary }
 // item_show(driveId, nodeId) -> void                            // Explorer, the item selected
 // item_recycle(driveId, nodeId) -> RecycleResult                // the tree drops the item and rolls sizes up
 // events: scan://progress ScanProgress · scan://done ScanSummary · scan://error ScanFailure
+//
+// clean_rules() -> CleanRule[]
+// clean_items(driveId) -> CleanItem[]                           // from the latest scan; settings.skipRules / privacy / protected left out
+// clean_check(ids) -> { id: string; inUse: string | null }[]    // RECHECK
+// clean_run(driveId, ids) -> CleanReport                        // deletes for good (not the Recycle Bin); in use / protected / private re-checked per item
+// clean_open_windows() -> void                                  // Windows Settings → Storage (the admin-only items)
+// list_big(driveId, limit) -> ListResult                        // settings.bigMinBytes / bigOldDays
+// list_packs(driveId, limit) -> ListResult                      // installers and archives under Downloads and Desktop
+// list_system(driveId) -> SystemItem[]
+// dupes_start(driveIds) -> { started: boolean }                 // your user folder (minus AppData, deps, caches) + every other given drive, files ≥ 1 MiB
+// dupes_cancel() -> void
+// dupes_result() -> DupeResult | null                           // the last finished search (this session)
+// items_recycle(items: { driveId, nodeId }[]) -> RecycleManyResult   // one Windows operation for all of them
+// pick_folder() -> string | null                                // Windows folder picker (privacy folders)
+// events: clean://progress CleanProgress · dupes://progress DupeProgress · dupes://done DupeResult · dupes://error ScanFailure
 
 /** The window the app draws itself in (no system title bar). No-ops in mock. */
 export interface WindowApi {
@@ -214,9 +331,30 @@ export interface ScanApi {
   onEvent(cb: (e: ScanEvent) => void): Promise<() => void>;
 }
 
+export interface CleanApi {
+  rules(): Promise<CleanRule[]>;
+  items(driveId: string): Promise<CleanItem[]>;
+  check(ids: string[]): Promise<{ id: string; inUse: string | null }[]>;
+  run(driveId: string, ids: string[]): Promise<CleanReport>;
+  openWindows(): Promise<void>;
+  onProgress(cb: (p: CleanProgress) => void): Promise<() => void>;
+}
+
+export interface ListApi {
+  big(driveId: string, limit: number): Promise<ListResult>;
+  packs(driveId: string, limit: number): Promise<ListResult>;
+  system(driveId: string): Promise<SystemItem[]>;
+  dupesStart(driveIds: string[]): Promise<{ started: boolean }>;
+  dupesCancel(): Promise<void>;
+  dupesResult(): Promise<DupeResult | null>;
+  onDupes(cb: (e: { kind: 'progress'; data: DupeProgress } | { kind: 'done'; data: DupeResult } | { kind: 'error'; data: ScanFailure }) => void): Promise<() => void>;
+}
+
 export interface ItemApi {
   show(driveId: string, nodeId: number): Promise<void>;
   recycle(driveId: string, nodeId: number): Promise<RecycleResult>;
+  recycleMany(items: { driveId: string; nodeId: number }[]): Promise<RecycleManyResult>;
+  pickFolder(): Promise<string | null>;
 }
 
 /** Everything the UI may ask of the backend. The only implementations are ./tauri.ts and ./mock.ts. */
@@ -227,5 +365,7 @@ export interface Api {
   drivesList(): Promise<Drive[]>;
   scan: ScanApi;
   item: ItemApi;
+  clean: CleanApi;
+  list: ListApi;
   win: WindowApi;
 }

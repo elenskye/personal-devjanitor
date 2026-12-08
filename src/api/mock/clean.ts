@@ -87,7 +87,7 @@ const extOf = (name: string) => { const d = name.lastIndexOf('.'); return d > 0 
 
 export class MockClean {
   private inUse = new Map<string, string>();
-  private late = new Set<string>(); // late in-use already found (so it happens once)
+  private late = new Set<string>(); // late in-use already hit once
   private progressCbs = new Set<(p: CleanProgress) => void>();
   private dupeCbs = new Set<(e: DupesEvent) => void>();
   private dupes: { timer: ReturnType<typeof setInterval> | null } | null = null;
@@ -171,7 +171,6 @@ export class MockClean {
   async check(ids: string[]) {
     return ids.map((id) => {
       const spec = this.specOf(id);
-      if (spec?.late && this.inUse.get(spec.path) === spec.late) this.inUse.delete(spec.path); // the program was closed
       return { id, inUse: spec ? this.inUse.get(spec.path) ?? null : null };
     });
   }
@@ -195,8 +194,7 @@ export class MockClean {
         else if (t.isPrivate(it.nodeId)) skip('private', null, it.bytes);
         else if (this.inUse.has(spec.path)) skip('inUse', this.inUse.get(spec.path)!, it.bytes);
         else if (spec.late && !this.late.has(spec.path)) {
-          this.late.add(spec.path);
-          this.inUse.set(spec.path, spec.late);
+          this.late.add(spec.path); // in use only while the run reached it; free again afterwards
           skip('inUse', spec.late, it.bytes);
         } else if (spec.keep) {
           const gone = prune(t, it.nodeId, spec.keep.bytes);

@@ -45,13 +45,12 @@ describe('mock clean: one-click items', () => {
     const npm = r.skipped.find((s) => s.detail?.startsWith('拒绝'))!;
     expect(npm.bytes).toBeGreaterThan(0);
     expect(npm.bytes).toBeLessThanOrEqual(12 * 1024 ** 2);
-    // after: target gone, npm keeps its remainder, .venv in use until RECHECK
+    // after: target gone, npm keeps its remainder, .venv free again (it was busy only during the run)
     const after = await b.clean.items('C:');
     expect(after.some((i) => i.item === 'target')).toBe(false);
     const venv = after.find((i) => i.rule === 'venv')!;
-    expect(venv.inUse).toBe('python.exe');
+    expect(venv.inUse).toBe(null);
     expect(await b.clean.check([venv.id])).toEqual([{ id: venv.id, inUse: null }]);
-    expect((await b.clean.items('C:')).find((i) => i.rule === 'venv')!.inUse).toBe(null);
     expect((await b.drives())[0].usedBytes).toBe(r.summary.volumeUsed);
   });
 });

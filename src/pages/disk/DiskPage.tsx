@@ -2,7 +2,7 @@
 // (previous map faded, or one dotted「未扫」block), done, drilled, searching, error, walk fallback.
 // All state is in the DiskStore (one per app), so switching pages or drives keeps each drive's view.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { formatCount, formatSize, formatTook, daysSince } from '../../lib/size';
+import { formatSize } from '../../lib/size';
 import type { MapLayout } from '../../lib/treemap';
 import { Slot } from '../../shell/Slots';
 import { applyDemo, demoState } from './demo';
@@ -10,6 +10,7 @@ import { FirstOpen } from './FirstOpen';
 import { Legend } from './Legend';
 import { blockOf, isFolder, MAP_GAP, mapModel, type MapModel } from './mapModel';
 import { ScanError, ScanRun } from './ScanModule';
+import { ScanMeta } from './ScanMeta';
 import { SearchPanel } from './SearchPanel';
 import { Selection } from './Selection';
 import { useDisk, type DiskStore } from './store';
@@ -104,8 +105,6 @@ export function DiskPage({ store, theme }: { store: DiskStore; theme: string }) 
   }, [store, current, summary, busy]);
 
   if (!loaded) return null;
-  const days = summary ? daysSince(summary.finishedAt) ?? 0 : 0;
-  const old = !!fail || days >= 1;
   const unscanned = !summary && busy;
   const todo = unscanned && drive ? Math.max(0, drive.usedBytes - (runHere?.progress?.bytes ?? 0)) : 0;
 
@@ -134,14 +133,7 @@ export function DiskPage({ store, theme }: { store: DiskStore; theme: string }) 
       {showPicker && <FirstOpen drives={drives} picked={picked} toggle={store.togglePick} scan={(ids) => store.scan(ids)} mode={mode} />}
       {toast && <div className="dj-toast" role="status" key={toast.id}><p className="pk-toast">{toast.tone === 'bad' ? <i className="pk-i pk-i--bang" /> : <i className="pk-i pk-i--check" />}{toast.text}</p></div>}
 
-      <Slot name="topRight">
-        {summary && !showPicker && (
-          <span className={`dj-meta dj-code${old ? ' dj-old' : ''}`} title={new Date(summary.finishedAt).toLocaleString()}>
-            {old && <i className="pk-i pk-i--clock pk-i--12" />}{old ? `${days} 天前` : formatTook(summary.tookMs)} · {formatCount(summary.files)}
-          </span>)}
-        {summary && current && !run && !fail && !showPicker && (
-          <button type="button" className="pk-btn pk-btn--sm" onClick={() => store.rescan(current)}><i className="pk-i pk-i--play" />RESCAN</button>)}
-      </Slot>
+      {!showPicker && <ScanMeta store={store} driveId={current} />}
       <Slot name="stripLeft">
         {summary && current && !busy && !showPicker && view.sel && (
           <Selection store={store} driveId={current} sel={view.sel} info={view.selInfo} summary={summary} root={view.root} />)}

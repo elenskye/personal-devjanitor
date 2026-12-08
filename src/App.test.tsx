@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { MOCK_SETTINGS_KEY } from './api/mock';
@@ -39,10 +39,18 @@ describe('App (mock)', () => {
 
   it('pages not built yet say which phase builds them', async () => {
     render(<App />);
-    for (const [key, label, phase] of [['2', 'CLEAN', 5], ['3', 'ENV', 6], ['4', 'AGENT', 7]] as const) {
+    for (const [key, label, phase] of [['3', 'ENV', 6], ['4', 'AGENT', 7]] as const) {
       act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true })); });
       expect(screen.getByRole('region', { name: label }).textContent).toContain(`Phase ${phase}`);
     }
+  });
+
+  it('CLEAN before any scan points back to DISK', async () => {
+    render(<App />);
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', ctrlKey: true })); });
+    const page = screen.getByRole('tabpanel');
+    expect(page.textContent).not.toContain('Phase');
+    expect(await within(page).findByRole('button', { name: /DISK/ })).toBeTruthy();
   });
 
   it('SET → 浅色 redraws the root and persists through the api', async () => {

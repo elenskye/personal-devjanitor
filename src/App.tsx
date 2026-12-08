@@ -1,7 +1,7 @@
 // The window: top bar · stage · strip (direction A, see docs/architecture.md「视觉」). Pages fill the stage and the two slots.
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api as defaultApi } from './api';
-import type { Api, AppInfo, ThemePref } from './api/types';
+import type { Api, AppInfo, Settings, ThemePref } from './api/types';
 import { useHashPage, type Page } from './lib/nav';
 import { cachePref, cachedPref, useTheme } from './lib/theme';
 import { SlotContext, type SlotTargets } from './shell/Slots';
@@ -9,6 +9,8 @@ import { Strip } from './shell/Strip';
 import { STAGE_ID, TopBar, tabId } from './shell/TopBar';
 import { DiskPage } from './pages/disk/DiskPage';
 import { DiskStore, useDisk } from './pages/disk/store';
+import { CleanPage } from './pages/clean/CleanPage';
+import { CleanStore } from './pages/clean/store';
 import { SetPage } from './pages/SetPage';
 import { Later } from './pages/Later';
 
@@ -19,6 +21,8 @@ export function App({ api = defaultApi }: { api?: Api }) {
   const [info, setInfo] = useState<AppInfo | null>(null);
   // DISK's state outlives the page: switching to SET and back keeps the map, the tree and a running scan
   const [disk] = useState(() => new DiskStore(api));
+  const [clean] = useState(() => new CleanStore(api, disk));
+  const [settings, setSettings] = useState<Settings | null>(null);
   const drives = useDisk(disk, (s) => s.drives);
   const current = useDisk(disk, (s) => s.current);
   // The top bar's chips switch drives; none before anything is scanned or scanning (R1-Disk-First)
@@ -30,7 +34,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
   useEffect(() => {
     let live = true;
     disk.start();
-    api.settingsGet().then((s) => { if (live) { setPrefState(s.theme); cachePref(s.theme); } }, (e) => console.warn('settings_get', e));
+    api.settingsGet().then((s) => { if (live) { setSettings(s); setPrefState(s.theme); cachePref(s.theme); } }, (e) => console.warn('settings_get', e));
     api.appInfo().then((i) => { if (live) setInfo(i); }, (e) => console.warn('app_info', e));
     return () => { live = false; };
   }, [api, disk]);
@@ -38,21 +42,28 @@ export function App({ api = defaultApi }: { api?: Api }) {
   const setPref = useCallback((p: ThemePref) => {
     setPrefState(p);
     cachePref(p);
-    api.settingsSet({ theme: p }).then((s) => { setPrefState(s.theme); cachePref(s.theme); }, (e) => console.warn('settings_set', e));
+    api.settingsSet({ theme: p }).then((s) => { setSettings(s); setPrefState(s.theme); cachePref(s.theme); }, (e) => console.warn('settings_set', e));
   }, [api]);
+  /** SET's CLEAN / PRIVACY: saved as they change; what is private or cleanable may differ after, so every drive refetches. */
+  const saveSettings = useCallback(async (patch: Partial<Settings>) => {
+    const s = await api.settingsSet(patch);
+    setSettings(s);
+    disk.touchAll();
+    return s;
+  }, [api, disk]);
 
   const stage: Record<Page, ReactNode> = {
     disk: <DiskPage store={disk} theme={theme} />,
-    clean: <Later label="CLEAN" phase={5} />,
+    clean: <CleanPage store={clean} disk={disk} settings={settings} toDisk={() => go('disk')} />,
     env: <Later label="ENV" phase={6} />,
     agent: <Later label="AGENT" phase={7} />,
-    set: <SetPage pref={pref} setPref={setPref} info={info} />,
+    set: <SetPage pref={pref} setPref={setPref} info={info} settings={settings} save={saveSettings} api={api} />,
   };
 
   return (
     <div className="pk pk-dots dj" data-theme={theme}>
       <SlotContext.Provider value={slots}>
-        <TopBar page={page} go={go} drives={anyScan ? drives : []} drive={current} pickDrive={(id) => { disk.pickDrive(id); go('disk'); }} rightRef={topRight} />
+        <TopBar page={page} go={go} drives={anyScan ? drives : []} drive={current} pickDrive={(id) => { disk.pickDrive(id); if (page !== 'clean') go('disk'); }} rightRef={topRight} />
         <main className="dj-stage" id={STAGE_ID} role="tabpanel" aria-labelledby={tabId(page)}>{stage[page]}</main>
         <Strip leftRef={stripLeft} />
       </SlotContext.Provider>

@@ -1,0 +1,253 @@
+// The lists you pick from (R1-Clean-Lists): DUPES (left, with BIG / INSTALLERS / SYSTEM previews on the right), and the
+// full BIG / INSTALLERS (a check per row) and SYSTEM (sizes and how each is handled, no buttons) views. What is checked
+// goes to the Recycle Bin in one Windows operation: RECYCLE in the strip, CONFIRM in place.
+import type { DupeGroup, ListResult, ListRow, SystemItem } from '../../api/types';
+import { formatDate, formatSize } from '../../lib/size';
+import { ConfirmButton } from '../../shell/ConfirmButton';
+import { Slot } from '../../shell/Slots';
+import { Blocks, Check, folderOf, tilde } from './parts';
+import { canCheck, copyKey, dupeTotals, keepOf } from './select';
+import { useClean, type CleanStore, type View } from './store';
+
+const DAY = 864e5;
+/** "7 个月" / "12 天" (the design's ages). */
+export function age(ms: number, now = Date.now()) {
+  if (!(ms > 0)) return '–';
+  const d = Math.max(0, Math.floor((now - ms) / DAY));
+  if (d < 30) return d === 0 ? '今天' : `${d} 天`;
+  const m = Math.floor(d / 30.44);
+  return m < 24 ? `${m} 个月` : `${Math.floor(m / 12)} 年`;
+}
+
+export const SYS_NOTE: Record<SystemItem['kind'], string> = {
+  pagefile: '虚拟内存：在系统设置里调小或换到别的盘',
+  hiberfil: '休眠文件：关休眠可去掉',
+  swapfile: '跟着虚拟内存走',
+  winsxs: '组件存储：用 DISM 清掉旧版本',
+  restore: '还原点：在「系统保护」里删旧的',
+  windowsOld: '旧的 Windows：在「存储」里删',
+  wsl: 'WSL 的盘：里面清完再压缩',
+  docker: 'Docker 的盘：清掉不用的镜像再压缩',
+};
+const isFileName = (n: string) => /\.[a-z0-9]{2,5}$/i.test(n);
+
+const Expand = ({ zh, go }: { zh: string; go: () => void }) => (
+  <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label={`展开${zh}`} title={`展开${zh}`} onClick={go}><i className="pk-i pk-i--expand" /></button>);
+
+function RecycleStrip({ bytes, count, onRecycle }: { bytes: number; count: number; onRecycle: () => Promise<void> }) {
+  return (
+    <Slot name="stripLeft">
+      <i className="pk-i pk-i--file dj-sel-ico" />
+      <span className="dj-cl-sum"><span className="dj-size">{formatSize(bytes)}</span><span className="dj-code">{count} 个文件</span></span>
+      <span className="dj-acts"><ConfirmButton key={count ? 'on' : 'off'} label="RECYCLE" busyLabel="MOVING…" tone="danger" sm disabled={!count} onConfirm={onRecycle} /></span>
+    </Slot>
+  );
+}
+
+// ---------------------------------------------------------------- previews (right of DUPES)
+
+function BigPreview({ r, go }: { r: ListResult | null; go: (v: View) => void }) {
+  return (
+    <section className="pk-mod" aria-label="大文件">
+      <p className="pk-mod-head"><span className="pk-mod-label">BIG</span><span className="dj-name">大文件</span>
+        <span className="pk-mod-note dj-code">{r ? `${r.total} 个 · ${formatSize(r.totalBytes)}` : '…'}</span><Expand zh="大文件" go={() => go('big')} /></p>
+      <div className="pk-tree">
+        {r?.rows.slice(0, 5).map((x) => (
+          <div key={x.id} className="pk-row dj-cl-r"><i className="pk-i pk-i--file pk-i--12" /><span className="pk-row-name" title={x.path}><em>{folderOf(x.path)}</em>{x.name}</span>
+            <span className={`dj-cl-age${x.old ? ' is-old' : ''}`}>{x.old && <i className="pk-i pk-i--clock pk-i--12" />}<span className="dj-code">{age(x.modified)}</span></span>
+            <span className="dj-code dj-cl-sz">{formatSize(x.alloc)}</span></div>))}
+      </div>
+    </section>
+  );
+}
+
+function PackPreview({ r, go }: { r: ListResult | null; go: (v: View) => void }) {
+  return (
+    <section className="pk-mod" aria-label="安装包和压缩包">
+      <p className="pk-mod-head"><span className="pk-mod-label">INSTALLERS</span><span className="dj-code dj-cl-where" title="~\Downloads · ~\Desktop">~\Downloads · ~\Desktop</span>
+        <span className="pk-mod-note dj-code">{r ? `${r.total} 个 · ${formatSize(r.totalBytes)}` : '…'}</span><Expand zh="安装包和压缩包" go={() => go('packs')} /></p>
+      <div className="pk-tree">
+        {r?.rows.slice(0, 4).map((x) => (
+          <div key={x.id} className="pk-row dj-cl-r--2"><i className="pk-i pk-i--file pk-i--12" />
+            <span className="pk-row-name" title={x.path}><em>{folderOf(x.path).replace(/^~\\(Downloads|Desktop)\\/, '')}</em>{x.name}</span>
+            <span className="dj-code dj-cl-sz">{formatSize(x.alloc)}</span></div>))}
+      </div>
+    </section>
+  );
+}
+
+function SysPreview({ items, go }: { items: SystemItem[] | null; go: (v: View) => void }) {
+  return (
+    <section className="pk-mod" aria-label="系统占用">
+      <p className="pk-mod-head"><span className="pk-mod-label">SYSTEM</span><span className="dj-name">系统占用</span><span className="pk-mod-note" /><Expand zh="系统占用" go={() => go('sys')} /></p>
+      <div className="pk-tree">
+        {items?.map((s) => (
+          <div key={s.kind} className={`pk-row dj-cl-r--sys${s.bytes ? '' : ' is-none'}`} title={SYS_NOTE[s.kind]}>
+            <i className={`pk-i pk-i--${isFileName(s.name) || s.kind === 'windowsOld' ? 'file' : 'folder'} pk-i--12`} />
+            <span className="dj-cl-sn">{isFileName(s.name) || /^[A-Za-z.]+$/.test(s.name) ? <span className="dj-code">{s.name}</span> : <span className="dj-name">{s.name}</span>}</span>
+            <span className="dj-code dj-cl-sz">{s.bytes ? formatSize(s.bytes) : '—'}</span>
+          </div>))}
+      </div>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- DUPES
+
+function DupeGroupView({ store, g, gi, picks }: { store: CleanStore; g: DupeGroup; gi: number; picks: ReadonlySet<string> }) {
+  const keep = keepOf(g, picks);
+  const out = g.copies.filter((c) => picks.has(copyKey(c))).length;
+  return (
+    <div className="dj-cl-dg">
+      <p className="dj-cl-dh"><i className="pk-i pk-i--file pk-i--12" /><span className="dj-code dj-cl-dn">{g.name}</span><span className="dj-code dj-cl-each">{formatSize(g.bytes)}</span>
+        <b className="dj-cl-x">×{g.copies.length}</b><span className="dj-sp" />{out > 0 && <span className="dj-code dj-cl-out">{formatSize(g.bytes * out)}</span>}</p>
+      {g.copies.map((c) => {
+        const k = copyKey(c), on = picks.has(k), isKeep = keep === k && !c.lock, off = !on && !canCheck(g, picks, c);
+        return (
+          <button key={k} type="button" className={`dj-cl-copy${off ? ' is-off' : ''}`} role="checkbox" aria-checked={on} aria-disabled={off}
+            title={c.lock ? '受保护的地方，不能移' : isKeep ? '每组至少留一份' : c.path} onClick={() => store.toggleCopy(gi, k)}>
+            <Check state={on ? 'on' : 'off'} />
+            <span className="dj-code dj-cl-dir">{folderOf(c.path)}</span>
+            <span className="dj-code dj-cl-t">{formatDate(c.modified)}</span>
+            <span className="dj-cl-keep">
+              {c.lock ? <em className="pk-tag dj-tag-sm"><i className="pk-i pk-i--lock pk-i--12" />LOCK</em> : isKeep ? <em className="pk-tag dj-tag-sm"><i className="pk-i pk-i--lock pk-i--12" />KEEP</em> : null}
+            </span>
+          </button>);
+      })}
+    </div>
+  );
+}
+
+const PHASE = { size: '比大小', head: '比头尾', full: '比全文' } as const;
+
+function DupesModule({ store, driveIds }: { store: CleanStore; driveIds: string[] }) {
+  const d = useClean(store, (s) => s.dupes);
+  const r = d.result;
+  const where = '在你的用户文件夹（跳过 AppData 和依赖、缓存）和扫过的其他盘里找 ≥ 1 MB 的相同文件。';
+  return (
+    <section className={`pk-mod dj-cl-full${d.phase === 'run' ? ' pk-mod--run' : d.phase === 'error' ? ' pk-mod--err' : ''}`} aria-label="重复文件">
+      <p className="pk-mod-head"><span className="pk-mod-label">DUPES</span><span className="dj-name">重复文件</span>
+        {r && d.phase !== 'run' && <span className="dj-cl-head-n"><span className="dj-code">{r.groups.length} 组 · 多占</span><b>{formatSize(r.wasteBytes)}</b></span>}
+        {d.phase === 'run'
+          ? <button type="button" className="pk-btn pk-btn--sm pk-btn--ghost" style={{ marginLeft: 'auto' }} onClick={() => store.dupesCancel()}><i className="pk-i pk-i--stop pk-i--12" />CANCEL</button>
+          : r && <button type="button" className="pk-btn pk-btn--sm pk-btn--ghost" onClick={() => void store.dupesStart(driveIds)}><i className="pk-i pk-i--play pk-i--12" />AGAIN</button>}
+      </p>
+      <p className="dj-cl-hint t-small"><i className="pk-i pk-i--shield pk-i--12" />内容只在本机比较，不读给别人、不发给模型</p>
+      {d.phase === 'run' && (
+        <div className="dj-cl-start">
+          <p className="dj-cl-run"><span className="pk-state">RUN</span><span className="dj-name">{PHASE[d.progress?.phase ?? 'size']}</span>
+            <Blocks frac={d.progress && d.progress.total ? d.progress.done / d.progress.total : 0} />
+            <span className="dj-code">{d.progress ? `${d.progress.done} / ${d.progress.total}` : '…'}</span></p>
+        </div>)}
+      {d.phase !== 'run' && !r && (
+        <div className="dj-cl-start">
+          <p className="t-small">{where}</p>
+          {d.error && <p className="t-small" style={{ color: 'var(--color-bad)' }}><i className="pk-i pk-i--bang pk-i--12" /> 没找完：{d.error}</p>}
+          <div><button type="button" className="pk-btn pk-btn--primary pk-btn--sm" onClick={() => void store.dupesStart(driveIds)}><i className="pk-i pk-i--play pk-i--12" />START</button></div>
+        </div>)}
+      {d.phase !== 'run' && r && (
+        <div className="dj-cl-scroll">
+          {r.groups.length === 0 ? <p className="dj-cl-msg">没找到重复的文件</p> : r.groups.map((g, gi) => <DupeGroupView key={`${g.name}:${copyKey(g.copies[0])}`} store={store} g={g} gi={gi} picks={d.picks} />)}
+        </div>)}
+    </section>
+  );
+}
+
+export function DupesView({ store, driveId, others, go }: { store: CleanStore; driveId: string; others: string[]; go: (v: View) => void }) {
+  const big = useClean(store, (s) => s.big[driveId]?.data ?? null);
+  const packs = useClean(store, (s) => s.packs[driveId]?.data ?? null);
+  const sys = useClean(store, (s) => s.sys[driveId]?.data ?? null);
+  const d = useClean(store, (s) => s.dupes);
+  const t = d.result ? dupeTotals(d.result.groups, d.picks) : { bytes: 0, count: 0 };
+  const items = d.result ? d.result.groups.flatMap((g) => g.copies.filter((c) => d.picks.has(copyKey(c))).map((c) => ({ driveId: c.driveId, nodeId: c.nodeId }))) : [];
+  return (
+    <>
+      <div className="dj-cl-main dj-cl-main--fill">
+        <div className="dj-cl-grid">
+          <DupesModule store={store} driveIds={[driveId, ...others]} />
+          <div className="dj-cl-side"><BigPreview r={big} go={go} /><PackPreview r={packs} go={go} /><SysPreview items={sys} go={go} /></div>
+        </div>
+      </div>
+      {d.result && d.phase !== 'run' && <RecycleStrip bytes={t.bytes} count={t.count} onRecycle={() => store.recycle(items)} />}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- BIG · INSTALLERS (full)
+
+function FileRow({ x, on, toggle, ageCol }: { x: ListRow; on: boolean; toggle: () => void; ageCol: boolean }) {
+  const off = x.lock;
+  return (
+    <button type="button" className={`dj-cl-frow${off ? ' is-off' : ''}`} role="checkbox" aria-checked={on && !off} aria-disabled={off}
+      title={off ? `${x.path}（受保护，不能移）` : x.path} onClick={off ? undefined : toggle}>
+      <Check state={on && !off ? 'on' : 'off'} />
+      <span className="pk-row-name">{off && <i className="pk-i pk-i--lock pk-i--12" />}<em>{folderOf(x.path)}</em>{x.name}</span>
+      {ageCol ? <span className={`dj-cl-age${x.old ? ' is-old' : ''}`}>{x.old && <i className="pk-i pk-i--clock pk-i--12" />}<span className="dj-code">{age(x.modified)}</span></span> : <span />}
+      <span className="dj-code dj-cl-sz">{formatSize(x.alloc)}</span>
+    </button>
+  );
+}
+
+export function FileListView({ store, driveId, kind, bigMinBytes, bigOldDays }: { store: CleanStore; driveId: string; kind: 'big' | 'packs'; bigMinBytes: number; bigOldDays: number }) {
+  const st = useClean(store, (s) => s[kind][driveId]);
+  const picks = useClean(store, () => store.listPicks(kind, driveId));
+  const r = st?.data ?? null;
+  const rows = r?.rows ?? [];
+  const chosen = rows.filter((x) => picks.has(copyKey({ driveId, nodeId: x.id })) && !x.lock);
+  const big = kind === 'big';
+  return (
+    <>
+      <div className="dj-cl-main dj-cl-main--fill">
+        <section className="pk-mod dj-cl-full" aria-label={big ? '大文件' : '安装包和压缩包'}>
+          <p className="pk-mod-head">
+            <span className="pk-mod-label">{big ? 'BIG' : 'INSTALLERS'}</span>
+            {big ? <span className="dj-name">大文件</span> : <span className="dj-code dj-cl-where">~\Downloads · ~\Desktop</span>}
+            <span className="dj-cl-head-n"><span className="dj-code">{r ? `${r.total} 个 ·` : '…'}</span>{r && <b>{formatSize(r.totalBytes)}</b>}</span>
+          </p>
+          <p className="dj-cl-hint t-small">
+            {big ? <><i className="pk-i pk-i--clock pk-i--12" />≥ {formatSize(bigMinBytes)}；{bigOldDays} 天没改过的标了钟。选了的移到回收站</>
+              : <><i className="pk-i pk-i--file pk-i--12" />下载和桌面里的安装包、压缩包。选了的移到回收站</>}
+          </p>
+          {st?.error && <p className="dj-cl-msg">读不出来：{st.error}</p>}
+          {r && (
+            <div className="dj-cl-scroll" role="group" aria-label={big ? '大文件' : '安装包和压缩包'}>
+              {rows.length === 0 ? <p className="dj-cl-msg">没有</p>
+                : rows.map((x) => <FileRow key={x.id} x={x} ageCol={big} on={picks.has(copyKey({ driveId, nodeId: x.id }))} toggle={() => store.toggleRow(kind, driveId, copyKey({ driveId, nodeId: x.id }))} />)}
+              {r.total > rows.length && <p className="dj-cl-more dj-code">还有 {r.total - rows.length} 个更小的没列出</p>}
+            </div>)}
+        </section>
+      </div>
+      <RecycleStrip bytes={chosen.reduce((a, x) => a + x.alloc, 0)} count={chosen.length} onRecycle={() => store.recycle(chosen.map((x) => ({ driveId, nodeId: x.id })))} />
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- SYSTEM (full)
+
+export function SystemView({ store, driveId }: { store: CleanStore; driveId: string }) {
+  const st = useClean(store, (s) => s.sys[driveId]);
+  const items = st?.data ?? null;
+  const total = (items ?? []).reduce((a, s) => a + s.bytes, 0);
+  return (
+    <div className="dj-cl-main">
+      <section className="pk-mod" aria-label="系统占用">
+        <p className="pk-mod-head"><span className="pk-mod-label">SYSTEM</span><span className="dj-name">系统占用</span>
+          <span className="dj-cl-head-n">{items && <b>{formatSize(total)}</b>}</span></p>
+        <p className="dj-cl-hint t-small"><i className="pk-i pk-i--term pk-i--12" />只列大小：这些要用系统自己的办法处理，以后交给 Agent 出命令</p>
+        {st?.error && <p className="dj-cl-msg">读不出来：{st.error}</p>}
+        <div className="pk-tree">
+          {items?.map((s) => (
+            <div key={s.kind} className={`dj-cl-srow${s.bytes ? '' : ' is-none'}`}>
+              <i className={`pk-i pk-i--${isFileName(s.name) || s.kind === 'windowsOld' ? 'file' : 'folder'} pk-i--12`} />
+              <span className="dj-cl-what">
+                {isFileName(s.name) || /^[A-Za-z.]+$/.test(s.name) ? <span className="dj-code">{s.name}</span> : <span className="dj-name">{s.name}</span>}
+                <span className="dj-code dj-cl-where" title={s.path}>{tilde(s.path)}</span>
+              </span>
+              <span className="dj-cl-note">{s.bytes ? SYS_NOTE[s.kind] : '没有'}</span>
+              <span className="dj-code dj-cl-sz">{s.bytes ? formatSize(s.bytes) : '—'}</span>
+            </div>))}
+        </div>
+      </section>
+    </div>
+  );
+}

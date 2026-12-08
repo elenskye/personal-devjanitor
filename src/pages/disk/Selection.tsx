@@ -2,35 +2,16 @@
 // size, share of the drive, one tag (CLEAN one-click · ASK for you to decide · LOCK protected · PRIVATE), SHOW · COPY PATH · RECYCLE.
 // A privacy folder gets no actions at all.
 // RECYCLE turns into CONFIRM in place for 3 s; the second click moves it to the Recycle Bin (decided 2026-12-08).
-import { useEffect, useRef, useState } from 'react';
 import type { NodeInfo, ScanSummary } from '../../api/types';
 import { formatPct, formatSize } from '../../lib/size';
+import { CONFIRM_MS, ConfirmButton } from '../../shell/ConfirmButton';
 import { copyText } from './clipboard';
 import type { DiskStore, Sel } from './store';
 
-export const CONFIRM_MS = 3000;
+export { CONFIRM_MS };
 
 export function RecycleButton({ onRecycle }: { onRecycle: () => Promise<void> }) {
-  const [step, setStep] = useState<'idle' | 'confirm' | 'busy'>('idle');
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const live = useRef(true);
-  useEffect(() => () => { live.current = false; clearTimeout(timer.current); }, []);
-  const click = () => {
-    if (step === 'idle') {
-      setStep('confirm');
-      timer.current = setTimeout(() => setStep('idle'), CONFIRM_MS);
-    } else if (step === 'confirm') {
-      clearTimeout(timer.current);
-      setStep('busy');
-      onRecycle().catch(() => {}).finally(() => { if (live.current) setStep('idle'); });
-    }
-  };
-  return (
-    <button type="button" className={`pk-btn pk-btn--sm ${step === 'confirm' ? 'pk-btn--fill' : 'pk-btn--danger'}${step === 'busy' ? ' is-off' : ''}`}
-      aria-disabled={step === 'busy'} aria-busy={step === 'busy'} onClick={click}>
-      <i className={`pk-i pk-i--${step === 'confirm' ? 'check' : 'trash'}`} />{step === 'idle' ? 'RECYCLE' : step === 'confirm' ? 'CONFIRM' : 'MOVING…'}
-    </button>
-  );
+  return <ConfirmButton label="RECYCLE" busyLabel="MOVING…" tone="danger" sm onConfirm={onRecycle} />;
 }
 
 /** The strip's tag for a row (design selection()): one-click beats ask beats protected; privacy folders say so. */

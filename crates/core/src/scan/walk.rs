@@ -458,7 +458,9 @@ mod tests {
         let (tree, _) = tree_of(t.path(), 2);
         let c = tree.find("a/b/c.txt").unwrap();
         assert_eq!(tree.node(c).len, 10);
-        assert!(tree.node(c).alloc >= 10);
+        // 10 bytes: in a block on Linux, resident in the MFT record (alloc 0) on NTFS.
+        assert!(tree.node(c).alloc >= 10 || cfg!(windows));
+        assert!(tree.node(tree.find("a/d.bin").unwrap()).alloc >= 5000);
         assert_eq!(tree.node(tree.find("a").unwrap()).len, 5010);
         assert_eq!(tree.node(0).files, 2);
         assert_ne!(tree.node(c).modified, 0);

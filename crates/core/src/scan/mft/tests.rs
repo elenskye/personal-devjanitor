@@ -316,6 +316,19 @@ fn sample() -> Vol {
             .a(non_resident(AT_INDEX_ALLOCATION, "$I30", 0, (0, 0), K4, K4, None, &[(1, Some(61))]))
             .a(resident(AT_BITMAP, "$I30", &[1, 0, 0, 0, 0, 0, 0, 0])),
     );
+    // $Bitmap: 511 clusters = 63 bytes + 7 bits; the last byte's padding bit must not count
+    v.bytes[170 * 4096..170 * 4096 + 10].fill(0xFF);
+    v.bytes[170 * 4096 + 63] = 0xFF;
+    v.put(&Rec::file(6).std(T0, HIDDEN | SYSTEM).name(5, 3, "$Bitmap").a(non_resident(
+        AT_DATA,
+        "",
+        0,
+        (0, 0),
+        K4,
+        64,
+        None,
+        &[(1, Some(170))],
+    )));
     // $BadClus:$Bad: not flagged sparse, one sparse run over the whole volume → nothing allocated
     v.put(&Rec::file(8).std(T0, HIDDEN | SYSTEM).name(5, 3, "$BadClus").data(0).a(non_resident(
         AT_DATA,
@@ -435,6 +448,7 @@ fn sample_expected() -> Vec<Entry> {
     vec![
         e(0, 5, "$MFT", false, 64 * 1024, 64 * 1024 + K4, T0, hs),
         e(5, 5, "", true, 0, K4, T1, hs | DIRECTORY),
+        e(6, 5, "$Bitmap", false, 64, K4, T0, hs),
         e(8, 5, "$BadClus", false, 0, 0, T0, hs),
         e(16, 5, "Users", true, 0, 0, T2, HIDDEN | DIRECTORY),
         e(17, 16, "readme.txt", false, 123, 0, T3, ARCHIVE),
@@ -464,10 +478,10 @@ fn sample_volume_entries_exact() {
     let v = sample();
     let (entries, stats, prog) = read_all(&mut &v.bytes[..]);
     assert_eq!(entries, sample_expected());
-    // in use: 0 5 8 16-21 24 26-31 40 50-52; bad: 23 (torn), 33 (BAAD)
-    assert_eq!(stats, Stats { records: 64, in_use: 20, bad: 2 });
+    // in use: 0 5 6 8 16-21 24 26-31 40 50-52; bad: 23 (torn), 33 (BAAD); bitmap: 80 + 7 clusters
+    assert_eq!(stats, Stats { records: 64, in_use: 21, bad: 2, used_bytes: Some(87 * K4) });
     let bytes = sample_expected().iter().filter(|e| e.id < L).map(|e| e.alloc).sum();
-    assert_eq!(prog.last(), Some(&Progress { entries: 19, bytes, done: 64, total: 64 }));
+    assert_eq!(prog.last(), Some(&Progress { entries: 20, bytes, done: 64, total: 64 }));
 }
 
 #[test]
@@ -613,7 +627,7 @@ fn mft_data_continued_in_extension_record() {
             ],
             "resident list: {resident}"
         );
-        assert_eq!(stats, Stats { records: 64, in_use: 5, bad: 0 });
+        assert_eq!(stats, Stats { records: 64, in_use: 5, bad: 0, used_bytes: None });
     }
 }
 
@@ -639,7 +653,7 @@ fn records_straddling_runs_with_small_clusters() {
         });
     }
     assert_eq!(entries, want);
-    assert_eq!(stats, Stats { records: 8, in_use: 8, bad: 0 });
+    assert_eq!(stats, Stats { records: 8, in_use: 8, bad: 0, used_bytes: None });
 }
 
 #[test]
@@ -653,7 +667,7 @@ fn progress_every_4096_records() {
     v.put(&Rec::file(4999).std(T2, 0).name(5, 1, "last").data(1));
     let (entries, stats, prog) = read_all(&mut &v.bytes[..]);
     assert_eq!(entries.len(), 3);
-    assert_eq!(stats, Stats { records: 5000, in_use: 3, bad: 0 });
+    assert_eq!(stats, Stats { records: 5000, in_use: 3, bad: 0, used_bytes: None });
     assert_eq!(
         prog,
         vec![
@@ -732,12 +746,17 @@ fn image_round_trip() {
     assert_eq!(img.bytes, v.bytes);
     assert_eq!(entries_of(&mut img), sample_expected());
 
-    // a 0xFF block is a fill block too; a mixed one is stored whole
-    let mut odd = vec![0xFFu8; 3 * image::BLOCK];
+    // a 0xFF block is a fill block too, a mostly-0xFF one is packed, a random one is stored whole
+    let mut odd = vec![0xFFu8; 4 * image::BLOCK];
     odd[2 * image::BLOCK + 5] = 1;
+    let mut rng = Lcg(7);
+    odd[3 * image::BLOCK..].fill_with(|| rng.next() as u8);
     let mut enc2 = Vec::new();
     image::encode(&mut &odd[..], odd.len() as u64, &mut enc2).unwrap();
-    assert_eq!(enc2.len(), 16 + 2 + 2 + 1 + image::BLOCK);
+    // fill, fill, packed (runs 5 + literal 1 + 32 runs of ≤ 128 = 68 bytes), raw
+    assert_eq!((enc2[16], enc2[18], enc2[20]), (1, 1, 2));
+    assert_eq!(enc2[23 + 68], 0);
+    assert_eq!(enc2.len(), 16 + 2 + 2 + 3 + 68 + 1 + image::BLOCK);
     assert_eq!(image::decode(&enc2).unwrap().bytes, odd);
 
     assert!(image::encode(&mut &odd[..], 100, &mut Vec::new()).is_err());
@@ -749,4 +768,167 @@ fn image_round_trip() {
     let mut bad_tag = enc2.clone();
     bad_tag[16] = 9;
     assert!(image::decode(&bad_tag).is_err());
+}
+
+/// The real volume `scripts/ci/ntfs-fixture.ps1` builds on Windows, trimmed to what the reader
+/// needs (`image::encode_trimmed`). Assertions hold whatever the number of files in `many`.
+const FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/ntfs-fixture.djimg");
+
+/// Every entry by its path from the root (`a\b`, the root itself is `""`).
+fn by_path(entries: &[Entry]) -> std::collections::HashMap<String, &Entry> {
+    let by_id: std::collections::HashMap<u64, &Entry> = entries.iter().map(|e| (e.id, e)).collect();
+    let path = |e: &Entry| {
+        let mut parts = vec![e.name.as_str()];
+        let mut cur = e.parent;
+        while cur != ROOT {
+            let p = by_id.get(&cur).unwrap_or_else(|| panic!("{:?}: parent {cur} missing", e.name));
+            parts.push(&p.name);
+            cur = p.parent;
+        }
+        parts.reverse();
+        parts.join("\\")
+    };
+    entries.iter().map(|e| (if e.id == ROOT { String::new() } else { path(e) }, e)).collect()
+}
+
+#[test]
+fn real_fixture_volume() {
+    let mut img = image::decode(FIXTURE).unwrap();
+    let (entries, stats, prog) = read_all(&mut img);
+    let p = by_path(&entries);
+    assert_eq!(p.len(), entries.len(), "two entries share a path");
+    let get = |path: &str| *p.get(path).unwrap_or_else(|| panic!("{path} missing"));
+
+    assert_eq!(stats.bad, 0);
+    assert!(stats.in_use > 0 && stats.in_use <= stats.records);
+    assert_eq!(prog.last().map(|p| (p.done, p.total)), Some((stats.records, stats.records)));
+    assert!(get("").is_dir);
+    for meta in ["$MFT", "$MFTMirr", "$LogFile", "$Bitmap", "$Boot", "$UpCase", "$Secure", "$BadClus"] {
+        assert!(!get(meta).is_dir && get(meta).attrs & SYSTEM != 0, "{meta}");
+    }
+    assert!(get("$Extend").is_dir);
+    assert_eq!(get("$BadClus").alloc, 0, "$Bad is one sparse run over the volume");
+
+    // Sizes: resident = 0 allocated, otherwise whole clusters.
+    for size in [0u64, 1, 100, 700, 1023, 4096, 4097, 65536, 1048579] {
+        let f = get(&format!("nested\\size-{size}.bin"));
+        assert_eq!(f.len, size);
+        assert!(f.alloc == 0 || f.alloc == size.div_ceil(K4) * K4, "size-{size}: {}", f.alloc);
+    }
+    assert_eq!(get("nested\\size-1048579.bin").alloc, 257 * K4);
+    assert_eq!(get("nested\\a\\b\\c\\d\\e\\leaf.bin").len, 12345);
+    assert!(get("empty").is_dir && entries.iter().all(|e| e.parent != get("empty").id));
+
+    // Names: 200 characters, CJK, an emoji (surrogate pair), case kept.
+    let long = format!("names\\{}.txt", "L".repeat(196));
+    assert_eq!(get(&long).len, 3000);
+    assert_eq!(get("names\\中文\\中文-😀.txt").len, 5000);
+    assert_eq!(get("names\\MixedCase.TXT").len, 10);
+
+    // Alternate data streams: `len` is the unnamed stream, `alloc` counts the non-resident one.
+    assert_eq!((get("ads\\resident\\note.txt").len, get("ads\\resident\\note.txt").alloc), (50, 0));
+    let payload = get("ads\\nonresident\\payload.bin");
+    assert_eq!((payload.len, payload.alloc), (2000, K4 + 40000u64.div_ceil(K4) * K4));
+
+    // Hard links: a pair across folders, a file with 200 names (attribute list + extension records).
+    let (a, b) = (get("links\\a\\pair.bin"), get("links\\b\\pair.bin"));
+    assert!(a.file_key.is_some() && a.file_key == b.file_key && a.id != b.id);
+    assert_eq!((a.len, a.alloc, b.alloc), (20000, 20000u64.div_ceil(K4) * K4, a.alloc));
+    let many_links = get("links\\many").id;
+    let links: Vec<&Entry> = entries.iter().filter(|e| e.parent == many_links).collect();
+    assert_eq!(links.len(), 200);
+    for k in 0..200 {
+        let f = get(&format!("links\\many\\{k}.bin"));
+        assert_eq!((f.len, f.file_key), (9000, links[0].file_key));
+    }
+    assert!(links[0].file_key.is_some());
+    assert_eq!(links.iter().filter(|e| e.id < LINK_ID_BASE).count(), 1, "one record, 199 extra names");
+
+    // Compressed: really allocated, well below the length for text; the flag is kept.
+    let text = get("compressed\\text.txt");
+    assert_eq!(text.len, 560_000);
+    assert!(text.alloc > 0 && text.alloc < text.len / 4, "{}", text.alloc);
+    assert!(text.attrs & COMPRESSED != 0 && get("compressed\\random.bin").attrs & COMPRESSED != 0);
+
+    // Sparse: 4 MiB long, only the 64 KiB still written is allocated.
+    let sparse = get("sparse\\sparse.bin");
+    assert_eq!((sparse.len, sparse.alloc), (4 << 20, 64 << 10));
+    assert!(sparse.attrs & SPARSE != 0);
+
+    // Junction and directory symlink: listed as folders with the reparse bit, nothing inside.
+    for link in ["reparse\\junction", "reparse\\dirlink"] {
+        let l = get(link);
+        assert!(l.is_dir && l.attrs & REPARSE != 0, "{link}");
+        assert!(entries.iter().all(|e| e.parent != l.id), "{link} has children");
+    }
+
+    // The big folder: small resident files, its index non-resident.
+    let many = get("many");
+    assert!(many.is_dir && many.alloc > 0);
+    let files: Vec<&Entry> = entries.iter().filter(|e| e.parent == many.id).collect();
+    assert!(!files.is_empty());
+    for f in files {
+        let k: u32 = f.name.strip_prefix("file-").and_then(|n| n.strip_suffix(".txt")).unwrap().parse().unwrap();
+        assert_eq!((f.len, f.alloc), (format!("file {k}").len() as u64, 0), "{}", f.name);
+    }
+
+    // Every allocated cluster belongs to some file: the tree's root equals $Bitmap's count exactly.
+    let used = stats.used_bytes.expect("$Bitmap read");
+    let tree = crate::scan::tree::Tree::build(crate::scan::Source::Mft, ROOT, entries, Some(used));
+    assert_eq!(tree.node(0).alloc, used);
+    assert_eq!(tree.gap_bytes(), 0);
+}
+
+#[test]
+fn trimmed_image_reads_like_the_volume() {
+    // The sample volume has data blocks outside its metadata; trimming drops them, nothing else.
+    let mut v = sample();
+    v.bytes[300 * 4096..300 * 4096 + 9].copy_from_slice(b"file data");
+    let len = v.bytes.len() as u64;
+    let mut trimmed = Vec::new();
+    image::encode_trimmed(&mut &v.bytes[..], len, &mut trimmed).unwrap();
+    let img = image::decode(&trimmed).unwrap();
+    assert!(img.bytes[300 * 4096..301 * 4096].iter().all(|&b| b == 0));
+    assert_eq!(img.bytes[..512], v.bytes[..512]);
+    assert_eq!(read_all(&mut &v.bytes[..]), read_all(&mut &img.bytes[..]));
+
+    // and the committed fixture is a fixed point of trimming
+    let mut fx = image::decode(FIXTURE).unwrap();
+    let mut again = Vec::new();
+    let fx_len = fx.bytes.len() as u64;
+    image::encode_trimmed(&mut fx, fx_len, &mut again).unwrap();
+    assert_eq!(again, FIXTURE);
+}
+
+#[test]
+fn packed_blocks() {
+    // runs longer than 128, short runs, literals longer than 128, a pair (not worth a run)
+    let mut block = vec![0u8; image::BLOCK];
+    block[..300].fill(7);
+    for (i, b) in block[300..700].iter_mut().enumerate() {
+        *b = (i * 31 % 251) as u8;
+    }
+    block[700..702].fill(9);
+    block[4000..].fill(0xFF);
+    let mut enc = Vec::new();
+    image::encode(&mut &block[..], block.len() as u64, &mut enc).unwrap();
+    assert_eq!(enc[16], 2, "tag 2 (packed)");
+    assert!(enc.len() < 1000);
+    assert_eq!(image::decode(&enc).unwrap().bytes, block);
+    // a packed block expanding to the wrong size, or with the reserved 128 header
+    let mut short = enc.clone();
+    let n = u16::from_le_bytes([short[17], short[18]]) as usize;
+    short[19 + n - 2] = 0xFF; // last run: 2 bytes instead of what it was
+    assert!(image::decode(&short).is_err());
+    let mut reserved = enc.clone();
+    reserved[19] = 128;
+    assert!(image::decode(&reserved).is_err());
+    // v1 images still decode; v1 doesn't know tag 2
+    let mut v1 = image::MAGIC_V1.to_vec();
+    v1.extend((image::BLOCK as u64).to_le_bytes());
+    v1.extend([1, 0x5A]);
+    assert_eq!(image::decode(&v1).unwrap().bytes, vec![0x5A; image::BLOCK]);
+    let mut v1_packed = enc.clone();
+    v1_packed[..8].copy_from_slice(image::MAGIC_V1);
+    assert!(image::decode(&v1_packed).is_err());
 }

@@ -13,7 +13,7 @@
 //! quit     0x11                                        UI → helper (EOF means the same)
 //! progress 0x20  entries · bytes · done · total u64    helper → UI
 //! entries  0x21  count u32 · entry × count             helper → UI, up to BATCH per frame
-//! done     0x22  records · in_use · bad u64            helper → UI, ends a scan
+//! done     0x22  records · in_use · bad · used u64      helper → UI, ends a scan (used: u64::MAX = unknown)
 //! error    0x23  code str16 · message str32            helper → UI, ends a scan (connection stays usable)
 //! entry    = id u64 · parent u64 · flags u8 (1 dir, 2 has key) · len u64 · alloc u64 · modified u64
 //!            · attrs u32 · [file_key u64] · name str16
@@ -248,7 +248,7 @@ impl Response {
             }
             Response::Done(s) => {
                 let mut enc = Enc::new(tag::DONE);
-                for v in [s.records, s.in_use, s.bad] {
+                for v in [s.records, s.in_use, s.bad, s.used_bytes.unwrap_or(u64::MAX)] {
                     enc.u64(v);
                 }
                 enc.0
@@ -283,7 +283,12 @@ impl Response {
                 }
                 Response::Entries(list)
             }
-            tag::DONE => Response::Done(mft::Stats { records: dec.u64()?, in_use: dec.u64()?, bad: dec.u64()? }),
+            tag::DONE => Response::Done(mft::Stats {
+                records: dec.u64()?,
+                in_use: dec.u64()?,
+                bad: dec.u64()?,
+                used_bytes: Some(dec.u64()?).filter(|&u| u != u64::MAX),
+            }),
             tag::ERROR => Response::Error { code: dec.str16()?, message: dec.str32()? },
             t => return Err(proto(format!("unknown response tag {t:#04x}"))),
         };
@@ -1001,7 +1006,8 @@ mod tests {
             Response::Progress(Progress { entries: 1, bytes: u64::MAX, done: 3, total: 4 }),
             Response::Entries((0..100).map(entry).collect()),
             Response::Entries(Vec::new()),
-            Response::Done(mft::Stats { records: 10, in_use: 9, bad: 1 }),
+            Response::Done(mft::Stats { records: 10, in_use: 9, bad: 1, used_bytes: Some(4096) }),
+            Response::Done(mft::Stats { records: 1, in_use: 1, bad: 0, used_bytes: None }),
             Response::Error { code: "ntfs".into(), message: "bad boot sector — 引导".into() },
         ];
         for c in &cases {
@@ -1139,7 +1145,7 @@ mod tests {
                 progress(Progress { entries: i + 1, bytes: 0, done: i + 1, total: n });
             }
         }
-        Ok(mft::Stats { records: n, in_use: n, bad: 0 })
+        Ok(mft::Stats { records: n, in_use: n, bad: 0, used_bytes: None })
     }
 
     /// Drives a client over a connected byte stream against `serve` + `fake_scan` on the other end.
@@ -1148,7 +1154,7 @@ mod tests {
     fn exercise_client(scan: &mut TestScan) {
         let (mut got, mut prog) = (Vec::new(), Vec::new());
         let stats = scan('C', &mut got, &mut prog).unwrap();
-        assert_eq!(stats, mft::Stats { records: 10_000, in_use: 10_000, bad: 0 });
+        assert_eq!(stats, mft::Stats { records: 10_000, in_use: 10_000, bad: 0, used_bytes: None });
         assert_eq!(got, (0..10_000).map(entry).collect::<Vec<_>>());
         assert_eq!(prog.len(), 10);
         // the connection is reused; helper-side failures don't end it

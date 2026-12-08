@@ -82,6 +82,8 @@ pub struct Stats {
     pub in_use: u64,
     /// Records skipped for a bad fixup / header (corruption, torn write).
     pub bad: u64,
+    /// Bytes in clusters $Bitmap marks in use (what NTFS calls used); `None` if it didn't read.
+    pub used_bytes: Option<u64>,
 }
 
 /// Reads every record of the volume behind `vol` and calls `sink` once per entry (any order; the
@@ -132,6 +134,7 @@ pub fn read(vol: &mut dyn ReadAt, sink: &mut dyn FnMut(Entry), progress: &mut dy
     }
     ctx.finish();
     report(&ctx, no, progress);
+    ctx.stats.used_bytes = bitmap_used(vol, &boot, &layout.extents);
     Ok(ctx.stats)
 }
 
@@ -194,6 +197,8 @@ struct Extent {
 struct Layout {
     extents: Vec<Extent>,
     bytes: u64,
+    /// Runs of record 0's non-resident $ATTRIBUTE_LIST (read once, for [`touched`]).
+    list: Vec<Extent>,
 }
 
 /// Decodes a runlist onto `out`, checking every run lies inside the volume (which also bounds
@@ -256,6 +261,72 @@ fn read_record(vol: &mut dyn ReadAt, extents: &[Extent], boot: &Boot, no: u64) -
     Ok(rec)
 }
 
+/// $Bitmap's record number: one bit per cluster, set = allocated.
+const BITMAP_RECORD: u64 = 6;
+
+/// $Bitmap's unnamed $DATA: its runs and their clusters. `None` if it isn't one plain fragment
+/// covering every cluster of the volume.
+fn bitmap_runs(vol: &mut dyn ReadAt, boot: &Boot, mft: &[Extent]) -> Option<(Vec<Extent>, u64)> {
+    let cluster = u64::from(boot.bytes_per_cluster);
+    let total_clusters = boot.total_clusters();
+    let rec = read_record(vol, mft, boot, BITMAP_RECORD).ok()?;
+    let h = header(&rec)?;
+    let nr = attrs(&rec, &h)
+        .filter(|a| a.ty == AT_DATA && a.name_len() == 0)
+        .filter_map(|a| a.non_res())
+        .find(|nr| nr.lowest_vcn == 0)?;
+    let mut ext = Vec::new();
+    let n = push_runs(&mut ext, nr.runs, total_clusters).ok()?;
+    let complete = nr.highest_vcn.checked_add(1) == Some(n);
+    (complete && nr.size.min(n * cluster) >= total_clusters.div_ceil(8)).then_some((ext, n))
+}
+
+/// Bytes in clusters marked in use by $Bitmap. Only the first `total_clusters` bits count: NTFS
+/// sets the padding bits after the last cluster to 1 (the fixture: 7919 clusters, bit 7919 set),
+/// so counting whole bytes would claim a cluster that doesn't exist. With that, the tree's root
+/// (every file's allocation once) equals this exactly on a real volume. Read in chunks (64 MiB of
+/// bitmap for a 2 TB volume). `None` on anything unexpected; the scan itself doesn't depend on it.
+fn bitmap_used(vol: &mut dyn ReadAt, boot: &Boot, mft: &[Extent]) -> Option<u64> {
+    let cluster = u64::from(boot.bytes_per_cluster);
+    let (ext, n) = bitmap_runs(vol, boot, mft)?;
+    let mut bits_left = boot.total_clusters();
+    let mut used = 0u64;
+    let chunk = (CHUNK / cluster).max(1);
+    let mut buf = vec![0u8; (chunk * cluster) as usize];
+    let mut vcn = 0u64;
+    while bits_left > 0 {
+        let count = chunk.min(n - vcn);
+        if count == 0 {
+            return None;
+        }
+        let part = &mut buf[..(count * cluster) as usize];
+        read_vcns(vol, &ext, cluster, vcn, part).ok()?;
+        let bytes = (bits_left / 8).min(part.len() as u64) as usize;
+        used += part[..bytes].iter().map(|b| u64::from(b.count_ones())).sum::<u64>();
+        bits_left -= bytes as u64 * 8;
+        if bits_left > 0 && bits_left < 8 && bytes < part.len() {
+            used += u64::from((part[bytes] & ((1u8 << bits_left) - 1)).count_ones());
+            bits_left = 0;
+        }
+        vcn += count;
+    }
+    Some(used * cluster)
+}
+
+/// Byte ranges `(offset, len)` of the volume that [`read`] looks at: the first 4 KiB (boot sector),
+/// the $MFT's runs, record 0's non-resident attribute list, $Bitmap's runs. An image keeping only
+/// these reads exactly like the whole volume (see `image::encode_trimmed`).
+fn touched(vol: &mut dyn ReadAt) -> Result<Vec<(u64, u64)>> {
+    let mut head = vec![0u8; 4096];
+    vol.read_at(0, &mut head).map_err(|e| Error::io(VOLUME, e))?;
+    let boot = parse_boot(&head)?;
+    let layout = layout(vol, &boot)?;
+    let cluster = u64::from(boot.bytes_per_cluster);
+    let bitmap = bitmap_runs(vol, &boot, &layout.extents).map(|b| b.0).unwrap_or_default();
+    let runs = layout.extents.iter().chain(&layout.list).chain(&bitmap);
+    Ok(std::iter::once((0, 4096)).chain(runs.map(|e| (e.lcn * cluster, e.len * cluster))).collect())
+}
+
 /// Finds the $MFT's runs: record 0's unnamed $DATA, plus fragments its attribute list puts into
 /// extension records (those always lie inside runs already known).
 fn layout(vol: &mut dyn ReadAt, boot: &Boot) -> Result<Layout> {
@@ -267,6 +338,7 @@ fn layout(vol: &mut dyn ReadAt, boot: &Boot) -> Result<Layout> {
     let mut extents = Vec::new();
     let mut size = None;
     let mut list = None;
+    let mut list_runs = Vec::new();
     for a in attrs(&rec0, &h) {
         match a.ty {
             AT_DATA if a.name_len() == 0 => {
@@ -277,7 +349,7 @@ fn layout(vol: &mut dyn ReadAt, boot: &Boot) -> Result<Layout> {
                     return Err(ntfs("$MFT runlist does not match its VCN range"));
                 }
             }
-            AT_ATTRIBUTE_LIST => list = Some(attribute_list(vol, a, cluster, total_clusters)?),
+            AT_ATTRIBUTE_LIST => list = Some(attribute_list(vol, a, cluster, total_clusters, &mut list_runs)?),
             _ => {}
         }
     }
@@ -287,22 +359,27 @@ fn layout(vol: &mut dyn ReadAt, boot: &Boot) -> Result<Layout> {
     }
     let mapped = extents.iter().map(|e| e.len).sum::<u64>() * cluster;
     let rs = u64::from(boot.record_size);
-    Ok(Layout { extents, bytes: size.min(mapped) / rs * rs })
+    Ok(Layout { extents, bytes: size.min(mapped) / rs * rs, list: list_runs })
 }
 
 /// The value of an $ATTRIBUTE_LIST, resident or not.
-fn attribute_list(vol: &mut dyn ReadAt, a: Attr<'_>, cluster: u64, total_clusters: u64) -> Result<Vec<u8>> {
+fn attribute_list(
+    vol: &mut dyn ReadAt,
+    a: Attr<'_>,
+    cluster: u64,
+    total_clusters: u64,
+    ext: &mut Vec<Extent>,
+) -> Result<Vec<u8>> {
     if let Some(v) = a.value() {
         return Ok(v.to_vec());
     }
     let nr = a.non_res().ok_or_else(|| ntfs("$MFT attribute list is corrupt"))?;
-    let mut ext = Vec::new();
-    let n = push_runs(&mut ext, nr.runs, total_clusters)?;
+    let n = push_runs(ext, nr.runs, total_clusters)?;
     if nr.size > n * cluster || nr.size > 16 << 20 {
         return Err(ntfs("$MFT attribute list size is corrupt"));
     }
     let mut buf = vec![0u8; (nr.size.div_ceil(cluster) * cluster) as usize];
-    read_vcns(vol, &ext, cluster, 0, &mut buf)?;
+    read_vcns(vol, ext, cluster, 0, &mut buf)?;
     buf.truncate(nr.size as usize);
     Ok(buf)
 }

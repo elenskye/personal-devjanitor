@@ -33,18 +33,23 @@ use super::{attr, Entry, Progress};
 use crate::error::{Error, Result};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub dirs: u64,
     pub files: u64,
     /// Folders that could not be listed (access denied, vanished).
     pub denied: u64,
+    /// The first [`DENIED_KEPT`] of them, relative to the root.
+    pub denied_paths: Vec<PathBuf>,
 }
+
+/// How many denied folders [`Stats::denied_paths`] keeps.
+pub const DENIED_KEPT: usize = 20;
 
 /// A folder waiting to be listed.
 struct Job {
@@ -75,6 +80,18 @@ pub fn read(
     sink: &mut dyn FnMut(Entry),
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Stats> {
+    read_with(root, threads, &AtomicBool::new(false), sink, &mut |p, _| progress(p))
+}
+
+/// [`read`] that stops when `cancel` is set (checked before each folder; then [`Error::Cancelled`]),
+/// and passes `progress` the folder listed last, relative to `root` (the root: empty).
+pub fn read_with(
+    root: &Path,
+    threads: usize,
+    cancel: &AtomicBool,
+    sink: &mut dyn FnMut(Entry),
+    progress: &mut dyn FnMut(Progress, &Path),
+) -> Result<Stats> {
     let md = std::fs::metadata(root).map_err(|e| Error::io(root, e))?;
     if !md.is_dir() {
         return Err(Error::io(root, std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a directory")));
@@ -97,24 +114,34 @@ pub fn read(
     let threads = threads.max(1);
     let next_id = AtomicU64::new(1);
     let denied = AtomicU64::new(0);
-    let queue = Mutex::new(Queue { jobs: VecDeque::from([Job { id: 0, path: sys::long_path(root) }]), busy: 0 });
+    let denied_paths = Mutex::new(Vec::new());
+    let long_root = sys::long_path(root);
+    let queue = Mutex::new(Queue { jobs: VecDeque::from([Job { id: 0, path: long_root.clone() }]), busy: 0 });
     let wake = Condvar::new();
-    let (tx, rx) = mpsc::channel::<Vec<Entry>>();
+    let (tx, rx) = mpsc::channel::<(PathBuf, Vec<Entry>)>();
 
     let mut stats = Stats::default();
     let mut totals = Progress { entries: 1, ..Progress::default() };
     sink(root_entry);
-    progress(totals);
+    progress(totals, Path::new(""));
     let mut last_report = Instant::now();
+    let rel = |p: &Path| p.strip_prefix(&long_root).map(Path::to_path_buf).unwrap_or_default();
 
     std::thread::scope(|s| {
         for _ in 0..threads {
             let tx = tx.clone();
-            let (queue, wake, next_id, denied) = (&queue, &wake, &next_id, &denied);
-            s.spawn(move || worker(queue, wake, next_id, denied, cluster, tx));
+            let shared = Shared {
+                queue: &queue,
+                wake: &wake,
+                next_id: &next_id,
+                denied: &denied,
+                denied_paths: &denied_paths,
+                cancel,
+            };
+            s.spawn(move || worker(shared, cluster, tx));
         }
         drop(tx); // the channel closes when the last worker is done
-        for batch in rx {
+        for (dir, batch) in rx {
             for e in batch {
                 if e.is_dir {
                     stats.dirs += 1;
@@ -126,14 +153,31 @@ pub fn read(
                 sink(e);
             }
             if last_report.elapsed() >= Duration::from_millis(100) {
-                progress(totals);
+                progress(totals, &rel(&dir));
                 last_report = Instant::now();
             }
         }
     });
-    progress(totals);
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Error::Cancelled);
+    }
+    progress(totals, Path::new(""));
     stats.denied = denied.load(Ordering::Relaxed);
+    let mut kept = denied_paths.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    kept.sort();
+    stats.denied_paths = kept.iter().map(|p| rel(p)).collect();
     Ok(stats)
+}
+
+/// What the walk threads share.
+#[derive(Clone, Copy)]
+struct Shared<'a> {
+    queue: &'a Mutex<Queue>,
+    wake: &'a Condvar,
+    next_id: &'a AtomicU64,
+    denied: &'a AtomicU64,
+    denied_paths: &'a Mutex<Vec<PathBuf>>,
+    cancel: &'a AtomicBool,
 }
 
 /// Walk threads for a drive: listing a folder mostly waits on the file system, so several per core;
@@ -176,19 +220,19 @@ pub fn round_up(bytes: u64, cluster: u64) -> u64 {
     }
 }
 
-fn worker(
-    queue: &Mutex<Queue>,
-    wake: &Condvar,
-    next_id: &AtomicU64,
-    denied: &AtomicU64,
-    cluster: u64,
-    tx: mpsc::Sender<Vec<Entry>>,
-) {
+fn worker(sh: Shared, cluster: u64, tx: mpsc::Sender<(PathBuf, Vec<Entry>)>) {
+    let Shared { queue, wake, next_id, denied, denied_paths, cancel } = sh;
     let mut scratch = sys::Scratch::new();
     loop {
         let job = {
             let mut q = queue.lock().unwrap();
             loop {
+                if cancel.load(Ordering::Relaxed) {
+                    // Drop what is queued; the others stop at their next folder.
+                    q.jobs.clear();
+                    wake.notify_all();
+                    return;
+                }
                 if let Some(j) = q.jobs.pop_front() {
                     q.busy += 1;
                     break j;
@@ -207,8 +251,12 @@ fn worker(
         }
         if listing.denied {
             denied.fetch_add(1, Ordering::Relaxed);
+            let mut kept = denied_paths.lock().unwrap();
+            if kept.len() < DENIED_KEPT {
+                kept.push(job.path.clone());
+            }
         }
-        let _ = tx.send(listing.entries); // the receiver only goes away if the sink panicked
+        let _ = tx.send((job.path, listing.entries)); // the receiver only goes away if the sink panicked
         let mut q = queue.lock().unwrap();
         q.busy -= 1;
         let added = !listing.subdirs.is_empty();
@@ -722,6 +770,7 @@ mod tests {
         let (tree, stats) = tree_of(t.path(), 2);
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(stats.denied, 1);
+        assert_eq!(stats.denied_paths, [PathBuf::from("locked")]);
         let l = tree.find("locked").unwrap();
         assert!(tree.node(l).is_dir);
         assert!(tree.children(l).is_empty());
@@ -778,6 +827,35 @@ mod tests {
         assert!(enters(rp, 0x9000_001A), "cloud-files placeholder folder");
         assert!(enters(dir, 0xA000_0003), "tag without the reparse attribute: ignored");
         assert!((8..=32).contains(&default_threads()));
+    }
+
+    #[test]
+    fn cancel_stops_the_walk() {
+        let t = TempDir::new("walk-cancel");
+        for i in 0..40 {
+            write(&t.path().join(format!("d{i}/s/f.dat")), 10);
+        }
+        let stop = AtomicBool::new(true);
+        let mut n = 0;
+        let r = read_with(t.path(), 4, &stop, &mut |_| n += 1, &mut |_, _| {});
+        assert!(matches!(r, Err(Error::Cancelled)));
+        assert!(n <= 1 + 40, "stopped before going deep: {n} entries");
+
+        // set from the progress callback (as the app's cancel would, from another thread)
+        let stop = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        let r = read_with(t.path(), 1, &stop, &mut |_| {}, &mut |_, at| {
+            seen.push(at.to_path_buf());
+            stop.store(true, Ordering::Relaxed);
+        });
+        assert!(matches!(r, Err(Error::Cancelled)));
+        assert_eq!(seen[0], PathBuf::new(), "the root first");
+
+        // not cancelled: the folder reported is relative to the root
+        let stop = AtomicBool::new(false);
+        let mut ats = Vec::new();
+        read_with(t.path(), 2, &stop, &mut |_| {}, &mut |_, at| ats.push(at.to_path_buf())).unwrap();
+        assert!(ats.iter().all(|a| a.is_relative()));
     }
 
     #[test]

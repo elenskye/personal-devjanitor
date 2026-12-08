@@ -22,7 +22,9 @@
 
 pub mod engine;
 pub mod helper;
+pub mod labels;
 pub mod mft;
+pub mod query;
 pub mod store;
 pub mod tree;
 pub mod walk;
@@ -30,7 +32,7 @@ pub mod walk;
 use serde::Serialize;
 
 /// Bump when the meaning of a stored scan changes (fields, size rules): stored scans are then dropped.
-pub const SCAN_VERSION: u32 = 2;
+pub const SCAN_VERSION: u32 = 3;
 
 /// How a drive was read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -47,6 +49,14 @@ impl Source {
         match self {
             Source::Mft => "mft",
             Source::Walk => "walk",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Source> {
+        match s {
+            "mft" => Some(Source::Mft),
+            "walk" => Some(Source::Walk),
+            _ => None,
         }
     }
 }

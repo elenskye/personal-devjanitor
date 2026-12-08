@@ -205,6 +205,7 @@ fn read_via_helper(letter: char) -> devjanitor_core::Result<(u64, u64, mft::Stat
     let (mut n, mut alloc) = (0u64, 0u64);
     let stats = client.scan(
         letter,
+        &std::sync::atomic::AtomicBool::new(false),
         &mut |e| {
             n += 1;
             alloc += e.alloc;

@@ -1,5 +1,8 @@
 //! `scan.db`: the latest scan of each drive, so the app shows it again after a restart without
 //! rescanning. Derived data: a wrong `SCAN_VERSION` or a corrupt file means delete and start empty.
+//!
+//! Items recycled after the scan are not rewritten into the node rows: `removed` lists the detached
+//! subtree roots (in-memory ids = stored ids), and [`Store::load`] applies them with `Tree::remove`.
 
 use super::tree::{Node, Tree};
 use super::{Source, SCAN_VERSION};
@@ -26,6 +29,23 @@ pub struct ScanMeta {
     pub nodes: u64,
     /// MFT scans: clusters in use per the volume's $Bitmap, in bytes (`mft::Stats::used_bytes`).
     pub used_bytes: Option<u64>,
+    /// The MFT was planned but the walk ran: why (an error code).
+    pub fallback: Option<String>,
+    /// Walk: folders that could not be listed, and the first few of them (full paths).
+    pub denied_count: u64,
+    pub denied: Vec<String>,
+}
+
+/// A stored scan, listed without loading its tree (`scan_list`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredScan {
+    pub drive_id: String,
+    pub source: super::Source,
+    pub finished_at: i64,
+    pub took_ms: u64,
+    /// Nodes still in the tree (recycled ones subtracted).
+    pub nodes: u64,
 }
 
 // Sizes and FILETIMEs fit i64 (a FILETIME reaches i64::MAX in the year 30828), so `as i64` is lossless.
@@ -37,8 +57,17 @@ CREATE TABLE scans (
     took_ms     INTEGER NOT NULL,
     volume_used INTEGER,
     nodes       INTEGER NOT NULL,
-    used_bytes  INTEGER
+    used_bytes  INTEGER,
+    fallback    TEXT,
+    denied_n    INTEGER NOT NULL,
+    denied      TEXT NOT NULL
 );
+CREATE TABLE removed (
+    drive TEXT NOT NULL,
+    id    INTEGER NOT NULL,
+    nodes INTEGER NOT NULL,
+    PRIMARY KEY (drive, id)
+) WITHOUT ROWID;
 CREATE TABLE nodes (
     drive    TEXT NOT NULL,
     id       INTEGER NOT NULL,
@@ -80,6 +109,7 @@ impl Store {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM nodes WHERE drive = ?1", [&meta.drive])?;
         tx.execute("DELETE FROM scans WHERE drive = ?1", [&meta.drive])?;
+        tx.execute("DELETE FROM removed WHERE drive = ?1", [&meta.drive])?;
         {
             let mut ins = tx.prepare_cached("INSERT INTO nodes VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")?;
             for id in tree.ids() {
@@ -101,7 +131,7 @@ impl Store {
             }
         }
         tx.execute(
-            "INSERT INTO scans VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            "INSERT INTO scans VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![
                 meta.drive,
                 meta.source.as_str(),
@@ -109,39 +139,80 @@ impl Store {
                 meta.took_ms as i64,
                 tree.volume_used.map(|v| v as i64),
                 tree.len() as i64,
-                meta.used_bytes.map(|v| v as i64)
+                meta.used_bytes.map(|v| v as i64),
+                meta.fallback,
+                meta.denied_count as i64,
+                serde_json::to_string(&meta.denied)?,
             ],
         )?;
+        // A tree saved after removals (not the usual order, but possible) keeps them.
+        let mut ins = tx.prepare_cached("INSERT INTO removed VALUES (?1,?2,?3)")?;
+        for (id, nodes) in tree.removed_roots() {
+            ins.execute(params![meta.drive, id, nodes as i64])?;
+        }
+        drop(ins);
         tx.commit()?;
         Ok(())
+    }
+
+    /// Records that node `id` (`nodes` nodes with its subtree) of the scan of `drive` that finished at
+    /// `finished_at` was removed. A newer scan of the drive in the meantime: nothing to do (`false`).
+    pub fn mark_removed(&mut self, drive: &str, finished_at: i64, id: u32, nodes: u64) -> Result<bool> {
+        let n = self.conn.execute(
+            "INSERT OR REPLACE INTO removed SELECT ?1, ?3, ?4 WHERE EXISTS
+             (SELECT 1 FROM scans WHERE drive = ?1 AND finished_at = ?2)",
+            params![drive, finished_at, id, nodes as i64],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// Every stored scan, without loading trees.
+    pub fn list(&self) -> Result<Vec<StoredScan>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT s.drive, s.source, s.finished_at, s.took_ms,
+                    s.nodes - coalesce((SELECT sum(r.nodes) FROM removed r WHERE r.drive = s.drive), 0)
+             FROM scans s ORDER BY s.drive",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (drive_id, source, finished_at, took_ms, nodes) = row?;
+            let Some(source) = Source::parse(&source) else { continue };
+            out.push(StoredScan { drive_id, source, finished_at, took_ms: took_ms as u64, nodes: nodes.max(0) as u64 });
+        }
+        Ok(out)
     }
 
     /// The stored scan of `drive`, `None` if there is none or its rows don't add up to a tree.
     pub fn load(&self, drive: &str) -> Result<Option<(ScanMeta, Tree)>> {
         let row = self.conn.query_row(
-            "SELECT source, finished_at, took_ms, volume_used, nodes, used_bytes FROM scans WHERE drive = ?1",
+            "SELECT source, finished_at, took_ms, volume_used, nodes, used_bytes, fallback, denied_n, denied
+             FROM scans WHERE drive = ?1",
             [drive],
             |r| {
                 Ok((
-                    r.get::<_, String>(0)?,
-                    r.get(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, Option<i64>>(3)?,
-                    r.get::<_, i64>(4)?,
-                    r.get::<_, Option<i64>>(5)?,
+                    (r.get::<_, String>(0)?, r.get(1)?, r.get::<_, i64>(2)?),
+                    (r.get::<_, Option<i64>>(3)?, r.get::<_, i64>(4)?, r.get::<_, Option<i64>>(5)?),
+                    (r.get::<_, Option<String>>(6)?, r.get::<_, i64>(7)?, r.get::<_, String>(8)?),
                 ))
             },
         );
-        let (source, finished_at, took_ms, volume_used, count, used_bytes) = match row {
+        let ((source, finished_at, took_ms), (volume_used, count, used_bytes), (fallback, denied_n, denied)) = match row
+        {
             Ok(r) => r,
             Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
             Err(e) => return Err(e.into()),
         };
-        let source = match source.as_str() {
-            "mft" => Source::Mft,
-            "walk" => Source::Walk,
-            _ => return Ok(None),
-        };
+        let Some(source) = Source::parse(&source) else { return Ok(None) };
+        let Ok(denied) = serde_json::from_str::<Vec<String>>(&denied) else { return Ok(None) };
         let count = usize::try_from(count).unwrap_or(0);
 
         let mut nodes: Vec<Node> = Vec::with_capacity(count);
@@ -177,16 +248,24 @@ impl Store {
         if nodes.len() != count {
             return Ok(None);
         }
-        let Some(tree) = Tree::from_parts(source, volume_used.map(|v| v as u64), nodes, names, spans) else {
+        let Some(mut tree) = Tree::from_parts(source, volume_used.map(|v| v as u64), nodes, names, spans) else {
             return Ok(None);
         };
+        let mut stmt = self.conn.prepare_cached("SELECT id FROM removed WHERE drive = ?1 ORDER BY id")?;
+        let removed = stmt.query_map([drive], |r| r.get::<_, u32>(0))?.collect::<rusqlite::Result<Vec<u32>>>()?;
+        for id in removed {
+            tree.remove(id); // an id below one removed earlier is gone already: nothing to do
+        }
         let meta = ScanMeta {
             drive: drive.to_string(),
             source,
             finished_at,
             took_ms: took_ms as u64,
-            nodes: count as u64,
+            nodes: tree.live_len() as u64,
             used_bytes: used_bytes.map(|v| v as u64),
+            fallback,
+            denied_count: denied_n as u64,
+            denied,
         };
         Ok(Some((meta, tree)))
     }
@@ -219,6 +298,7 @@ fn try_open(path: &Path) -> Result<Connection> {
             // Cheap structural check: the tables must be there and readable.
             conn.query_row("SELECT count(*) FROM scans", [], |r| r.get::<_, i64>(0))?;
             conn.query_row("SELECT count(*) FROM nodes WHERE 0", [], |r| r.get::<_, i64>(0))?;
+            conn.query_row("SELECT count(*) FROM removed WHERE 0", [], |r| r.get::<_, i64>(0))?;
         }
         _ => return Err(Error::Refused(format!("scan.db version {version}, want {SCAN_VERSION}"))),
     }
@@ -281,6 +361,9 @@ mod tests {
             took_ms: 1234,
             nodes: 0,
             used_bytes: Some(1 << 40),
+            fallback: Some("uacDenied".into()),
+            denied_count: 3,
+            denied: vec![r"C:\System Volume Information".into(), "C:\\名".into()],
         }
     }
 
@@ -380,6 +463,41 @@ mod tests {
         assert_same(&s.load("D:").unwrap().unwrap().1, &d);
         let rows: i64 = s.conn.query_row("SELECT count(*) FROM nodes", [], |r| r.get(0)).unwrap();
         assert_eq!(rows as usize, 2 + d.len());
+    }
+
+    #[test]
+    fn removals_survive_a_reload_and_a_new_scan_clears_them() {
+        let t = TempDir::new("store-rm");
+        let path = t.path().join("scan.db");
+        let mut tree = sample("b.txt");
+        let m = meta("C:");
+        let mut s = Store::open(&path).unwrap();
+        s.save(&m, &tree).unwrap();
+        let me = tree.find(r"Users\me ünï 名").unwrap();
+        let r = tree.remove(me).unwrap();
+        assert!(s.mark_removed("C:", m.finished_at, me, r.nodes).unwrap());
+        assert!(!s.mark_removed("C:", m.finished_at + 1, me, r.nodes).unwrap(), "another scan");
+        assert!(!s.mark_removed("D:", m.finished_at, me, r.nodes).unwrap(), "no such drive");
+
+        let (m2, back) = Store::open(&path).unwrap().load("C:").unwrap().unwrap();
+        assert_eq!(m2.nodes, tree.live_len() as u64);
+        assert!(!back.is_live(me) && back.find(r"Users\me ünï 名").is_none());
+        assert_eq!(back.root_alloc(), tree.root_alloc());
+        assert_eq!(back.children(0), tree.children(0));
+        let list = s.list().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].drive_id.as_str(), list[0].nodes), ("C:", tree.live_len() as u64));
+        assert_eq!((list[0].source, list[0].finished_at, list[0].took_ms), (Source::Mft, m.finished_at, 1234));
+
+        // a fresh scan replaces the removals with its own (none)
+        s.save(&ScanMeta { finished_at: 9, ..meta("C:") }, &sample("b.txt")).unwrap();
+        let (_, fresh) = s.load("C:").unwrap().unwrap();
+        assert!(fresh.find(r"Users\me ünï 名").is_some());
+        // saving a tree that already has removals keeps them
+        s.save(&m, &tree).unwrap();
+        let (_, again) = s.load("C:").unwrap().unwrap();
+        assert!(again.find(r"Users\me ünï 名").is_none());
+        assert_eq!(again.live_len(), tree.live_len());
     }
 
     #[test]

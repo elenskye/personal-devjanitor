@@ -1,24 +1,29 @@
 //! The one entry point the app calls to scan a drive: picks the reader, falls back when the fast one
-//! can't be used, builds the tree; plus the scan's summary / child rows as the page receives them and
-//! saving / loading through `scan.db`.
+//! can't be used, builds the tree; plus the scan's summary as the page receives it and saving /
+//! loading through `scan.db`. (What the page asks of a finished tree: `query`.)
 //!
 //! ```text
-//! sandbox mode           → walk of the sandbox drive root (never the real disk)
+//! sandbox mode           → walk of the sandbox drive root (never the real disk); sizes × the manifest's scale
 //! real, NTFS fixed drive → MFT: in-process when already elevated, else through the helper (UAC once)
 //!                          any failure (UAC refused, helper died, volume won't parse) → walk, `fallback` says why
 //! real, anything else    → walk of `X:\`
 //! ```
+//!
+//! Cancel: the caller's flag. The walk stops between folders; the MFT read through the helper is told
+//! to stop and the helper stays connected. Either way the scan ends with [`Error::Cancelled`].
 
 use super::helper::{self, HelperClient};
-use super::store::{ScanMeta, Store};
-use super::tree::{NodeId, Tree};
+use super::store::{ScanMeta, Store, StoredScan};
+use super::tree::Tree;
 use super::{mft, walk, Entry, Progress, Source};
 use crate::drives::Drive;
 use crate::error::{Error, Result};
 use crate::mode::Mode;
 use crate::paths::Paths;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 /// What to scan.
@@ -28,8 +33,10 @@ pub struct ScanRequest {
     pub mode: Mode,
     /// The fake drive's root (`Paths::sandbox_drive_root`); required in sandbox mode, ignored otherwise.
     pub sandbox_root: Option<PathBuf>,
-    /// The volume's used bytes, for the gap (`None` in sandbox mode: the fake drive's numbers are logical).
+    /// The volume's used bytes, for the gap (sandbox mode: taken from the fake drive's manifest).
     pub volume_used: Option<u64>,
+    /// The app window (HWND) the UAC prompt for the helper belongs to.
+    pub owner_window: Option<isize>,
 }
 
 /// The reader [`choose_source`] picked.
@@ -43,18 +50,30 @@ pub enum Plan {
     },
 }
 
+/// What a scan is doing (`scan://progress` `phase`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    /// Reading the drive.
+    Read,
+    /// Building the tree (no counts move).
+    Build,
+}
+
+/// One progress report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tick {
+    pub phase: Phase,
+    pub progress: Progress,
+    /// Walk: a folder being listed (full path, `C:\Users`); `None` for the MFT and the build.
+    pub at: Option<String>,
+}
+
 pub struct ScanOutcome {
     pub tree: Tree,
-    /// The reader that produced `tree` (after any fallback).
-    pub source: Source,
-    pub took_ms: u64,
+    /// What `scan.db` keeps besides the nodes, and the summary's source.
+    pub meta: ScanMeta,
     pub entries: u64,
-    /// Walk: folders that could not be listed.
-    pub denied: u64,
-    /// The MFT was planned but not used: the failure's [`Error::code`] (`uacDenied`, `helper`, `ntfs`…).
-    pub fallback: Option<&'static str>,
-    /// MFT scans: clusters in use per the volume's $Bitmap, in bytes ([`mft::Stats::used_bytes`]).
-    pub used_bytes: Option<u64>,
 }
 
 /// `C:` / `c` / `C:\` → `'C'`.
@@ -87,57 +106,137 @@ fn drive_root(letter: char) -> PathBuf {
     PathBuf::from(format!("{letter}:\\"))
 }
 
+/// `C` + `Users\me` → `C:\Users\me`; `C` + `` → `C:\`.
+pub fn full_path(letter: char, rel: &str) -> String {
+    format!("{letter}:\\{rel}")
+}
+
+/// A path relative to a walk root as a drive path's tail, `\`-separated on every OS.
+fn rel_str(rel: &Path) -> String {
+    rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("\\")
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
 /// Scans one drive. `helper` is the app's helper connection: started here on first need, kept for
-/// later scans, dropped when it broke.
+/// later scans, dropped when it broke. `cancel` stops it ([`Error::Cancelled`]).
 pub fn scan_drive(
     req: &ScanRequest,
     helper: &mut Option<HelperClient>,
-    progress: &mut dyn FnMut(Progress),
+    cancel: &AtomicBool,
+    tick: &mut dyn FnMut(Tick),
 ) -> Result<ScanOutcome> {
     let started = Instant::now();
+    let letter = drive_letter(&req.drive.letter)?;
     let plan = choose_source(req, helper::is_elevated())?;
+    let mut volume_used = req.volume_used;
+    let mut read_tick = |p: Progress, at: Option<String>| tick(Tick { phase: Phase::Read, progress: p, at });
     let (source, root, entries, denied, fallback, used_bytes) = match plan {
         Plan::Walk(root) => {
-            let (entries, denied) = walk_entries(&root, progress)?;
+            // Sandbox: the fake drive's files are its logical sizes scaled down; scale them back up.
+            let scale = match req.mode {
+                Mode::Sandbox => {
+                    let m = crate::sandbox::load_manifest(&root)?
+                        .ok_or_else(|| Error::Refused(format!("sandbox drive not built: {}", root.display())))?;
+                    volume_used = Some(m.used_bytes);
+                    Some(m.scale)
+                }
+                Mode::Real => None,
+            };
+            let (entries, denied) = walk_entries(&root, letter, scale, cancel, &mut read_tick)?;
             (Source::Walk, 0, entries, denied, None, None)
         }
-        Plan::Mft { letter, in_process } => match mft_entries(letter, in_process, helper, progress) {
-            Ok((entries, stats)) => (Source::Mft, mft::ROOT, entries, 0, None, stats.used_bytes),
-            Err(e) => {
-                let (entries, denied) = walk_entries(&drive_root(letter), progress)?;
-                (Source::Walk, 0, entries, denied, Some(e.code()), None)
+        Plan::Mft { letter, in_process } => {
+            match mft_entries(letter, in_process, helper, req.owner_window, cancel, &mut read_tick) {
+                Ok((entries, stats)) => (Source::Mft, mft::ROOT, entries, (0, Vec::new()), None, stats.used_bytes),
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
+                Err(e) => {
+                    let (entries, denied) = walk_entries(&drive_root(letter), letter, None, cancel, &mut read_tick)?;
+                    (Source::Walk, 0, entries, denied, Some(e.code().to_string()), None)
+                }
             }
-        },
+        }
     };
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Error::Cancelled);
+    }
     let n = entries.len() as u64;
-    let tree = Tree::build(source, root, entries, req.volume_used);
-    let took_ms = started.elapsed().as_millis() as u64;
-    Ok(ScanOutcome { tree, source, took_ms, entries: n, denied, fallback, used_bytes })
+    tick(Tick { phase: Phase::Build, progress: Progress { entries: n, ..Progress::default() }, at: None });
+    let tree = Tree::build(source, root, entries, volume_used);
+    let meta = ScanMeta {
+        drive: req.drive.id.clone(),
+        source,
+        finished_at: now_ms(),
+        took_ms: started.elapsed().as_millis() as u64,
+        nodes: tree.live_len() as u64,
+        used_bytes,
+        fallback,
+        denied_count: denied.0,
+        denied: denied.1,
+    };
+    Ok(ScanOutcome { tree, meta, entries: n })
 }
 
-fn walk_entries(root: &std::path::Path, progress: &mut dyn FnMut(Progress)) -> Result<(Vec<Entry>, u64)> {
+/// (count, first few full paths) of the folders the walk could not list.
+type Denied = (u64, Vec<String>);
+
+fn walk_entries(
+    root: &Path,
+    letter: char,
+    scale: Option<u64>,
+    cancel: &AtomicBool,
+    tick: &mut dyn FnMut(Progress, Option<String>),
+) -> Result<(Vec<Entry>, Denied)> {
     let mut entries = Vec::new();
-    let stats = walk::read(root, walk::default_threads(), &mut |e| entries.push(e), progress)?;
-    Ok((entries, stats.denied))
+    let logical = Cell::new(0u64);
+    let stats = walk::read_with(
+        root,
+        walk::default_threads(),
+        cancel,
+        &mut |mut e| {
+            if let Some(scale) = scale {
+                e.len = e.len.saturating_mul(scale);
+                e.alloc = e.len; // cluster rounding would blow a 1 KiB stand-in up to 4 GiB
+                logical.set(logical.get() + e.alloc);
+            }
+            entries.push(e);
+        },
+        &mut |mut p, at| {
+            if scale.is_some() {
+                p.bytes = logical.get();
+            }
+            tick(p, Some(full_path(letter, &rel_str(at))));
+        },
+    )?;
+    let denied = stats.denied_paths.iter().map(|p| full_path(letter, &rel_str(p))).collect();
+    Ok((entries, (stats.denied, denied)))
 }
 
 fn mft_entries(
     letter: char,
     in_process: bool,
     helper: &mut Option<HelperClient>,
-    progress: &mut dyn FnMut(Progress),
+    owner: Option<isize>,
+    cancel: &AtomicBool,
+    tick: &mut dyn FnMut(Progress, Option<String>),
 ) -> Result<(Vec<Entry>, mft::Stats)> {
     let mut entries = Vec::new();
+    let mut progress = |p| tick(p, None);
     if in_process {
-        let stats = read_mft_here(letter, &mut |e| entries.push(e), progress)?;
-        return Ok((entries, stats));
+        let r = read_mft_here(letter, cancel, &mut |e| entries.push(e), &mut progress);
+        return match r {
+            Err(_) if cancel.load(Ordering::Relaxed) => Err(Error::Cancelled),
+            r => r.map(|stats| (entries, stats)),
+        };
     }
     if helper.as_ref().is_none_or(HelperClient::is_broken) {
         *helper = None; // a broken one goes first (its drop reaps the old process)
-        *helper = Some(HelperClient::start()?);
+        *helper = Some(HelperClient::start(owner)?);
     }
     let Some(client) = helper.as_mut() else { unreachable!("set above") };
-    let r = client.scan(letter, &mut |e| entries.push(e), progress);
+    let r = client.scan(letter, cancel, &mut |e| entries.push(e), &mut progress);
     if client.is_broken() {
         *helper = None;
     }
@@ -145,14 +244,24 @@ fn mft_entries(
 }
 
 #[cfg(windows)]
-fn read_mft_here(letter: char, sink: &mut dyn FnMut(Entry), progress: &mut dyn FnMut(Progress)) -> Result<mft::Stats> {
-    let mut vol = mft::volume::open(letter)?;
+fn read_mft_here(
+    letter: char,
+    cancel: &AtomicBool,
+    sink: &mut dyn FnMut(Entry),
+    progress: &mut dyn FnMut(Progress),
+) -> Result<mft::Stats> {
+    let mut vol = helper::Cancelable { inner: mft::volume::open(letter)?, cancel };
     mft::read(&mut vol, sink, progress)
 }
 
 #[cfg(not(windows))]
-fn read_mft_here(letter: char, sink: &mut dyn FnMut(Entry), progress: &mut dyn FnMut(Progress)) -> Result<mft::Stats> {
-    let _ = (sink, progress);
+fn read_mft_here(
+    letter: char,
+    cancel: &AtomicBool,
+    sink: &mut dyn FnMut(Entry),
+    progress: &mut dyn FnMut(Progress),
+) -> Result<mft::Stats> {
+    let _ = (sink, progress, cancel);
     Err(Error::Ntfs(format!("{letter}: live volumes are read on Windows only")))
 }
 
@@ -165,6 +274,9 @@ pub struct ScanSummary {
     pub drive_id: String,
     pub source: Source,
     pub took_ms: u64,
+    /// Unix ms when the scan finished.
+    pub finished_at: i64,
+    /// Nodes in the tree (recycled ones no longer).
     pub nodes: u64,
     pub files: u64,
     pub dirs: u64,
@@ -177,92 +289,36 @@ pub struct ScanSummary {
     /// Used bytes the tree can't account for: the $Bitmap's in-use bytes − root allocated (MFT), else
     /// `volume_used` − root allocated.
     pub gap_bytes: u64,
-    /// See [`ScanOutcome::fallback`]; `None` for a scan loaded from `scan.db`.
+    /// The MFT was planned but the walk ran: why (an [`Error::code`]).
     pub fallback: Option<String>,
+    /// Walk: folders that could not be listed, and the first few (full paths).
+    pub denied_count: u64,
+    pub denied: Vec<String>,
 }
 
 impl ScanSummary {
-    /// `used_bytes`: [`ScanOutcome::used_bytes`] / [`ScanMeta::used_bytes`].
-    pub fn new(
-        drive_id: &str,
-        took_ms: u64,
-        tree: &Tree,
-        used_bytes: Option<u64>,
-        fallback: Option<&str>,
-    ) -> ScanSummary {
+    pub fn new(meta: &ScanMeta, tree: &Tree) -> ScanSummary {
         let root = tree.node(0);
         ScanSummary {
-            drive_id: drive_id.to_owned(),
+            drive_id: meta.drive.clone(),
             source: tree.source,
-            took_ms,
-            nodes: tree.len() as u64,
+            took_ms: meta.took_ms,
+            finished_at: meta.finished_at,
+            nodes: tree.live_len() as u64,
             files: root.files,
             dirs: root.dirs,
             alloc_bytes: root.alloc,
             volume_used: tree.volume_used,
-            reserved_bytes: tree.volume_used.zip(used_bytes).map(|(v, u)| v.saturating_sub(u)),
-            gap_bytes: used_bytes.map_or_else(|| tree.gap_bytes(), |u| u.saturating_sub(root.alloc)),
-            fallback: fallback.map(str::to_owned),
+            reserved_bytes: tree.volume_used.zip(meta.used_bytes).map(|(v, u)| v.saturating_sub(u)),
+            gap_bytes: meta.used_bytes.map_or_else(|| tree.gap_bytes(), |u| u.saturating_sub(root.alloc)),
+            fallback: meta.fallback.clone(),
+            denied_count: meta.denied_count,
+            denied: meta.denied.clone(),
         }
     }
 }
 
-/// One row of a folder's listing (`scan_children`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChildRow {
-    pub id: NodeId,
-    pub name: String,
-    pub is_dir: bool,
-    pub len: u64,
-    pub alloc: u64,
-    pub files: u64,
-    pub dirs: u64,
-    pub modified: u64,
-    pub link_dup: bool,
-}
-
-/// The first `limit` children of `node`, largest first.
-pub fn children(tree: &Tree, node: NodeId, limit: usize) -> Result<Vec<ChildRow>> {
-    if node as usize >= tree.len() {
-        return Err(Error::Refused(format!("no node {node}")));
-    }
-    Ok(tree
-        .children(node)
-        .iter()
-        .take(limit)
-        .map(|&id| {
-            let n = tree.node(id);
-            ChildRow {
-                id,
-                name: tree.name(id).to_owned(),
-                is_dir: n.is_dir,
-                len: n.len,
-                alloc: n.alloc,
-                files: n.files,
-                dirs: n.dirs,
-                modified: n.modified,
-                link_dup: n.link_dup,
-            }
-        })
-        .collect())
-}
-
 // ---- scan.db ----
-
-/// What `scan.db` stores about `outcome` besides its nodes.
-pub fn meta(drive_id: &str, outcome: &ScanOutcome) -> ScanMeta {
-    let finished_at =
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
-    ScanMeta {
-        drive: drive_id.to_owned(),
-        source: outcome.source,
-        finished_at,
-        took_ms: outcome.took_ms,
-        nodes: outcome.tree.len() as u64,
-        used_bytes: outcome.used_bytes,
-    }
-}
 
 /// Replaces the drive's stored scan (`<data>\scan.db`).
 pub fn save(paths: &Paths, meta: &ScanMeta, tree: &Tree) -> Result<()> {
@@ -278,13 +334,27 @@ pub fn load(paths: &Paths, drive_id: &str) -> Result<Option<(ScanMeta, Tree)>> {
     Store::open(&file)?.load(drive_id)
 }
 
+/// Every stored scan (no trees loaded).
+pub fn list(paths: &Paths) -> Result<Vec<StoredScan>> {
+    let file = paths.scan_db_file();
+    if !file.exists() {
+        return Ok(Vec::new());
+    }
+    Store::open(&file)?.list()
+}
+
+/// Records a removed node of the stored scan `meta` (see [`Store::mark_removed`]).
+pub fn mark_removed(paths: &Paths, meta: &ScanMeta, id: u32, nodes: u64) -> Result<bool> {
+    Store::open(&paths.scan_db_file())?.mark_removed(&meta.drive, meta.finished_at, id, nodes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::drives;
 
     fn req(mode: Mode, drive: Drive, sandbox_root: Option<PathBuf>) -> ScanRequest {
-        ScanRequest { drive, mode, sandbox_root, volume_used: None }
+        ScanRequest { drive, mode, sandbox_root, volume_used: None, owner_window: None }
     }
 
     fn real_drive(letter: &str, fast: bool) -> Drive {
@@ -348,6 +418,9 @@ mod tests {
         for bad in ["", ":", "1:", "CD:", "C:\\Windows", "中:"] {
             assert!(drive_letter(bad).is_err(), "{bad}");
         }
+        assert_eq!(full_path('C', ""), "C:\\");
+        assert_eq!(full_path('D', r"Users\me"), r"D:\Users\me");
+        assert_eq!(rel_str(&Path::new("a").join("b")), r"a\b");
     }
 
     #[test]
@@ -355,42 +428,69 @@ mod tests {
         // (on Windows the in-process read needs admin and a real volume: covered by scancheck on CI)
         #[cfg(not(windows))]
         {
-            let e = read_mft_here('C', &mut |_| {}, &mut |_| {}).unwrap_err();
+            let no = AtomicBool::new(false);
+            let e = read_mft_here('C', &no, &mut |_| {}, &mut |_| {}).unwrap_err();
             assert_eq!(e.code(), "ntfs");
             let mut helper = None;
-            let e = mft_entries('C', false, &mut helper, &mut |_| {}).unwrap_err();
+            let e = mft_entries('C', false, &mut helper, None, &no, &mut |_, _| {}).unwrap_err();
             assert_eq!(e.code(), "helper");
             assert!(helper.is_none());
         }
     }
 
-    /// The whole sandbox path: fake drive → walk → tree → summary / rows → scan.db and back.
+    fn sandbox_drive(t: &crate::testutil::TempDir, letter: &str) -> (Paths, ScanRequest, crate::sandbox::Manifest) {
+        let paths = Paths::at(t.path(), Mode::Sandbox);
+        paths.ensure().unwrap();
+        let root = paths.sandbox_drive_root(letter).unwrap();
+        let manifest = crate::sandbox::materialise(&paths, &root, crate::sandbox::DEFAULT_SCALE).unwrap();
+        let drive = drives::sandbox().into_iter().find(|d| d.letter.starts_with(letter)).unwrap();
+        (paths, req(Mode::Sandbox, drive, Some(root)), manifest)
+    }
+
+    /// The whole sandbox path: fake drive → walk → tree (logical sizes) → summary → scan.db and back.
     #[test]
     fn sandbox_scan_end_to_end() {
         let t = crate::testutil::TempDir::new("engine-e2e");
-        let paths = Paths::at(t.path(), Mode::Sandbox);
-        paths.ensure().unwrap();
-        let root = paths.sandbox_drive_root("C").unwrap();
-        let manifest = crate::sandbox::materialise(&paths, &root, crate::sandbox::DEFAULT_SCALE).unwrap();
-        let c = drives::sandbox().remove(0);
-        let req = ScanRequest { drive: c.clone(), mode: Mode::Sandbox, sandbox_root: Some(root), volume_used: None };
+        let (paths, req, manifest) = sandbox_drive(&t, "C");
         let mut helper = None;
-        let mut ticks = 0;
-        let out = scan_drive(&req, &mut helper, &mut |_| ticks += 1).unwrap();
+        let mut ticks = Vec::new();
+        let out = scan_drive(&req, &mut helper, &AtomicBool::new(false), &mut |k| ticks.push(k)).unwrap();
         assert!(helper.is_none(), "no helper in sandbox mode");
-        assert_eq!((out.source, out.fallback, out.denied), (Source::Walk, None, 0));
+        assert_eq!((out.meta.source, out.meta.fallback.as_deref(), out.meta.denied_count), (Source::Walk, None, 0));
         let on_disk = |k: crate::sandbox::spec::Kind| manifest.entries.iter().filter(|e| e.kind == k).count() as u64;
         let (files, dirs) = (on_disk(crate::sandbox::spec::Kind::File), on_disk(crate::sandbox::spec::Kind::Dir));
         assert_eq!(out.entries, files + dirs + 1, "every file and folder plus the root");
 
-        let s = ScanSummary::new(&c.id, out.took_ms, &out.tree, out.used_bytes, out.fallback);
+        // progress: reads with folders as drive paths, then one build
+        let builds: Vec<&Tick> = ticks.iter().filter(|k| k.phase == Phase::Build).collect();
+        assert_eq!(builds.len(), 1);
+        assert_eq!(ticks.last().unwrap().phase, Phase::Build);
+        assert!(ticks.iter().filter(|k| k.phase == Phase::Read).all(|k| k.at.as_deref().unwrap().starts_with("C:\\")));
+        assert_eq!(ticks[0].at.as_deref(), Some("C:\\"));
+
+        // sizes are the design's: logical, within rounding of the scaled-down files
+        let s = ScanSummary::new(&out.meta, &out.tree);
         assert_eq!((s.files, s.dirs, s.nodes), (files, dirs, out.entries));
-        assert_eq!((s.volume_used, s.reserved_bytes, s.gap_bytes, s.fallback.as_deref()), (None, None, 0, None));
+        assert_eq!(s.volume_used, Some(manifest.used_bytes));
+        let half = files * crate::sandbox::DEFAULT_SCALE / 2;
+        assert!(s.alloc_bytes.abs_diff(manifest.used_bytes) <= half, "{} vs {}", s.alloc_bytes, manifest.used_bytes);
+        assert!(s.gap_bytes <= half);
+        let iso = out.tree.find(r"Users\me\Downloads\ubuntu-26.04-desktop-amd64.iso").unwrap();
+        let logical = manifest.entry(r"Users\me\Downloads\ubuntu-26.04-desktop-amd64.iso").unwrap().logical_bytes;
+        let n = out.tree.node(iso);
+        assert_eq!(n.alloc, n.len);
+        assert!(n.len.abs_diff(logical) <= crate::sandbox::DEFAULT_SCALE / 2);
+        assert_eq!(
+            out.tree.node(out.tree.find("Users").unwrap()).alloc,
+            out.tree.node(out.tree.find("Users").unwrap()).len
+        );
+
         let v = serde_json::to_value(&s).unwrap();
         for k in [
             "driveId",
             "source",
             "tookMs",
+            "finishedAt",
             "nodes",
             "files",
             "dirs",
@@ -398,25 +498,68 @@ mod tests {
             "volumeUsed",
             "reservedBytes",
             "gapBytes",
+            "fallback",
+            "deniedCount",
+            "denied",
         ] {
             assert!(v.get(k).is_some(), "missing {k}");
         }
         assert_eq!(v["source"], "walk");
+        assert_eq!(v.as_object().unwrap().len(), 14, "no extra fields");
+        let tick = serde_json::to_value(Phase::Build).unwrap();
+        assert_eq!(tick, "build");
 
-        let rows = children(&out.tree, 0, 3).unwrap();
-        assert!(!rows.is_empty() && rows.len() <= 3);
-        assert!(rows.windows(2).all(|w| w[0].alloc >= w[1].alloc), "largest first");
-        let v = serde_json::to_value(&rows[0]).unwrap();
-        for k in ["id", "name", "isDir", "len", "alloc", "files", "dirs", "modified", "linkDup"] {
-            assert!(v.get(k).is_some(), "missing {k}");
+        assert!(load(&paths, &req.drive.id).unwrap().is_none(), "nothing stored yet");
+        assert!(list(&paths).unwrap().is_empty());
+        save(&paths, &out.meta, &out.tree).unwrap();
+        let (m, back) = load(&paths, &req.drive.id).unwrap().unwrap();
+        assert_eq!((m.drive.as_str(), m.source, m.nodes), (req.drive.id.as_str(), Source::Walk, out.entries));
+        assert_eq!(ScanSummary::new(&m, &back), s);
+        let stored = list(&paths).unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!((stored[0].nodes, stored[0].finished_at), (out.entries, out.meta.finished_at));
+
+        // a removal is recorded and comes back after a reload
+        let mut tree = back;
+        let dl = tree.find(r"Users\me\Downloads").unwrap();
+        let r = tree.remove(dl).unwrap();
+        assert!(mark_removed(&paths, &m, dl, r.nodes).unwrap());
+        let (m2, again) = load(&paths, &req.drive.id).unwrap().unwrap();
+        assert_eq!(ScanSummary::new(&m2, &again), ScanSummary::new(&m, &tree));
+        assert_eq!(list(&paths).unwrap()[0].nodes, tree.live_len() as u64);
+    }
+
+    #[test]
+    fn every_sandbox_drive_scans() {
+        let t = crate::testutil::TempDir::new("engine-de");
+        for letter in ["D", "E"] {
+            let (_, req, manifest) = sandbox_drive(&t, letter);
+            let out = scan_drive(&req, &mut None, &AtomicBool::new(false), &mut |_| {}).unwrap();
+            let s = ScanSummary::new(&out.meta, &out.tree);
+            assert_eq!(s.volume_used, Some(req.drive.used_bytes), "{letter}");
+            assert_eq!(manifest.used_bytes, req.drive.used_bytes);
+            assert!(s.gap_bytes < s.volume_used.unwrap() / 1000, "{letter}: gap {}", s.gap_bytes);
+            assert!(out.tree.children(0).len() >= 3);
         }
-        assert!(children(&out.tree, out.tree.len() as NodeId, 10).is_err());
+    }
 
-        assert!(load(&paths, &c.id).unwrap().is_none(), "nothing stored yet");
-        save(&paths, &meta(&c.id, &out), &out.tree).unwrap();
-        let (m, back) = load(&paths, &c.id).unwrap().unwrap();
-        assert_eq!((m.drive.as_str(), m.source, m.nodes), (c.id.as_str(), Source::Walk, out.entries));
-        assert_eq!(ScanSummary::new(&c.id, m.took_ms, &back, m.used_bytes, None), s);
+    #[test]
+    fn cancel_ends_the_scan() {
+        let t = crate::testutil::TempDir::new("engine-cancel");
+        let (_, req, _) = sandbox_drive(&t, "C");
+        let stop = AtomicBool::new(true);
+        let r = scan_drive(&req, &mut None, &stop, &mut |_| {});
+        assert!(matches!(r, Err(Error::Cancelled)));
+        assert_eq!(Error::Cancelled.code(), "cancelled");
+        // set while it runs
+        let stop = AtomicBool::new(false);
+        let mut builds = 0;
+        let r = scan_drive(&req, &mut None, &stop, &mut |k| {
+            stop.store(true, Ordering::Relaxed);
+            builds += usize::from(k.phase == Phase::Build);
+        });
+        assert!(matches!(r, Err(Error::Cancelled)));
+        assert_eq!(builds, 0, "nothing built after a cancel");
     }
 
     #[test]
@@ -446,11 +589,22 @@ mod tests {
             },
         ];
         let tree = Tree::build(Source::Mft, mft::ROOT, entries, Some(100_000));
+        let meta = |used| ScanMeta {
+            drive: "C:".into(),
+            source: Source::Mft,
+            finished_at: 1,
+            took_ms: 1,
+            nodes: 2,
+            used_bytes: used,
+            fallback: None,
+            denied_count: 0,
+            denied: Vec::new(),
+        };
         // MFT scan: volume used 100000 = 20480 in use per $Bitmap + 79520 reserved; the tree has 16384
-        let s = ScanSummary::new("C:", 1, &tree, Some(20480), None);
+        let s = ScanSummary::new(&meta(Some(20480)), &tree);
         assert_eq!((s.alloc_bytes, s.reserved_bytes, s.gap_bytes), (16384, Some(79520), 4096));
-        // no $Bitmap figure (a walk, or loaded from an older store): the gap is against volume used
-        let s = ScanSummary::new("C:", 1, &tree, None, None);
+        // no $Bitmap figure (a walk): the gap is against volume used
+        let s = ScanSummary::new(&meta(None), &tree);
         assert_eq!((s.reserved_bytes, s.gap_bytes), (None, 100_000 - 16384));
     }
 }

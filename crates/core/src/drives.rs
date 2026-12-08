@@ -27,8 +27,11 @@ pub fn list(mode: Mode) -> Vec<Drive> {
     }
 }
 
-/// The design's invented drives. C:'s used size is the sandbox tree's total, so it matches a scan of it.
+/// The invented drives. Used sizes are the sandbox trees' totals, so they match a scan of them.
 pub fn sandbox() -> Vec<Drive> {
+    static USED: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
+    let used = USED
+        .get_or_init(|| spec::DRIVES.iter().map(|d| spec::drive(d.letter).map_or(0, |(_, tree)| tree.bytes)).collect());
     let gib = |gb: f64| (gb * spec::GIB).round() as u64;
     let d = |letter: &str, label: &str, fs: &str, total: u64, used: u64, removable: bool| Drive {
         id: letter.into(),
@@ -40,11 +43,11 @@ pub fn sandbox() -> Vec<Drive> {
         removable,
         fast: fs == "NTFS" && !removable,
     };
-    vec![
-        d(spec::DISK.letter, spec::DISK.label, spec::DISK.fs, gib(spec::DISK.total_gb), spec::tree().bytes, false),
-        d("D:", "Data", "NTFS", gib(931.0), gib(318.0), false),
-        d("E:", "USB", "exFAT", gib(119.0), gib(23.4), true),
-    ]
+    spec::DRIVES
+        .iter()
+        .zip(used)
+        .map(|(s, &u)| d(s.letter, s.label, s.fs, gib(s.total_gb), u, s.fs != "NTFS"))
+        .collect()
 }
 
 #[cfg(not(windows))]
@@ -138,7 +141,8 @@ mod tests {
         assert_eq!(gb(c.total_bytes), 476.0);
         assert!((gb(c.used_bytes) - 397.9).abs() < 1e-6);
         let d = &ds[1];
-        assert_eq!((d.label.as_str(), gb(d.total_bytes), gb(d.used_bytes), d.fast), ("Data", 931.0, 318.0, true));
+        assert_eq!((d.label.as_str(), gb(d.total_bytes), d.fast), ("Data", 931.0, true));
+        assert!((gb(d.used_bytes) - 318.0).abs() < 1e-6);
         let e = &ds[2];
         assert_eq!((e.fs.as_str(), e.removable, e.fast), ("exFAT", true, false));
         assert!((gb(e.used_bytes) - 23.4).abs() < 1e-6);

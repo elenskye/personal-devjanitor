@@ -7,7 +7,8 @@
 //! └── sandbox\                sandbox mode: its own app.db, and nothing outside this folder is touched
 //!     ├── app.db
 //!     ├── scan.db
-//!     └── drives\C\           the fake C: drive (+ C.manifest.json beside it), see `sandbox`
+//!     ├── drives\C\           the fake C: drive (+ C.manifest.json beside it; also D, E), see `sandbox`
+//!     └── recycle\<ms>\…      what the sandbox "recycled" (never the real Recycle Bin)
 //! ```
 
 use crate::error::{Error, Result};
@@ -19,6 +20,7 @@ pub const DATA_DIR_ENV: &str = "DEVJANITOR_DATA_DIR";
 pub const APP_DIR: &str = "DevJanitor";
 pub const SANDBOX_DIR: &str = "sandbox";
 pub const DRIVES_DIR: &str = "drives";
+pub const RECYCLE_DIR: &str = "recycle";
 pub const DB_FILE: &str = "app.db";
 pub const SCAN_DB_FILE: &str = "scan.db";
 
@@ -73,6 +75,11 @@ impl Paths {
     pub fn sandbox_drive_root(&self, letter: &str) -> Option<PathBuf> {
         let letter = letter.trim_end_matches([':', '\\', '/']);
         self.sandbox_drives_dir().map(|d| d.join(letter))
+    }
+
+    /// `<base>\sandbox\recycle`: what the sandbox "recycled" (never the real Recycle Bin); `None` in real mode.
+    pub fn sandbox_recycle_dir(&self) -> Option<PathBuf> {
+        (self.mode == Mode::Sandbox).then(|| self.data.join(RECYCLE_DIR))
     }
 
     /// Creates the data directory (and parents) if missing.

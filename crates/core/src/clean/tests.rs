@@ -1,1 +1,806 @@
+//! CLEAN against the sandbox drives (the design's data) and small temp trees.
 
+use super::inuse::{Proc, Snapshot};
+use super::run::{SkipReason, SkippedItem};
+use super::*;
+use crate::actions::Place;
+use crate::paths::Paths;
+use crate::protect::Protect;
+use crate::sandbox::spec::Kind;
+use crate::sandbox::Manifest;
+use crate::scan::engine::{scan_drive, ScanRequest};
+use crate::scan::query::{self, MAP_ASK, MAP_AUTO, MAP_CUT, MAP_PRIVATE};
+use crate::scan::Source;
+use crate::testutil::TempDir;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+const GIB: f64 = (1u64 << 30) as f64;
+
+/// A scanned sandbox drive.
+struct Drive {
+    _t: TempDir,
+    paths: Paths,
+    root: PathBuf,
+    letter: char,
+    tree: Tree,
+    labels: Labels,
+    protect: Protect,
+    manifest: Manifest,
+    env: Env,
+}
+
+impl Drive {
+    fn new(letter: char) -> Drive {
+        let t = TempDir::new(&format!("clean-{letter}"));
+        let paths = Paths::at(t.path(), Mode::Sandbox);
+        paths.ensure().unwrap();
+        let root = paths.sandbox_drive_root(&letter.to_string()).unwrap();
+        let manifest = crate::sandbox::materialise(&paths, &root, crate::sandbox::DEFAULT_SCALE).unwrap();
+        let drive = crate::drives::sandbox().into_iter().find(|d| d.letter.starts_with(letter)).unwrap();
+        let req = ScanRequest {
+            drive,
+            mode: Mode::Sandbox,
+            sandbox_root: Some(root.clone()),
+            volume_used: None,
+            owner_window: None,
+        };
+        let out = scan_drive(&req, &mut None, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        let protect = Protect::for_drive(&paths, &format!("{letter}:"));
+        let labels = Labels::compute(&out.tree, &protect);
+        Drive {
+            _t: t,
+            paths,
+            root,
+            letter,
+            tree: out.tree,
+            labels,
+            protect,
+            manifest,
+            env: Env::for_mode(Mode::Sandbox),
+        }
+    }
+
+    fn scope<'a>(&'a self, settings: &'a Settings) -> Scope<'a> {
+        Scope { letter: self.letter, env: &self.env, settings }
+    }
+
+    fn place(&self) -> Place {
+        Place::new(&self.paths, self.letter).unwrap()
+    }
+
+    fn id(&self, rel: &str) -> NodeId {
+        self.tree.find(rel).unwrap_or_else(|| panic!("{rel} not in the tree"))
+    }
+
+    /// Logical bytes of `rel` in the manifest, and how far a scan may be off (half a scale step a file).
+    fn logical(&self, rel: &str) -> (u64, u64) {
+        let e = self.manifest.entry(rel).unwrap_or_else(|| panic!("{rel} not in the manifest"));
+        let below = format!("{rel}\\");
+        let files = self
+            .manifest
+            .entries
+            .iter()
+            .filter(|x| x.kind == Kind::File && (x.path == rel || x.path.starts_with(&below)))
+            .count() as u64;
+        (e.logical_bytes, files.max(1) * crate::sandbox::DEFAULT_SCALE / 2)
+    }
+
+    /// `run::clean` on this drive.
+    fn clean(
+        &mut self,
+        settings: &Settings,
+        snap: &Snapshot,
+        ids: &[String],
+        progress: &mut dyn FnMut(run::CleanProgress),
+    ) -> run::Cleaned {
+        let place = self.place();
+        let scope = Scope { letter: self.letter, env: &self.env, settings };
+        run::clean(&mut self.tree, &self.labels, &self.protect, &scope, &place, snap, ids, progress)
+    }
+
+    /// Marks the labels for `settings` and returns the items.
+    fn items(&mut self, settings: &Settings) -> (Vec<Found>, Vec<CleanItem>) {
+        let scope = Scope { letter: self.letter, env: &self.env, settings };
+        let found = mark(&self.tree, &mut self.labels, &scope);
+        let items = items(&self.tree, &scope, &format!("{}:", self.letter), &found, &Snapshot::take(Mode::Sandbox));
+        (found, items)
+    }
+}
+
+fn find_item<'a>(items: &'a [CleanItem], rule: &str, path: &str) -> &'a CleanItem {
+    items
+        .iter()
+        .find(|i| i.rule == rule && i.path == path)
+        .unwrap_or_else(|| panic!("no {rule} item at {path}: {:#?}", items.iter().map(|i| &i.path).collect::<Vec<_>>()))
+}
+
+/// Every entry below `root` (relative, `\`-separated), links not followed.
+fn on_disk(root: &Path) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            out.insert(crate::sandbox::key(p.strip_prefix(root).unwrap()));
+            if std::fs::symlink_metadata(&p).unwrap().is_dir() {
+                stack.push(p);
+            }
+        }
+    }
+    out
+}
+
+fn below(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir).is_some_and(|r| r.starts_with('\\'))
+}
+
+// ---- rules ---------------------------------------------------------------------------------------------
+
+/// (rule, item path, GiB, idle days, default on, in use)
+type Want = (&'static str, String, f64, Option<u32>, bool, Option<&'static str>);
+
+/// Every group finds the design's items on the sandbox drives, with the manifest's sizes, idle days,
+/// default selection and holders.
+#[test]
+fn rules_find_the_design_items() {
+    let mut c = Drive::new('C');
+    let (found, items) = c.items(&Settings::default());
+    let p = r"C:\Users\me";
+    // (rule, item path, GiB, idle days, default on, in use)
+    let want: &[Want] = &[
+        ("cargo-target", format!(r"{p}\Projects\notes-sync\target"), 19.8, Some(74), true, None),
+        ("venv", format!(r"{p}\Projects\ml-playground\.venv"), 7.6, Some(41), true, None),
+        ("node_modules", format!(r"{p}\Projects\weather-cli\node_modules"), 4.9, Some(0), false, Some("node.exe")),
+        ("node_modules", format!(r"{p}\Projects\pomelo-site\node_modules"), 2.8, Some(3), false, None),
+        ("web-build", format!(r"{p}\Projects\pomelo-site\.next"), 0.7, Some(3), false, None),
+        ("web-build", format!(r"{p}\Projects\weather-cli\dist"), 0.4, Some(0), false, Some("node.exe")),
+        ("pnpm", format!(r"{p}\AppData\Local\pnpm\store"), 11.2, None, true, None),
+        ("npm", format!(r"{p}\AppData\Local\npm-cache"), 6.4, None, true, None),
+        ("gradle", format!(r"{p}\.gradle\caches"), 5.2, None, true, None),
+        ("cargo", format!(r"{p}\.cargo"), 4.1, None, true, None),
+        ("nuget", format!(r"{p}\.nuget\packages"), 3.2, None, true, None),
+        ("pip", format!(r"{p}\AppData\Local\pip\cache"), 1.4, None, true, None),
+        ("chrome", format!(r"{p}\AppData\Local\Google\Chrome\User Data"), 3.8, None, false, Some("chrome.exe")),
+        ("jetbrains", format!(r"{p}\AppData\Local\JetBrains"), 2.9, None, false, None),
+        ("edge", format!(r"{p}\AppData\Local\Microsoft\Edge"), 2.4, None, false, None),
+        ("user-temp", format!(r"{p}\AppData\Local\Temp"), 4.9, None, false, None),
+        ("recycle-bin", r"C:\$Recycle.Bin".into(), 3.1, None, false, None),
+        ("windows-update", r"C:\Windows\SoftwareDistribution\Download".into(), 2.7, None, false, None),
+        ("windows-temp", r"C:\Windows\Temp".into(), 0.8, None, false, None),
+    ];
+    assert_eq!(items.len(), want.len(), "{:#?}", items.iter().map(|i| (&i.rule, &i.path)).collect::<Vec<_>>());
+    for (rule, path, gib, idle, on, in_use) in want {
+        let i = find_item(&items, rule, path);
+        assert!((i.bytes as f64 / GIB - gib).abs() < 0.01, "{path}: {} GiB", i.bytes as f64 / GIB);
+        assert_eq!((i.idle_days, i.default_on, i.in_use.as_deref()), (*idle, *on, *in_use), "{path}");
+        assert_eq!(i.admin, rule.starts_with("windows-"), "{path}");
+        // the bytes are the manifest's, target by target
+        let f = found.iter().find(|f| f.id() == i.id).unwrap();
+        let (mut logical, mut slack) = (0, 0);
+        for &t in &f.targets {
+            let (l, s) = c.logical(&c.tree.path(t));
+            logical += l;
+            slack += s;
+        }
+        assert!(i.bytes.abs_diff(logical) <= slack, "{path}: {} vs manifest {logical}", i.bytes);
+        assert_eq!(i.id, format!("{rule}:{}", i.node_id));
+        assert_eq!(i.drive_id, "C:");
+    }
+    // names: the project folder for proj items, the rule's name otherwise
+    let nm = find_item(&items, "node_modules", &format!(r"{p}\Projects\weather-cli\node_modules"));
+    assert_eq!((nm.name.as_str(), nm.item.as_deref(), nm.group), ("weather-cli", Some("node_modules"), Group::Proj));
+    let pn = find_item(&items, "pnpm", &format!(r"{p}\AppData\Local\pnpm\store"));
+    assert_eq!((pn.name.as_str(), pn.item.as_deref(), pn.group), ("pnpm", None, Group::Dl));
+    // the chrome item shows its User Data folder but deletes only the caches in it
+    let ch = found.iter().find(|f| f.rule.id == "chrome").unwrap();
+    assert!(ch.targets.iter().all(|&t| !["Bookmarks", "Preferences", "Default"].contains(&c.tree.name(t))));
+    assert_eq!(ch.targets.len(), 5);
+    // group order, then largest first
+    let order: Vec<usize> = items.iter().map(|i| Group::ALL.iter().position(|&g| g == i.group).unwrap()).collect();
+    assert!(order.windows(2).all(|w| w[0] <= w[1]));
+    assert!(items.windows(2).all(|w| w[0].group != w[1].group || w[0].bytes >= w[1].bytes));
+
+    let mut d = Drive::new('D');
+    let (_, items) = d.items(&Settings::default());
+    let got: Vec<(&str, &str, Option<u32>, bool)> =
+        items.iter().map(|i| (i.rule.as_str(), i.path.as_str(), i.idle_days, i.default_on)).collect();
+    assert_eq!(
+        got,
+        [
+            ("cargo-target", r"D:\Code\rust-lab\target", Some(9), false),
+            ("node_modules", r"D:\Code\big-monorepo\node_modules", Some(160), true),
+            ("recycle-bin", r"D:\$Recycle.Bin", None, false),
+        ]
+    );
+
+    // idleDays moves the default selection
+    let s = Settings { idle_days: 60, ..Settings::default() };
+    let (_, items) = c.items(&s);
+    assert!(!find_item(&items, "venv", &format!(r"{p}\Projects\ml-playground\.venv")).default_on);
+    assert!(find_item(&items, "cargo-target", &format!(r"{p}\Projects\notes-sync\target")).default_on);
+}
+
+#[test]
+fn skipped_rules_leave_items_and_marks() {
+    let mut c = Drive::new('C');
+    let s = Settings { skip_rules: vec!["pnpm".into(), "chrome".into()], ..Settings::default() };
+    let (found, items) = c.items(&s);
+    assert!(items.iter().all(|i| i.rule != "pnpm" && i.rule != "chrome"));
+    assert!(found.iter().any(|f| f.rule.id == "pnpm"), "still found (dupes skip its folders)");
+    let store = c.id(r"Users\me\AppData\Local\pnpm\store");
+    assert_eq!(c.labels.clean(store), None);
+    let (_, _) = c.items(&Settings::default());
+    assert_eq!(c.labels.clean(store), Some(CleanMark::Auto));
+}
+
+/// Protected places never become items (but the Recycle Bin's rule is for one), and never list rows of
+/// INSTALLERS; nothing the rules found holds a protected node.
+#[test]
+fn protected_places_are_left_out() {
+    let mut c = Drive::new('C');
+    let (found, _) = c.items(&Settings::default());
+    for f in &found {
+        for &t in &f.targets {
+            let locked = c.labels.lock(t) || c.protect.is_protected(&c.tree.path(t));
+            assert!(!locked || f.rule.admin || f.rule.in_protected, "{} holds protected {}", f.id(), c.tree.path(t));
+        }
+    }
+    // a project inside Windows, a cache in a protected profile folder: not items
+    let t = crate::scan::labels::tests::tree_of(&[
+        r"Windows\System32\tool\package.json",
+        r"Windows\System32\tool\node_modules\a.js",
+        r"Users\me\AppData\Local\npm-cache\_cacache\x",
+        r"Users\me\AppData\Local\Temp\x.tmp",
+        r"Users\me\Projects\app\package.json",
+        r"Users\me\Projects\app\node_modules\b.js",
+    ]);
+    let p = Protect::base();
+    let mut l = Labels::compute(&t, &p);
+    let env = Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: 0 };
+    let s = Settings::default();
+    let found = mark(&t, &mut l, &Scope { letter: 'C', env: &env, settings: &s });
+    let mut got: Vec<String> = found.iter().map(|f| t.path(f.node)).collect();
+    got.sort();
+    assert_eq!(
+        got,
+        [r"Users\me\AppData\Local\Temp", r"Users\me\AppData\Local\npm-cache", r"Users\me\Projects\app\node_modules"]
+    );
+    // the drive's packs never include protected files
+    let packs = lists::packs(&c.tree, &c.labels, &c.scope(&Settings::default()), "C:", 1000);
+    assert!(packs.rows.iter().all(|r| !r.row.lock));
+}
+
+/// Privacy folders: closed in the tree, never items, list rows, duplicates or clean targets.
+#[test]
+fn privacy_folders_are_never_touched() {
+    let mut c = Drive::new('C');
+    let (old_found, _) = c.items(&Settings::default());
+    let s = Settings {
+        privacy: vec![r"C:\Users\me\Projects\notes-sync".into(), r"C:\Users\me\Downloads\压缩包".into()],
+        ..Settings::default()
+    };
+    let (found, items) = c.items(&s);
+    let ns = c.id(r"Users\me\Projects\notes-sync");
+    let zips = c.id(r"Users\me\Downloads\压缩包");
+    assert!(c.labels.private(ns) && c.labels.private(zips));
+    assert!(c.labels.holds_private(c.id(r"Users\me\Projects")) && c.labels.holds_private(0));
+    assert!(items.iter().all(|i| !i.path.contains("notes-sync")));
+    assert!(found.iter().all(|f| f.targets.iter().all(|&t| !c.labels.private(t) && !c.labels.holds_private(t))));
+
+    // the tree: the folder is listed, closed; what's inside is refused
+    let r = query::row(&c.tree, &c.labels, ns);
+    assert!(r.private && r.kids == 0 && r.clean.is_none());
+    let target = c.id(r"Users\me\Projects\notes-sync\target");
+    assert_eq!(query::visible(&c.tree, &c.labels, target).unwrap_err().code(), "refused");
+    assert!(query::open_children(&c.tree, &c.labels, ns).is_empty());
+    let projects = c.id(r"Users\me\Projects");
+    let md = query::map(&c.tree, &c.labels, projects, 500).unwrap();
+    let at = md.ids.iter().position(|&i| i == ns).unwrap();
+    assert_eq!(md.flags[at] & (MAP_PRIVATE | MAP_CUT), MAP_PRIVATE | MAP_CUT);
+    assert!(!md.ids.contains(&target));
+
+    // lists and dupes
+    let sc = c.scope(&s);
+    let big = lists::big(&c.tree, &c.labels, &sc, "C:", 10_000);
+    let packs = lists::packs(&c.tree, &c.labels, &sc, "C:", 10_000);
+    for r in big.rows.iter().chain(&packs.rows) {
+        assert!(!r.path.contains("notes-sync") && !r.path.contains("压缩包"), "{}", r.path);
+    }
+    let cands = dupes::candidates(&c.tree, &c.labels, &sc, &c.place(), "C:", &found, false);
+    assert!(cands.iter().all(|x| !x.path.contains("notes-sync") && !x.path.contains("压缩包")));
+
+    // an id from before the folder became private: skipped as private, nothing deleted
+    let old = old_found.iter().find(|f| f.rule.id == "cargo-target" && f.targets[0] == target).unwrap().id();
+    let (jobs, skipped) = run::plan(&c.tree, &c.labels, &c.protect, &sc, &found, std::slice::from_ref(&old));
+    assert!(jobs.is_empty());
+    assert_eq!(skipped[0].reason, SkipReason::Private);
+    // and the row actions refuse them
+    assert_eq!(crate::actions::recyclable(&c.tree, &c.labels, &c.protect, ns).unwrap_err().code(), "refused");
+    assert_eq!(crate::actions::recyclable(&c.tree, &c.labels, &c.protect, projects).unwrap_err().code(), "refused");
+    assert!(c.root.join("Users/me/Projects/notes-sync/target").is_dir());
+}
+
+#[test]
+fn marks_reach_rows_and_the_map() {
+    let mut c = Drive::new('C');
+    c.items(&Settings::default());
+    let mark = |rel: &str| c.labels.clean(c.id(rel));
+    assert_eq!(mark(r"Users\me\AppData\Local\pnpm\store"), Some(CleanMark::Auto));
+    assert_eq!(mark(r"Users\me\AppData\Local\pnpm\store\#0.bin"), Some(CleanMark::Auto));
+    assert_eq!(mark(r"Users\me\Projects\weather-cli\node_modules"), Some(CleanMark::Auto), "in use is no mark");
+    assert_eq!(mark(r"Windows\SoftwareDistribution\Download"), None, "admin items are in Windows: locked wins");
+    assert_eq!(mark(r"Users\me\Downloads\ubuntu-26.04-desktop-amd64.iso"), Some(CleanMark::Ask), "big / pack");
+    assert_eq!(mark("pagefile.sys"), None, "a locked system item shows no mark");
+    assert_eq!(mark(r"Users\me\Projects\weather-cli\package.json"), None);
+    let r = query::row(&c.tree, &c.labels, c.id(r"Users\me\AppData\Local\npm-cache"));
+    assert_eq!(r.clean, Some(CleanMark::Auto));
+    let v = serde_json::to_value(&r).unwrap();
+    assert_eq!((v["clean"].as_str(), v["private"].as_bool()), (Some("auto"), Some(false)));
+
+    let md = query::map(&c.tree, &c.labels, 0, 2000).unwrap();
+    assert!(md.flags.iter().any(|f| f & MAP_AUTO != 0) && md.flags.iter().any(|f| f & MAP_ASK != 0));
+    assert_eq!(md.cleans.len(), 4);
+    assert!(md.cleans[0] as f64 / GIB > 70.0, "auto {}", md.cleans[0] as f64 / GIB);
+}
+
+// ---- clean_run -----------------------------------------------------------------------------------------
+
+/// Cleaning deletes exactly the selected items' targets, skips what is in use, admin or unknown, and
+/// prunes the tree.
+#[test]
+fn clean_run_deletes_only_inside_its_items() {
+    let mut c = Drive::new('C');
+    let s = Settings::default();
+    let (found, items) = c.items(&s);
+    let p = r"C:\Users\me";
+    let id = |rule: &str, path: String| find_item(&items, rule, &path).id.clone();
+    let ids = vec![
+        id("cargo-target", format!(r"{p}\Projects\notes-sync\target")),
+        id("pnpm", format!(r"{p}\AppData\Local\pnpm\store")),
+        id("chrome", format!(r"{p}\AppData\Local\Google\Chrome\User Data")),
+        id("node_modules", format!(r"{p}\Projects\weather-cli\node_modules")),
+        id("user-temp", format!(r"{p}\AppData\Local\Temp")),
+        id("recycle-bin", r"C:\$Recycle.Bin".into()),
+        id("windows-update", r"C:\Windows\SoftwareDistribution\Download".into()),
+        "nope:999999".into(),
+    ];
+    let bytes = |i: &str| items.iter().find(|x| x.id == i).unwrap().bytes;
+    let before = on_disk(&c.root);
+    let tree_before = c.tree.clone();
+    let mut ticks = Vec::new();
+    let out = c.clean(&s, &Snapshot::take(Mode::Sandbox), &ids, &mut |p| ticks.push(p));
+
+    let done: Vec<&str> = out.done.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(done, [&ids[0], &ids[1], &ids[4], &ids[5]]);
+    for d in &out.done {
+        assert_eq!(d.bytes, bytes(&d.id), "{}", d.id);
+    }
+    let sk = |reason, detail: Option<&str>, i: usize, b: u64| SkippedItem {
+        id: ids[i].clone(),
+        reason,
+        detail: detail.map(Into::into),
+        bytes: b,
+    };
+    assert_eq!(
+        out.skipped,
+        [
+            sk(SkipReason::Protected, Some("admin"), 6, bytes(&ids[6])),
+            sk(SkipReason::Gone, None, 7, 0),
+            sk(SkipReason::InUse, Some("chrome.exe"), 2, bytes(&ids[2])),
+            sk(SkipReason::InUse, Some("node.exe"), 3, bytes(&ids[3])),
+        ]
+    );
+    assert_eq!(out.freed_bytes, out.done.iter().map(|d| d.bytes).sum::<u64>());
+    assert_eq!((ticks.len(), ticks.last().unwrap().done, ticks.last().unwrap().total), (7, 6, 6));
+    assert_eq!(ticks.last().unwrap().freed_bytes, out.freed_bytes);
+
+    // on disk: only what was below the cleaned targets is gone
+    let after = on_disk(&c.root);
+    let gone: Vec<&String> = before.difference(&after).collect();
+    let targets: Vec<(String, How)> = found
+        .iter()
+        .filter(|f| done.contains(&f.id().as_str()))
+        .flat_map(|f| f.targets.iter().map(|&t| (tree_before.path(t), f.how)))
+        .collect();
+    assert!(!gone.is_empty());
+    for g in &gone {
+        let inside = targets.iter().any(|(t, how)| below(g, t) || (*how == How::Whole && *g == t));
+        assert!(inside, "{g} was deleted but is not inside a cleaned item");
+    }
+    assert!(after.is_subset(&before));
+    for (t, how) in &targets {
+        // contents rules keep the folder, whole ones remove it; nothing is left in it
+        assert_eq!(after.contains(t), *how == How::Contents, "{t}");
+        assert!(!after.iter().any(|a| below(a, t)), "{t} not emptied");
+    }
+    assert!(targets.iter().any(|(_, h)| *h == How::Whole) && targets.iter().any(|(_, h)| *h == How::Contents));
+    assert!(after.iter().any(|a| below(a, r"Users\me\Projects\weather-cli\node_modules")), "in use: kept");
+    assert!(after.iter().any(|a| below(a, r"Users\me\AppData\Local\Google\Chrome\User Data\Default\Cache")));
+
+    // the tree: emptied, sizes freed
+    let store = c.id(r"Users\me\AppData\Local\pnpm\store");
+    assert!(c.tree.children(store).is_empty() && c.tree.node(store).alloc == 0);
+    assert_eq!(c.tree.root_alloc() + out.freed_bytes, tree_before.root_alloc());
+    let removed: u64 = out.removed.iter().map(|r| r.1).sum();
+    assert_eq!(c.tree.live_len() as u64 + removed, tree_before.live_len() as u64);
+
+    // again: what was emptied is no item any more
+    let found = find(&c.tree, &c.labels, &c.scope(&s));
+    let (jobs, skipped) = run::plan(&c.tree, &c.labels, &c.protect, &c.scope(&s), &found, &ids[..2]);
+    assert!(jobs.is_empty());
+    assert!(skipped.iter().all(|x| x.reason == SkipReason::Gone));
+}
+
+/// A temp profile with caches, a project and links pointing out of it.
+fn fixture(root: &Path, outside: &Path) {
+    let w = |rel: &str, n: usize| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, vec![7u8; n]).unwrap();
+    };
+    w("Users/me/AppData/Local/Temp/a.tmp", 3000);
+    w("Users/me/AppData/Local/Temp/sub/b.tmp", 5000);
+    w("Users/me/AppData/Local/npm-cache/_cacache/x", 4000);
+    w("Users/me/Projects/app/package.json", 10);
+    w("Users/me/Projects/app/node_modules/m/index.js", 6000);
+    w("Users/me/Projects/app/src/main.js", 100);
+    w("Users/me/Documents/keep.txt", 100);
+    // read-only files are deleted too
+    let ro = root.join("Users/me/AppData/Local/Temp/sub/b.tmp");
+    let mut perm = std::fs::metadata(&ro).unwrap().permissions();
+    perm.set_readonly(true);
+    std::fs::set_permissions(&ro, perm).unwrap();
+    std::fs::create_dir_all(outside.join("deep")).unwrap();
+    std::fs::write(outside.join("deep").join("precious.txt"), "keep me").unwrap();
+    std::fs::write(outside.join("single.txt"), "keep me too").unwrap();
+}
+
+fn walk_tree(root: &Path) -> Tree {
+    let mut entries = Vec::new();
+    crate::scan::walk::read(root, 2, &mut |e| entries.push(e), &mut |_| {}).unwrap();
+    Tree::build(Source::Walk, 0, entries, None)
+}
+
+/// Cleans a fixture through a rooted place and checks nothing outside the targets went.
+fn clean_fixture(t: &TempDir, links: &dyn Fn(&Path, &Path)) {
+    let root = t.path().join("drive");
+    let outside = t.path().join("outside");
+    fixture(&root, &outside);
+    links(&root, &outside);
+    let place = Place::rooted('C', root.clone(), t.path().join("bin"));
+    let mut tree = walk_tree(&root);
+    let protect = Protect::base();
+    let mut labels = Labels::compute(&tree, &protect);
+    let env =
+        Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: crate::scan::engine::now_ms() };
+    let s = Settings::default();
+    let scope = Scope { letter: 'C', env: &env, settings: &s };
+    let found = mark(&tree, &mut labels, &scope);
+    let ids: Vec<String> = found.iter().map(Found::id).collect();
+    let mut rules: Vec<&str> = found.iter().map(|f| f.rule.id).collect();
+    rules.sort();
+    assert_eq!(rules, ["node_modules", "npm", "user-temp"]);
+    let out = run::clean(&mut tree, &labels, &protect, &scope, &place, &Snapshot::default(), &ids, &mut |_| {});
+    assert_eq!(out.done.len(), 3, "{:?}", out.skipped);
+    assert!(out.skipped.is_empty(), "{:?}", out.skipped);
+    assert!(out.freed_bytes >= 3000 + 5000 + 4000 + 6000);
+    let after = on_disk(&root);
+    let want: BTreeSet<String> = [
+        "Users",
+        r"Users\me",
+        r"Users\me\AppData",
+        r"Users\me\AppData\Local",
+        r"Users\me\AppData\Local\Temp",
+        r"Users\me\AppData\Local\npm-cache",
+        r"Users\me\Projects",
+        r"Users\me\Projects\app",
+        r"Users\me\Projects\app\package.json",
+        r"Users\me\Projects\app\src",
+        r"Users\me\Projects\app\src\main.js",
+        r"Users\me\Documents",
+        r"Users\me\Documents\keep.txt",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    assert_eq!(after, want);
+    assert_eq!(std::fs::read_to_string(outside.join("deep").join("precious.txt")).unwrap(), "keep me");
+    assert_eq!(std::fs::read_to_string(outside.join("single.txt")).unwrap(), "keep me too");
+}
+
+#[test]
+fn clean_run_deletes_a_temp_tree() {
+    clean_fixture(&TempDir::new("clean-fixture"), &|_, _| {});
+}
+
+/// Links inside a target are unlinked, never followed.
+#[cfg(unix)]
+#[test]
+fn clean_run_unlinks_symlinks() {
+    clean_fixture(&TempDir::new("clean-symlink"), &|root, outside| {
+        let local = root.join("Users/me/AppData/Local");
+        std::os::unix::fs::symlink(outside, local.join("npm-cache/_cacache/out-dir")).unwrap();
+        std::os::unix::fs::symlink(outside.join("single.txt"), local.join("Temp/out-file")).unwrap();
+        std::os::unix::fs::symlink(outside, local.join("Temp/sub/out-dir")).unwrap();
+    });
+}
+
+/// Windows CI: junctions inside a target are removed as links, what they point to stays.
+#[cfg(windows)]
+#[test]
+fn clean_run_unlinks_junctions() {
+    clean_fixture(&TempDir::new("clean-junction"), &|root, outside| {
+        let link = root.join(r"Users\me\AppData\Local\npm-cache\_cacache\out-dir");
+        let ok = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(outside)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        assert!(ok, "mklink /J failed");
+    });
+}
+
+/// A target that is itself a link out of the drive is never emptied.
+#[cfg(unix)]
+#[test]
+fn a_target_that_is_a_link_is_refused() {
+    let t = TempDir::new("clean-link-target");
+    let root = t.path().join("drive");
+    let outside = t.path().join("outside");
+    fixture(&root, &outside);
+    std::fs::remove_dir_all(root.join("Users/me/AppData/Local/npm-cache")).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("Users/me/AppData/Local/npm-cache")).unwrap();
+    let place = Place::rooted('C', root.clone(), t.path().join("bin"));
+    let tree = walk_tree(&root);
+    let protect = Protect::base();
+    let labels = Labels::compute(&tree, &protect);
+    let env = Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: 0 };
+    let s = Settings::default();
+    let scope = Scope { letter: 'C', env: &env, settings: &s };
+    // whatever the walk made of the link, a hand-made job on it must not reach outside
+    let npm = tree.find(r"Users\me\AppData\Local\npm-cache").unwrap();
+    let job = run::Job {
+        id: format!("npm:{npm}"),
+        rule: rules::rule("npm").unwrap(),
+        bytes: 1,
+        how: How::Contents,
+        targets: vec![(npm, tree.path(npm))],
+        project: None,
+        path: r"C:\Users\me\AppData\Local\npm-cache".into(),
+    };
+    let o = run::execute(&job, &place, &Snapshot::default());
+    assert_eq!(o.errors, 1, "{o:?}");
+    assert!(outside.join("deep").join("precious.txt").exists());
+    let found = find(&tree, &labels, &scope);
+    assert!(found.iter().all(|f| f.rule.id != "npm"), "a link is no cache folder");
+}
+
+/// The in-use check matches the item's program by path boundary.
+#[test]
+fn in_use_items_are_skipped() {
+    let mut c = Drive::new('C');
+    let s = Settings::default();
+    let (_, items) = c.items(&s);
+    let pomelo = find_item(&items, "node_modules", r"C:\Users\me\Projects\pomelo-site\node_modules").id.clone();
+    // a dev server in pomelo-site; one in pomelo-site-old must not count
+    let snap = Snapshot {
+        procs: vec![
+            Proc::new(
+                "node.exe",
+                r"C:\Program Files\nodejs\node.exe",
+                r"node C:\Users\me\Projects\pomelo-site-old\x.js",
+            ),
+            Proc::new("code.exe", r"C:\x\code.exe", r#"code "C:\Users\me\Projects\pomelo-site""#),
+        ],
+    };
+    let out = c.clean(&s, &snap, std::slice::from_ref(&pomelo), &mut |_| {});
+    assert_eq!(out.skipped.len(), 1);
+    assert_eq!((out.skipped[0].reason, out.skipped[0].detail.as_deref()), (SkipReason::InUse, Some("code.exe")));
+    assert!(c.root.join("Users/me/Projects/pomelo-site/node_modules").read_dir().unwrap().next().is_some());
+    let snap = Snapshot { procs: vec![snap.procs[0].clone()] };
+    let out = c.clean(&s, &snap, &[pomelo], &mut |_| {});
+    assert_eq!(out.done.len(), 1, "{:?}", out.skipped);
+}
+
+// ---- lists ---------------------------------------------------------------------------------------------
+
+#[test]
+fn lists_on_the_sandbox() {
+    let mut c = Drive::new('C');
+    let s = Settings::default();
+    c.items(&s);
+    let sc = c.scope(&s);
+    let big = lists::big(&c.tree, &c.labels, &sc, "C:", 5);
+    assert_eq!(big.rows.len(), 5);
+    assert!(big.total > 5 && big.total_bytes >= big.rows.iter().map(|r| r.row.alloc).sum::<u64>());
+    assert!(big.rows.windows(2).all(|w| w[0].row.alloc >= w[1].row.alloc));
+    let all = lists::big(&c.tree, &c.labels, &sc, "C:", 100_000);
+    assert!(all.rows.iter().all(|r| r.row.alloc >= s.big_min_bytes && !r.row.is_dir));
+    assert!(
+        all.rows.iter().all(|r| !r.path.ends_with("pagefile.sys") && !r.path.ends_with(".vhdx")),
+        "system items apart"
+    );
+    let iso = all.rows.iter().find(|r| r.path.ends_with("ubuntu-26.04-desktop-amd64.iso")).unwrap();
+    assert!(iso.old, "2026-05-08 is more than 90 days before 2026-12-07");
+    assert_eq!(iso.drive_id, "C:");
+    let v = serde_json::to_value(iso).unwrap();
+    for k in ["id", "name", "alloc", "clean", "private", "path", "driveId", "old"] {
+        assert!(v.get(k).is_some(), "ListRow.{k}");
+    }
+
+    let packs = lists::packs(&c.tree, &c.labels, &sc, "C:", 100);
+    assert_eq!(packs.total, 29);
+    assert_eq!(packs.rows[0].path, r"C:\Users\me\Downloads\ubuntu-26.04-desktop-amd64.iso");
+    assert!(packs
+        .rows
+        .iter()
+        .all(|r| r.path.starts_with(r"C:\Users\me\Downloads\") || r.path.starts_with(r"C:\Users\me\Desktop\")));
+    let msi = packs.rows.iter().find(|r| r.path == r"C:\Users\me\Desktop\node-v24.11.0-x64.msi").unwrap();
+    assert!(!msi.old);
+
+    let sys: Vec<(lists::SystemKind, String)> =
+        lists::system(&c.tree, &c.labels, &sc, "C:").into_iter().map(|x| (x.kind, x.path)).collect();
+    use lists::SystemKind as K;
+    assert_eq!(
+        sys,
+        [
+            (K::Docker, r"C:\Users\me\AppData\Local\Docker\wsl\data\ext4.vhdx".into()),
+            (K::Pagefile, r"C:\pagefile.sys".into()),
+            (K::Hiberfil, r"C:\hiberfil.sys".into()),
+            (K::Winsxs, r"C:\Windows\WinSxS".into()),
+            (K::Restore, r"C:\System Volume Information".into()),
+            (K::Wsl, r"C:\Users\me\AppData\Local\Packages\Ubuntu\ext4.vhdx".into()),
+            (K::Swapfile, r"C:\swapfile.sys".into()),
+        ]
+    );
+    let v = serde_json::to_value(lists::system(&c.tree, &c.labels, &sc, "C:")).unwrap();
+    assert_eq!(v[0]["kind"], "docker");
+    assert!(v[0]["nodeId"].is_u64() && v[0]["driveId"] == "C:");
+
+    // a smaller threshold lists more
+    let s2 = Settings { big_min_bytes: 100 << 20, ..Settings::default() };
+    assert!(lists::big(&c.tree, &c.labels, &c.scope(&s2), "C:", 1).total > all.total);
+}
+
+// ---- duplicates ----------------------------------------------------------------------------------------
+
+/// Exactly the planted groups; the same-size v2 archive is no copy of v3.
+#[test]
+fn dupes_find_the_planted_groups() {
+    let c = Drive::new('C');
+    let s = Settings::default();
+    let sc = c.scope(&s);
+    let found = find(&c.tree, &c.labels, &sc);
+    for user_only in [true, false] {
+        let cands = dupes::candidates(&c.tree, &c.labels, &sc, &c.place(), "C:", &found, user_only);
+        let v2 = cands.iter().find(|x| x.name == "ml-dataset-v2.zip").expect("the decoy is a candidate");
+        let v3 = cands.iter().find(|x| x.name == "ml-dataset-v3.zip").unwrap();
+        assert_eq!(v2.len, v3.len, "same size, different bytes");
+        let mut phases = Vec::new();
+        let r = dupes::search(cands, &AtomicBool::new(false), &mut |p| phases.push(p.phase)).unwrap();
+        let got: Vec<(&str, usize)> = r.groups.iter().map(|g| (g.name.as_str(), g.copies.len())).collect();
+        assert_eq!(
+            got,
+            [
+                ("ml-dataset-v3.zip", 3),
+                ("GX010231.MP4", 2),
+                ("2026 相册导出.zip", 2),
+                ("论文终稿.pdf", 3),
+                ("node-v24.11.0-x64.msi", 4),
+            ]
+        );
+        assert_eq!(r.files, 14);
+        let waste: u64 = r.groups.iter().map(|g| g.bytes * (g.copies.len() as u64 - 1)).sum();
+        assert_eq!(r.waste_bytes, waste);
+        for g in &r.groups {
+            assert!(g.copies.windows(2).all(|w| w[0].modified <= w[1].modified), "oldest first");
+            assert!(g.copies.iter().all(|x| x.path.ends_with(&g.name) && x.drive_id == "C:"));
+        }
+        let backup = r.groups[0].copies.iter().find(|x| x.path.contains("备份")).unwrap();
+        assert_eq!(backup.path, r"C:\Users\me\Documents\备份\ml-dataset-v3.zip");
+        assert_eq!(phases.first(), Some(&dupes::DupePhase::Size));
+        assert_eq!(phases.last(), Some(&dupes::DupePhase::Full));
+    }
+    let v = serde_json::to_value(dupes::DupeResult::default()).unwrap();
+    assert_eq!(v, serde_json::json!({"groups": [], "wasteBytes": 0, "files": 0}));
+}
+
+/// Files equal in size, head and tail but not in the middle are no duplicates; a cancel stops the search.
+#[test]
+fn dupes_compare_whole_files() {
+    let t = TempDir::new("dupes-mid");
+    let n = 3 << 20;
+    let base: Vec<u8> = crate::sandbox::content("dupes", n);
+    let mut mid = base.clone();
+    mid[n / 2] ^= 1;
+    let mut cands = Vec::new();
+    for (i, bytes) in [&base, &base, &mid, &base].into_iter().enumerate() {
+        let p = t.path().join(format!("f{i}.bin"));
+        std::fs::write(&p, bytes).unwrap();
+        cands.push(dupes::Candidate {
+            drive_id: "C:".into(),
+            node: i as NodeId + 1,
+            name: format!("f{i}.bin"),
+            path: format!(r"C:\f{i}.bin"),
+            disk: p,
+            len: n as u64,
+            alloc: n as u64,
+            modified: 10 - i as i64,
+            lock: false,
+        });
+    }
+    let r = dupes::search(cands.clone(), &AtomicBool::new(false), &mut |_| {}).unwrap();
+    assert_eq!(r.groups.len(), 1);
+    let ids: Vec<NodeId> = r.groups[0].copies.iter().map(|c| c.node_id).collect();
+    assert_eq!(ids, [4, 2, 1], "oldest first");
+    assert_eq!((r.files, r.waste_bytes), (3, 2 * n as u64));
+    assert_eq!(dupes::search(cands, &AtomicBool::new(true), &mut |_| {}).unwrap_err().code(), "cancelled");
+}
+
+// ---- recycle many --------------------------------------------------------------------------------------
+
+#[test]
+fn sandbox_recycle_many() {
+    let c = Drive::new('C');
+    let place = c.place();
+    let a = r"Users\me\Downloads\论文终稿.pdf".to_string();
+    let b = r"Users\me\Desktop\论文终稿.pdf".to_string();
+    let r = crate::actions::recycle_many(
+        &[(place.clone(), a.clone()), (place.clone(), b.clone()), (place.clone(), a.clone()), (place, String::new())],
+        None,
+    );
+    let codes: Vec<&str> = r.iter().map(|x| x.as_ref().map_or_else(|e| e.code(), |()| "ok")).collect();
+    assert_eq!(codes, ["ok", "ok", "gone", "protected"]);
+    assert!(!c.root.join(r"Users/me/Downloads/论文终稿.pdf").exists());
+    assert!(c.root.join(r"Users/me/Documents/论文/论文终稿.pdf").exists());
+}
+
+/// Windows CI: two files through one real IFileOperation. A prompt nobody answers fails, not hangs.
+#[cfg(windows)]
+#[test]
+fn real_recycle_many() {
+    let t = TempDir::new("recycle-many");
+    let files: Vec<PathBuf> = ["dj-a.txt", "dj-b.txt"].iter().map(|n| t.path().join(n)).collect();
+    for f in &files {
+        std::fs::write(f, b"devjanitor").unwrap();
+    }
+    let full = crate::actions::shell_path(t.path());
+    let letter = full.chars().next().unwrap();
+    let place = Place::new(&Paths::at(t.path(), Mode::Real), letter).unwrap();
+    let items: Vec<(Place, String)> =
+        files.iter().map(|f| (place.clone(), crate::actions::shell_path(f)[3..].to_string())).collect();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(crate::actions::recycle_many(&items, None));
+    });
+    let r = rx.recv_timeout(std::time::Duration::from_secs(60)).expect("IFileOperation did not return (a prompt?)");
+    for (x, f) in r.iter().zip(&files) {
+        assert!(x.is_ok(), "{}: {x:?}", f.display());
+        assert!(!f.exists());
+    }
+}
+
+// ---- env -----------------------------------------------------------------------------------------------
+
+#[test]
+fn env_from_windows_variables() {
+    let vars = |k: &str| match k {
+        "USERPROFILE" => Some(r"d:\Users\Me\".to_string()),
+        "SystemDrive" => Some("c:".to_string()),
+        _ => None,
+    };
+    let e = Env::from_vars(vars, 5);
+    assert_eq!(e, Env { profile: Some(('D', r"Users\Me".into())), system: Some('C'), now_ms: 5 });
+    let s = Settings::default();
+    let on_d = Scope { letter: 'd', env: &e, settings: &s };
+    assert_eq!((on_d.profile(), on_d.is_system()), (Some(r"Users\Me"), false));
+    let on_c = Scope { letter: 'C', env: &e, settings: &s };
+    assert_eq!((on_c.profile(), on_c.is_system()), (None, true));
+    assert_eq!(Env::from_vars(|_| None, 0), Env { profile: None, system: None, now_ms: 0 });
+    let sb = Env::for_mode(Mode::Sandbox);
+    assert_eq!(sb.profile, Some(('C', r"Users\me".into())));
+}

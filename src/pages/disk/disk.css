@@ -46,6 +46,7 @@
 .dj-trow .pk-row-name{display:flex;align-items:center;gap:var(--space-2)}
 .dj-trow .pk-row-name>span{overflow:hidden;text-overflow:ellipsis}
 .dj-trow .dj-trow-lock{flex:none;width:10px;height:10px}
+.dj-trow .dj-trow-tag{flex:none;height:17px;padding:0 5px;font-size:11px}
 .dj-trow.is-dup{opacity:.55}
 .dj-trow.is-wait .pk-row-name{color:var(--color-text-3)}
 .dj-trow--gap{cursor:pointer}

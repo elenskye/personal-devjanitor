@@ -1,8 +1,8 @@
 // MapData + the drive's 差额 → what the canvas lays out and draws, and the lookups between map indexes and node ids.
-import { CATS, MAP_CUT, MAP_DIR, MAP_REST, type MapData } from '../../api/types';
+import { CATS, MAP_ASK, MAP_AUTO, MAP_CUT, MAP_DIR, MAP_LOCK, MAP_PRIVATE, MAP_REST, type MapData } from '../../api/types';
 
-/** Local flag: the 「差额」 block (used bytes the tree can't account for), drawn hatched at the drive root only. */
-export const MAP_GAP = 16;
+/** Local flag (above the MAP_* bits): the 「差额」 block (used bytes the tree can't account for), drawn hatched at the drive root only. */
+export const MAP_GAP = 1 << 12;
 export const GAP_ID = -1;
 
 export interface MapModel {
@@ -32,8 +32,17 @@ export function mapModel(data: MapData, gapBytes: number): MapModel {
   return m;
 }
 
-/** A block that can hold others (drill target): a folder block, not a rest / gap. */
-export const isFolder = (m: MapModel, i: number) => (m.flags[i] & (MAP_DIR | MAP_CUT)) !== 0 && !(m.flags[i] & (MAP_REST | MAP_GAP));
+/** A block that can hold others (drill target): a folder block, not a rest / gap / privacy folder. */
+export const isFolder = (m: MapModel, i: number) => (m.flags[i] & (MAP_DIR | MAP_CUT)) !== 0 && !(m.flags[i] & (MAP_REST | MAP_GAP | MAP_PRIVATE));
+
+/** How the CLEAN look paints a block (R1-Disk-Clean): one-click green, ask amber, protected / private / 差额 hatched, else plain. */
+export type CleanKey = 'auto' | 'ask' | 'lock' | 'none';
+export function cleanKey(flags: number): CleanKey {
+  if (flags & (MAP_PRIVATE | MAP_GAP)) return 'lock';
+  if (flags & MAP_AUTO) return 'auto';
+  if (flags & MAP_ASK) return 'ask';
+  return flags & MAP_LOCK ? 'lock' : 'none';
+}
 
 /**
  * The block that shows a node, given its chain from the drive root: the node's own block, else the REST block of the

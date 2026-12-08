@@ -1,9 +1,10 @@
-// The 30 px bar under the map (R1-Disk legendBar): TYPE / CLEAN (CLEAN waits for Phase 5's rules), then the categories
-// of the map root sized by bytes. Clicking a category opens its extensions above it (decided 2026-12-08); clicking an
-// extension lights those files on the map.
+// The 30 px bar under the map (R1-Disk legendBar): TYPE / CLEAN, then the map root's bytes as one row of blocks —
+// by category (TYPE), or by cleanability (CLEAN, R1-Disk-Clean: 一键能清 · 要你定 · 不用动 · 受保护). Clicking a category
+// opens its extensions above it (decided 2026-12-08); clicking an extension lights those files on the map.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CATS, type Cat, type TypeRow } from '../../api/types';
 import { formatCount, formatPct, formatSize } from '../../lib/size';
+import type { Look } from './mapDraw';
 import type { DiskStore } from './store';
 
 export const SHORT: Record<Cat, string> = { sys: '系统', app: '程序', dev: '开发', cache: '缓存', media: '影音', doc: '文档', pack: '安装包', other: '其他' };
@@ -18,6 +19,19 @@ export interface LegendProps {
   faded?: boolean;
   /** Types popover + lighting; absent while scanning. */
   types?: { store: DiskStore; driveId: string; root: number; lit: { cat: Cat; ext: string } | null };
+  /** The look switch; absent = TYPE only (no clean data yet). */
+  look?: { look: Look; set: (l: Look) => void; cleans: number[] | null };
+}
+
+const CLEAN_SEGS = [
+  { k: 'auto', name: '一键能清', title: '一键清理能清的' }, { k: 'ask', name: '要你定', title: '只列出来、由你挑的：大文件、安装包、系统占用' },
+  { k: 'none', name: '不用动', title: '别的' }, { k: 'lock', name: '受保护', title: '受保护的地方和隐私文件夹' },
+] as const;
+
+/** The CLEAN legend: [auto, ask, none, lock] bytes, each at least 7.5 % wide so the four names always show (as the design does). */
+export function cleanSegs(cleans: readonly number[]) {
+  const all = cleans.reduce((a, b) => a + b, 0);
+  return CLEAN_SEGS.map((c, i) => ({ ...c, v: cleans[i] ?? 0, flex: Math.max(cleans[i] ?? 0, all * 0.075) }));
 }
 
 function TypesPop({ store, driveId, root, cat, left, total, onClose }: { store: DiskStore; driveId: string; root: number; cat: Cat; left: number; total: number; onClose: () => void }) {
@@ -60,7 +74,7 @@ function TypesPop({ store, driveId, root, cat, left, total, onClose }: { store: 
   );
 }
 
-export function Legend({ cats, gap = 0, todo = 0, faded, types }: LegendProps) {
+export function Legend({ cats, gap = 0, todo = 0, faded, types, look }: LegendProps) {
   const row = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(1290);
   const [pop, setPop] = useState<{ cat: Cat; left: number } | null>(null);
@@ -77,18 +91,24 @@ export function Legend({ cats, gap = 0, todo = 0, faded, types }: LegendProps) {
   const segs = (cats ?? []).map((v, i) => ({ cat: CATS[i], v })).filter((c) => c.v > all * 0.0002);
   const wide = (v: number) => all > 0 && (v / all) * w >= 96;
   const lit = types?.lit ?? null;
+  const clean = look?.look === 'clean';
+  const chip = (l: Look, label: string) => (
+    <button type="button" className={`pk-chip pk-chip--sm${(look?.look ?? 'cat') === l ? ' is-on' : ''}`} aria-pressed={(look?.look ?? 'cat') === l}
+      disabled={!look} onClick={() => { setPop(null); look?.set(l); }}>{label}</button>);
   return (
-    <div className={`dj-legend dj-legend--cat${faded ? ' is-faded' : ''}`}>
+    <div className={`dj-legend dj-legend--${clean ? 'clean' : 'cat'}${faded ? ' is-faded' : ''}`}>
       <div className="dj-look" role="group" aria-label="树图上色">
-        <button type="button" className="pk-chip pk-chip--sm is-on" aria-pressed="true">TYPE</button>
-        {/* Phase 5 brings the cleanability rules; the switch is real but disabled until then */}
-        <button type="button" className="pk-chip pk-chip--sm" aria-pressed="false" disabled title="Phase 5">CLEAN</button>
+        {chip('cat', 'TYPE')}
+        {chip('clean', 'CLEAN')}
         {lit && types && (
           <button type="button" className="pk-chip pk-chip--sm is-on dj-litchip" aria-label={`不再点亮 ${lit.ext || '无扩展名'}`} onClick={() => types.store.setTypes(types.driveId, null)}>
             {lit.ext || '无扩展名'}<i className="pk-i pk-i--x pk-i--12" /></button>)}
       </div>
       <div ref={row} className="dj-legend-row" aria-label="图例">
-        {segs.map((c) => {
+        {clean && cleanSegs(look?.cleans ?? [0, 0, 0, 0]).map((c) => (
+          <span key={c.k} className={c.k === 'lock' ? 'dj-lock' : undefined} style={{ flex: `${c.flex} 1 0`, background: c.k === 'lock' ? undefined : `var(--dj-clean-${c.k})` }}
+            title={`${c.title} ${formatSize(c.v)}`}><b className="dj-name">{c.name}</b><i>{formatSize(c.v)}</i></span>))}
+        {!clean && segs.map((c) => {
           const label = <><b className="dj-name">{SHORT[c.cat]}</b>{wide(c.v) && <i>{formatSize(c.v)}</i>}</>;
           const style = { flex: `${c.v} 1 0`, background: `var(--dj-cat-${c.cat})` };
           return types
@@ -99,8 +119,8 @@ export function Legend({ cats, gap = 0, todo = 0, faded, types }: LegendProps) {
               }}>{label}</button>
             : <span key={c.cat} style={style} title={`${NAME[c.cat]} ${formatSize(c.v)}`}>{label}</span>;
         })}
-        {gap > 0 && <span className="dj-lock dj-seg-gap" style={{ flex: `${Math.max(gap, all * 0.02)} 1 0` }} title={`差额 ${formatSize(gap)}`}><b className="dj-name">差额</b>{wide(Math.max(gap, all * 0.06)) && <i>{formatSize(gap)}</i>}</span>}
-        {todo > 0 && <span className="dj-seg-todo" style={{ flex: `${todo} 1 0` }}><b className="dj-name">未扫</b><i>{formatSize(todo)}</i></span>}
+        {!clean && gap > 0 && <span className="dj-lock dj-seg-gap" style={{ flex: `${Math.max(gap, all * 0.02)} 1 0` }} title={`差额 ${formatSize(gap)}`}><b className="dj-name">差额</b>{wide(Math.max(gap, all * 0.06)) && <i>{formatSize(gap)}</i>}</span>}
+        {!clean && todo > 0 && <span className="dj-seg-todo" style={{ flex: `${todo} 1 0` }}><b className="dj-name">未扫</b><i>{formatSize(todo)}</i></span>}
       </div>
       {pop && types && <TypesPop store={types.store} driveId={types.driveId} root={types.root} cat={pop.cat} left={pop.left} total={(cats ?? [])[CATS.indexOf(pop.cat)] ?? 0} onClose={() => setPop(null)} />}
     </div>

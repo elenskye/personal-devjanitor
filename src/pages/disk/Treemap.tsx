@@ -3,7 +3,7 @@
 // Click = pick a block, double-click = drill, arrows move between sibling blocks, Enter drills.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
 import { hitTest, layoutMap, type MapLayout } from '../../lib/treemap';
-import { drawMap, drawOverlay, readPalette, type Palette } from './mapDraw';
+import { drawMap, drawOverlay, readPalette, type Look, type Palette } from './mapDraw';
 import type { MapModel } from './mapModel';
 
 export interface TreemapProps {
@@ -12,6 +12,8 @@ export interface TreemapProps {
   sel: (L: MapLayout) => number;
   lit: ReadonlySet<number> | null;
   theme: string;
+  /** Colour by category (TYPE) or by what can be cleaned (CLEAN). */
+  look?: Look;
   onPick: (i: number) => void;
   onDrill: (i: number) => void;
   label: string;
@@ -43,7 +45,7 @@ function useFontsReady() {
   return ready;
 }
 
-export function Treemap({ model, sel, lit, theme, onPick, onDrill, label }: TreemapProps) {
+export function Treemap({ model, sel, lit, theme, look = 'cat', onPick, onDrill, label }: TreemapProps) {
   const box = useRef<HTMLDivElement>(null);
   const base = useRef<HTMLCanvasElement>(null);
   const over = useRef<HTMLCanvasElement>(null);
@@ -69,9 +71,9 @@ export function Treemap({ model, sel, lit, theme, onPick, onDrill, label }: Tree
     if (!c || !ctx || !layout || !palette) return;
     performance.mark('dj-draw-start');
     c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
-    drawMap(ctx, layout, model, palette, { lit, dpr, w, h });
+    drawMap(ctx, layout, model, palette, { lit, dpr, w, h, look });
     performance.measure('dj-map-draw', 'dj-draw-start');
-  }, [layout, palette, lit, model, w, h, dpr]);
+  }, [layout, palette, lit, model, w, h, dpr, look]);
 
   useLayoutEffect(() => {
     const c = over.current, ctx = c?.getContext('2d');

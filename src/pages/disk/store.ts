@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from 'react';
 import type { Api, Cat, CmdError, Drive, Mode, NodeInfo, ScanEvent, ScanProgress, ScanSummary, SearchResult, SortKey } from '../../api/types';
 import { formatSize } from '../../lib/size';
+import type { Look } from './mapDraw';
 
 export type Sel = { kind: 'node'; id: number } | { kind: 'gap' };
 export interface Run { driveId: string; progress: ScanProgress | null; startedAt: number; restart?: boolean }
@@ -41,6 +42,8 @@ export interface DiskState {
   sizeMode: 'alloc' | 'len';
   wide: boolean;
   treeOpen: boolean;
+  /** The map's colours: by category or by what can be cleaned (the legend bar's TYPE / CLEAN). */
+  look: Look;
   toast: Toast | null;
 }
 
@@ -59,7 +62,7 @@ const errOf = (e: unknown): CmdError => (e && typeof e === 'object' && 'code' in
 export class DiskStore {
   private state: DiskState = {
     loaded: false, mode: null, drives: [], current: null, picked: new Set(), picker: false, summaries: {}, run: null, queue: [], fails: {},
-    version: {}, views: {}, sort: 'alloc', desc: true, sizeMode: 'alloc', wide: false, treeOpen: true, toast: null,
+    version: {}, views: {}, sort: 'alloc', desc: true, sizeMode: 'alloc', wide: false, treeOpen: true, look: 'cat', toast: null,
   };
   private subs = new Set<() => void>();
   private started = false;
@@ -222,6 +225,19 @@ export class DiskStore {
   setSizeMode(sizeMode: 'alloc' | 'len') { this.set((s) => ({ sizeMode, sort: s.sort === 'alloc' || s.sort === 'len' ? sizeMode : s.sort })); }
   setWide(wide: boolean) { this.set({ wide }); }
   setTreeOpen(treeOpen: boolean) { this.set({ treeOpen }); }
+  setLook(look: Look) { this.set({ look }); }
+
+  // ---------------------------------------------------------------- changes made elsewhere (CLEAN, settings)
+  /** A drive's tree changed outside DISK (a clean run, a recycle of many): the new summary, maps and pages refetch, the chips re-read. */
+  changed(driveId: string, summary: ScanSummary | null) {
+    this.set((s) => ({ summaries: summary ? { ...s.summaries, [driveId]: summary } : s.summaries, version: { ...s.version, [driveId]: (s.version[driveId] ?? 0) + 1 } }));
+    if (!summary) this.api.scan.summary(driveId).then((sm) => { if (sm) this.set((s) => ({ summaries: { ...s.summaries, [driveId]: sm } })); }, () => {});
+    this.api.drivesList().then((drives) => this.set({ drives }), () => {});
+  }
+  /** Settings that decide what is private / cleanable changed: every scanned drive refetches. */
+  touchAll() {
+    this.set((s) => ({ version: { ...s.version, ...Object.fromEntries(Object.keys(s.summaries).map((id) => [id, (s.version[id] ?? 0) + 1])) } }));
+  }
 
   // ---------------------------------------------------------------- row actions
   async recycle(driveId: string, info: NodeInfo): Promise<void> {

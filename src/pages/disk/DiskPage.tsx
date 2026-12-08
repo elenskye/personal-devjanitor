@@ -15,7 +15,7 @@ import { Selection } from './Selection';
 import { useDisk, type DiskStore } from './store';
 import { Treemap } from './Treemap';
 import { TreePanel } from './TreePanel';
-import { MAP_REST } from '../../api/types';
+import { MAP_PRIVATE, MAP_REST } from '../../api/types';
 import './disk.css';
 
 /** Blocks asked of scan_map: enough texture for a full-screen map, still < 50 ms to draw. */
@@ -37,6 +37,7 @@ export function DiskPage({ store, theme }: { store: DiskStore; theme: string }) 
   const view = useDisk(store, (s) => (current ? s.views[current] : undefined)) ?? store.view(current);
   const treeOpen = useDisk(store, (s) => s.treeOpen);
   const toast = useDisk(store, (s) => s.toast);
+  const look = useDisk(store, (s) => s.look);
   const drive = drives.find((d) => d.id === current) ?? null;
   const runHere = run && run.driveId === current ? run : null;
   const busy = !!runHere || !!fail;
@@ -76,7 +77,7 @@ export function DiskPage({ store, theme }: { store: DiskStore; theme: string }) 
     else store.locate(current, model.ids[i]); // a REST block selects its folder
   };
   const onDrill = (i: number) => {
-    if (!model || !current || model.flags[i] & MAP_GAP) return;
+    if (!model || !current || model.flags[i] & (MAP_GAP | MAP_PRIVATE)) return;
     const id = model.ids[i];
     if (model.flags[i] & MAP_REST) { if (id !== view.root) store.drill(current, id); }
     else if (isFolder(model, i)) store.drill(current, id);
@@ -119,13 +120,14 @@ export function DiskPage({ store, theme }: { store: DiskStore; theme: string }) 
       {!showPicker && (
         <div className={`dj-disk-map${busy && summary ? ' is-old' : ''}`}>
           {summary && model && current && (
-            <Treemap model={model} sel={sel} lit={lit} theme={theme} onPick={onPick} onDrill={onDrill}
+            <Treemap model={model} sel={sel} lit={lit} theme={theme} look={look} onPick={onPick} onDrill={onDrill}
               label={`${drive?.letter ?? ''} 的矩形树图：点一块选中，双击钻进文件夹`} />)}
           {unscanned && <div className="dj-tm dj-todo"><span className="dj-tm-l"><b>未扫</b><i>{formatSize(todo)}</i></span></div>}
         </div>)}
       {!showPicker && (summary || unscanned) && (
         <Legend cats={summary ? model?.data.cats ?? null : []} gap={summary && view.root === 0 ? gapBytes : 0} todo={unscanned ? todo : 0} faded={busy && !!summary}
-          types={summary && !busy && current ? { store, driveId: current, root: view.root, lit: view.types } : undefined} />)}
+          types={summary && !busy && current ? { store, driveId: current, root: view.root, lit: view.types } : undefined}
+          look={summary ? { look, set: (l) => store.setLook(l), cleans: model?.data.cleans ?? null } : undefined} />)}
       {!showPicker && panel && <div className="dj-float dj-float--tl">{panel}</div>}
       {!showPicker && !panel && summary && !busy && !treeOpen && (
         <div className="dj-float dj-float--tl dj-tab"><button type="button" className="pk-chip" aria-label="展开文件树" onClick={() => store.setTreeOpen(true)}><i className="pk-i pk-i--expand pk-i--12" />TREE</button></div>)}

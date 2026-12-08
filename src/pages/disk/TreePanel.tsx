@@ -182,9 +182,10 @@ export function TreePanel({ store, driveId }: { store: DiskStore; driveId: strin
       <div key={row.id} id={`dj-tr-${row.id}`} role="treeitem" aria-level={r.depth + 1} aria-selected={on} aria-expanded={kids ? open : undefined}
         className={`pk-row dj-trow${row.isDir ? ' pk-row--dir' : ''}${on ? ' is-on' : ''}${row.linkDup ? ' is-dup' : ''}`} style={style}
         onClick={() => pick(k)} onDoubleClick={() => { if (kids) store.drill(driveId, row.id); }}>
-        <i className={`pk-i pk-i--${kids ? (open ? 'triD' : 'triR') : row.isDir ? 'folder' : 'file'} pk-i--12`}
+        <i className={`pk-i pk-i--${kids ? (open ? 'triD' : 'triR') : row.private ? 'lock' : row.isDir ? 'folder' : 'file'} pk-i--12`}
           onClick={kids ? (e) => { e.stopPropagation(); store.toggle(driveId, row.id); } : undefined} />
-        <span className="pk-row-name"><span>{row.name}</span>{row.lock && <i className="pk-i pk-i--lock pk-i--12 dj-trow-lock" aria-label="受保护" />}</span>
+        <span className="pk-row-name"><span>{row.name}</span>{row.lock && !row.private && <i className="pk-i pk-i--lock pk-i--12 dj-trow-lock" aria-label="受保护" />}
+          {row.private && <em className="pk-tag dj-trow-tag" title="隐私文件夹：不进去看、不清理">PRIVATE</em>}</span>
         <span className="dj-code">{formatSize(sizeOf(row))}</span>
         <span className="dj-code dj-pc">{formatPct(sizeOf(row), base)}</span>
         {wide && <><span className="dj-code dj-pc">{row.isDir ? formatCount(row.files) : ''}</span><span className="dj-code dj-pc">{formatDate(row.modified)}</span></>}

@@ -1,14 +1,17 @@
 // Paints a laid-out map on a 2D canvas the way the design's markup looks (design/src/lib/dj.mjs tm(), .dj-tm-* CSS):
 // framed folders in panel colour with a "name … size" header, leaves in their category colour with a label when
 // ≥ 58 × 20 (size on a second line when ≥ 36 high), REST blocks without labels, the 差额 hatched like .dj-lock.
-import { CATS, MAP_REST } from '../../api/types';
+// The CLEAN look (R1-Disk-Clean) paints leaves by cleanKey() instead; privacy folders are closed hatched blocks with a lock in both.
+import { CATS, MAP_PRIVATE, MAP_REST } from '../../api/types';
 import { formatSize } from '../../lib/size';
 import type { MapLayout } from '../../lib/treemap';
-import { MAP_GAP, type MapModel } from './mapModel';
+import { cleanKey, MAP_GAP, type CleanKey, type MapModel } from './mapModel';
+
+export type Look = 'cat' | 'clean';
 
 export interface Palette {
   bg: string; frame: string; text: string; text2: string; text3: string; onCat: string; cyan: string; glow: boolean;
-  hatch: string; lock: string; cats: string[]; font: string;
+  hatch: string; lock: string; cats: string[]; clean: Record<Exclude<CleanKey, 'lock'>, string>; font: string;
 }
 
 export function readPalette(el: Element): Palette {
@@ -18,6 +21,7 @@ export function readPalette(el: Element): Palette {
     bg: v('--color-panel-2'), frame: v('--color-panel'), text: v('--color-text'), text2: v('--color-text-2'), text3: v('--color-text-3'),
     onCat: v('--dj-on-cat'), cyan: v('--color-cyan-block'), glow: v('--shadow-glow-block') !== 'none' && v('--shadow-glow-block') !== '',
     hatch: v('--dj-hatch'), lock: v('--dj-clean-lock'), cats: CATS.map((c) => v(`--dj-cat-${c}`)),
+    clean: { auto: v('--dj-clean-auto'), ask: v('--dj-clean-ask'), none: v('--dj-clean-none') },
     font: `11px ${v('--font-code') || 'monospace'}`,
   };
 }
@@ -47,7 +51,14 @@ function fit(ctx: CanvasRenderingContext2D, s: string, max: number, cache: Map<s
   return lo ? s.slice(0, lo) + '…' : '';
 }
 
-export interface DrawOpts { lit: ReadonlySet<number> | null; dpr: number; w: number; h: number }
+/** A 7 × 8 pixel padlock (the label of a privacy folder), top-left at x, y. */
+function padlock(ctx: CanvasRenderingContext2D, x: number, y: number) {
+  ctx.fillRect(x + 2, y, 3, 1);
+  ctx.fillRect(x + 1, y + 1, 1, 3); ctx.fillRect(x + 5, y + 1, 1, 3);
+  ctx.fillRect(x, y + 4, 7, 4);
+}
+
+export interface DrawOpts { lit: ReadonlySet<number> | null; dpr: number; w: number; h: number; look?: Look }
 
 export function drawMap(ctx: CanvasRenderingContext2D, L: MapLayout, M: MapModel, P: Palette, o: DrawOpts) {
   ctx.setTransform(o.dpr, 0, 0, o.dpr, 0, 0);
@@ -57,7 +68,9 @@ export function drawMap(ctx: CanvasRenderingContext2D, L: MapLayout, M: MapModel
   ctx.font = P.font;
   ctx.textBaseline = 'alphabetic';
   const widths = new Map<string, number>();
-  const gapFill = M.gap >= 0 ? hatch(ctx, P, o.dpr) : null;
+  const clean = o.look === 'clean';
+  let hatched: CanvasPattern | string | null = null;
+  const lockFill = () => (hatched ??= hatch(ctx, P, o.dpr));
   const lit = o.lit;
   const rings: number[] = [];
   for (let i = 1; i < L.n; i++) {
@@ -82,12 +95,15 @@ export function drawMap(ctx: CanvasRenderingContext2D, L: MapLayout, M: MapModel
     }
     const isLit = !lit || lit.has(M.ids[i]);
     ctx.globalAlpha = isLit ? 1 : 0.22;
-    ctx.fillStyle = f & MAP_GAP ? gapFill! : P.cats[M.cat[i]] ?? P.cats[CATS.length - 1];
+    const key = clean ? cleanKey(f) : f & (MAP_GAP | MAP_PRIVATE) ? 'lock' : null;
+    ctx.fillStyle = key === 'lock' ? lockFill() : key ? P.clean[key] : P.cats[M.cat[i]] ?? P.cats[CATS.length - 1];
     ctx.fillRect(x, y, w, h);
     if (lit && isLit && !(f & MAP_GAP)) rings.push(i);
     if (f & MAP_REST || w < 58 || h < 20) continue;
-    ctx.fillStyle = f & MAP_GAP ? P.text2 : P.onCat;
-    ctx.fillText(fit(ctx, M.names[i], w - 9, widths), x + 5, y + 14);
+    ctx.fillStyle = f & MAP_GAP ? P.text2 : clean || f & MAP_PRIVATE ? P.text : P.onCat;
+    const priv = (f & MAP_PRIVATE) !== 0;
+    if (priv) padlock(ctx, x + 5, y + 5);
+    ctx.fillText(fit(ctx, M.names[i], w - 9 - (priv ? 11 : 0), widths), x + 5 + (priv ? 11 : 0), y + 14);
     if (h >= 36) {
       ctx.globalAlpha *= 0.78;
       ctx.fillText(formatSize(M.value[i]), x + 5, y + 28);

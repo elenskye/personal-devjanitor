@@ -13,7 +13,8 @@ use windows::Win32::Storage::FileSystem::{
     OPEN_EXISTING,
 };
 use windows::Win32::System::Ioctl::{
-    DISK_GEOMETRY, GET_LENGTH_INFORMATION, IOCTL_DISK_GET_DRIVE_GEOMETRY, IOCTL_DISK_GET_LENGTH_INFO,
+    DISK_GEOMETRY, FSCTL_ALLOW_EXTENDED_DASD_IO, GET_LENGTH_INFORMATION, IOCTL_DISK_GET_DRIVE_GEOMETRY,
+    IOCTL_DISK_GET_LENGTH_INFO,
 };
 use windows::Win32::System::IO::DeviceIoControl;
 
@@ -52,6 +53,15 @@ pub fn open(letter: char) -> Result<Volume> {
     .map_err(|e| Error::io(&path, e.into()))?;
     // From here on `Drop` closes the handle, whatever fails next.
     let mut vol = Volume { handle, path, len: 0, sector: 4096, bounce: Vec::new() };
+
+    // The file system hides the volume's last sector(s) (NTFS keeps its backup boot sector there): a
+    // read reaching them ends early unless the handle may read the whole partition. Best effort: the
+    // $MFT never lives there, only a whole-volume image needs it.
+    let mut got = 0u32;
+    // SAFETY: no buffers; `got` outlives the synchronous call.
+    let _ = unsafe {
+        DeviceIoControl(vol.handle, FSCTL_ALLOW_EXTENDED_DASD_IO, None, 0, None, 0, Some(&raw mut got), None)
+    };
 
     let mut info = GET_LENGTH_INFORMATION::default();
     vol.ioctl(IOCTL_DISK_GET_LENGTH_INFO, &mut info).map_err(|e| Error::io(&vol.path, e))?;

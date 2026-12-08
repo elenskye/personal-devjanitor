@@ -64,9 +64,7 @@ mod win {
     use windows::Win32::Storage::FileSystem::{
         GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
     };
-    use windows::Win32::System::Diagnostics::Debug::{
-        SetThreadErrorMode, SEM_FAILCRITICALERRORS, THREAD_ERROR_MODE,
-    };
+    use windows::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS, THREAD_ERROR_MODE};
 
     // winbase.h; the `windows` crate has them only in the large WindowsProgramming module.
     const DRIVE_REMOVABLE: u32 = 2;

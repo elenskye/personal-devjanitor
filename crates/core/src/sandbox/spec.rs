@@ -306,18 +306,16 @@ fn finish(raw: Raw, parent: Option<&Parent>) -> Node {
         Body::Dir(children) => {
             let me = Parent { path: &node.path, cat, clean };
             let mut kids: Vec<Node> = children.into_iter().map(|c| finish(c, Some(&me))).collect();
-            kids.sort_by(|a, b| b.bytes.cmp(&a.bytes)); // stable, like Array.prototype.sort
+            kids.sort_by_key(|k| std::cmp::Reverse(k.bytes)); // stable, like Array.prototype.sort
             node.bytes = kids.iter().map(|c| c.bytes).sum();
             node.files = kids.iter().map(|c| c.files).sum();
             node.children = kids;
         }
     }
 
-    let days = if clean == Some(Clean::Auto) {
-        (r.next() * 60.0).round()
-    } else {
-        (r.next() * r.next() * 900.0).round()
-    } as i64;
+    let days =
+        if clean == Some(Clean::Auto) { (r.next() * 60.0).round() } else { (r.next() * r.next() * 900.0).round() }
+            as i64;
     node.modified = raw.modified.map(str::to_string).unwrap_or_else(|| date_string(days_before_today(days)));
     if node.grain {
         for c in &mut node.children {

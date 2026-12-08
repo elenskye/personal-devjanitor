@@ -88,7 +88,9 @@ mod tests {
 
     /// FNV-1a 64 of a migration's SQL, CRs dropped (a Windows checkout may turn LF into CRLF).
     fn checksum(s: &str) -> u64 {
-        s.bytes().filter(|&b| b != b'\r').fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+        s.bytes()
+            .filter(|&b| b != b'\r')
+            .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
     }
 
     #[test]
@@ -120,9 +122,8 @@ mod tests {
     fn fresh_db_gets_everything() {
         let conn = open_in_memory().unwrap();
         assert_eq!(user_version(&conn).unwrap(), MIGRATIONS.len() as u32);
-        let n: i64 = conn
-            .query_row("SELECT count(*) FROM sqlite_master WHERE name = 'settings'", [], |r| r.get(0))
-            .unwrap();
+        let n: i64 =
+            conn.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'settings'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
         let fk: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
         assert_eq!(fk, 1);
@@ -166,9 +167,7 @@ mod tests {
         ];
         assert!(migrate_with(&conn, &bad).is_err());
         assert_eq!(user_version(&conn).unwrap(), 1);
-        let n: i64 = conn
-            .query_row("SELECT count(*) FROM sqlite_master WHERE name = 'b'", [], |r| r.get(0))
-            .unwrap();
+        let n: i64 = conn.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'b'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0, "half-applied migration left behind");
     }
 

@@ -48,9 +48,8 @@ pub fn patch(conn: &Connection, patch: SettingsPatch) -> Result<Settings> {
 
 /// `Ok(None)` when the key is missing or its value doesn't parse as `T`.
 fn read<T: DeserializeOwned>(conn: &Connection, key: &str) -> Result<Option<T>> {
-    let raw: Option<String> = conn
-        .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
-        .optional()?;
+    let raw: Option<String> =
+        conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?;
     Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
 }
 
@@ -81,8 +80,7 @@ mod tests {
         let s = patch(&conn, SettingsPatch { theme: Some(ThemePref::Dark) }).unwrap();
         assert_eq!(s.theme, ThemePref::Dark);
         assert_eq!(get(&conn).unwrap().theme, ThemePref::Dark);
-        let raw: String =
-            conn.query_row("SELECT value FROM settings WHERE key='theme'", [], |r| r.get(0)).unwrap();
+        let raw: String = conn.query_row("SELECT value FROM settings WHERE key='theme'", [], |r| r.get(0)).unwrap();
         assert_eq!(raw, "\"dark\"");
         // empty patch changes nothing
         assert_eq!(patch(&conn, SettingsPatch::default()).unwrap().theme, ThemePref::Dark);

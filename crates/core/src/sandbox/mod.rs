@@ -78,10 +78,7 @@ impl Manifest {
 
 /// Manifest key of a relative path: components joined by `\` (same on every OS).
 pub fn key(rel: &Path) -> String {
-    rel.components()
-        .map(|c| c.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("\\")
+    rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("\\")
 }
 
 /// `<drives>\C` → `<drives>\C.manifest.json`.
@@ -283,8 +280,7 @@ mod tests {
         assert!(bytes < 1 << 20, "{bytes} bytes on disk"); // ~400 KiB
         let top_disk: u64 = m.entries.iter().filter(|e| !e.path.contains('\\')).map(|e| e.disk_bytes).sum();
         assert_eq!(top_disk, bytes);
-        let top_logical: u64 =
-            m.entries.iter().filter(|e| !e.path.contains('\\')).map(|e| e.logical_bytes).sum();
+        let top_logical: u64 = m.entries.iter().filter(|e| !e.path.contains('\\')).map(|e| e.logical_bytes).sum();
         assert_eq!(top_logical, m.used_bytes);
         assert!(((m.used_bytes as f64 / spec::GIB) - 397.9).abs() < 1e-6);
 
@@ -351,14 +347,14 @@ mod tests {
         let real = Paths::at(t.path(), Mode::Real);
         let drives = p.sandbox_drives_dir().unwrap();
         let bad: Vec<(&Paths, PathBuf)> = vec![
-            (&real, root.clone()),                                   // real mode
-            (&p, precious.clone()),                                  // outside the sandbox
-            (&p, t.path().to_path_buf()),                            // the base itself
-            (&p, p.data_dir().to_path_buf()),                        // the sandbox dir (holds app.db)
-            (&p, drives.clone()),                                    // the drives dir itself
-            (&p, drives.join("C").join("deeper")),                   // not a direct child
-            (&p, drives.join("..").join("..").join("precious")),     // escapes with ..
-            (&p, PathBuf::from("drives").join("C")),                 // relative
+            (&real, root.clone()),                               // real mode
+            (&p, precious.clone()),                              // outside the sandbox
+            (&p, t.path().to_path_buf()),                        // the base itself
+            (&p, p.data_dir().to_path_buf()),                    // the sandbox dir (holds app.db)
+            (&p, drives.clone()),                                // the drives dir itself
+            (&p, drives.join("C").join("deeper")),               // not a direct child
+            (&p, drives.join("..").join("..").join("precious")), // escapes with ..
+            (&p, PathBuf::from("drives").join("C")),             // relative
         ];
         for (paths, r) in bad {
             let e = materialise(paths, &r, DEFAULT_SCALE).unwrap_err();

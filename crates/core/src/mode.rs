@@ -18,10 +18,8 @@ impl Mode {
     /// Pure rule: a debug build is always sandbox (dev never touches the real disk); a release build
     /// is sandbox only when the env var says so.
     pub fn choose(debug_build: bool, sandbox_env: Option<&str>) -> Mode {
-        let forced = matches!(
-            sandbox_env.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
-            Some("1" | "true" | "yes")
-        );
+        let forced =
+            matches!(sandbox_env.map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("1" | "true" | "yes"));
         if debug_build || forced {
             Mode::Sandbox
         } else {

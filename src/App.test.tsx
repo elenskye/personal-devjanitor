@@ -21,6 +21,16 @@ describe('App (mock)', () => {
     expect(c.getAttribute('aria-checked')).toBe('false');
     expect((screen.getByRole('button', { name: 'SCAN' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: '发送' }) as HTMLButtonElement).disabled).toBe(true);
+    // nothing scanned yet: the top bar has no drive chips (R1-Disk-First)
+    expect(document.querySelectorAll('header .dj-drive')).toHaveLength(0);
+  });
+
+  it('pages not built yet say which phase builds them', async () => {
+    render(<App />);
+    for (const [key, label, phase] of [['2', 'CLEAN', 5], ['3', 'ENV', 6], ['4', 'AGENT', 7]] as const) {
+      act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true })); });
+      expect(screen.getByRole('region', { name: label }).textContent).toContain(`Phase ${phase}`);
+    }
   });
 
   it('SET → 浅色 redraws the root and persists through the api', async () => {

@@ -85,10 +85,7 @@ pub fn base_dir(env: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
 
 #[cfg(windows)]
 fn default_base(env: impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf> {
-    env("LOCALAPPDATA")
-        .filter(|p| p.is_absolute())
-        .map(|p| p.join(APP_DIR))
-        .ok_or(Error::NoDataDir)
+    env("LOCALAPPDATA").filter(|p| p.is_absolute()).map(|p| p.join(APP_DIR)).ok_or(Error::NoDataDir)
 }
 
 /// Other OS: development only (the app ships for Windows).
@@ -110,8 +107,7 @@ mod tests {
     use std::collections::HashMap;
 
     fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
-        let m: HashMap<String, OsString> =
-            pairs.iter().map(|(k, v)| (k.to_string(), OsString::from(v))).collect();
+        let m: HashMap<String, OsString> = pairs.iter().map(|(k, v)| (k.to_string(), OsString::from(v))).collect();
         move |k| m.get(k).cloned()
     }
 
@@ -122,13 +118,8 @@ mod tests {
 
     #[test]
     fn override_wins() {
-        let got = base_dir(env(&[
-            (DATA_DIR_ENV, ABS),
-            ("LOCALAPPDATA", ABS),
-            ("XDG_DATA_HOME", ABS),
-            ("HOME", ABS),
-        ]))
-        .unwrap();
+        let got = base_dir(env(&[(DATA_DIR_ENV, ABS), ("LOCALAPPDATA", ABS), ("XDG_DATA_HOME", ABS), ("HOME", ABS)]))
+            .unwrap();
         assert_eq!(got, PathBuf::from(ABS));
     }
 
@@ -173,10 +164,7 @@ mod tests {
         assert_ne!(real.db_file(), sb.db_file());
         assert!(real.sandbox_drives_dir().is_none());
         assert!(real.sandbox_drive_root("C").is_none());
-        assert_eq!(
-            sb.sandbox_drive_root("C:").unwrap(),
-            Path::new(ABS).join(SANDBOX_DIR).join(DRIVES_DIR).join("C")
-        );
+        assert_eq!(sb.sandbox_drive_root("C:").unwrap(), Path::new(ABS).join(SANDBOX_DIR).join(DRIVES_DIR).join("C"));
     }
 
     #[test]

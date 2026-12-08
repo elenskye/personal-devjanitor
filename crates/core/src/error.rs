@@ -7,13 +7,19 @@ use std::path::{Path, PathBuf};
 #[derive(Debug)]
 pub enum Error {
     /// A filesystem operation failed on `path`.
-    Io { path: PathBuf, source: std::io::Error },
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     Db(rusqlite::Error),
     Json(serde_json::Error),
     /// No place for the data directory (no `%LOCALAPPDATA%` / `$HOME`, and no `DEVJANITOR_DATA_DIR`).
     NoDataDir,
     /// `app.db` was written by a newer DevJanitor (its schema version is above what this build knows).
-    DbTooNew { found: u32, known: u32 },
+    DbTooNew {
+        found: u32,
+        known: u32,
+    },
     /// A safety check refused the operation (e.g. the sandbox asked to touch a path outside itself).
     Refused(String),
 }

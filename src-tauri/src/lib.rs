@@ -33,9 +33,8 @@ struct AppState {
 impl AppState {
     fn with_db<T>(&self, f: impl FnOnce(&Connection) -> devjanitor_core::Result<T>) -> CmdResult<T> {
         let lock = self.db.as_ref().map_err(Clone::clone)?;
-        let conn = lock
-            .lock()
-            .map_err(|_| CmdError { code: "internal".into(), message: "database lock poisoned".into() })?;
+        let conn =
+            lock.lock().map_err(|_| CmdError { code: "internal".into(), message: "database lock poisoned".into() })?;
         Ok(f(&conn)?)
     }
 }
@@ -71,11 +70,7 @@ struct AppInfo {
 
 #[tauri::command]
 fn app_info(app: tauri::AppHandle, state: State<'_, AppState>) -> AppInfo {
-    AppInfo {
-        version: app.package_info().version.to_string(),
-        mode: state.mode,
-        data_dir: state.data_dir.clone(),
-    }
+    AppInfo { version: app.package_info().version.to_string(), mode: state.mode, data_dir: state.data_dir.clone() }
 }
 
 // async: sync commands run on the main (UI) thread; these touch the disk.

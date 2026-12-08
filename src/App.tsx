@@ -9,6 +9,7 @@ import { Strip } from './shell/Strip';
 import { STAGE_ID, TopBar, tabId } from './shell/TopBar';
 import { DiskPage } from './pages/DiskPage';
 import { SetPage } from './pages/SetPage';
+import { Later } from './pages/Later';
 
 const defaultDrive = (ds: Drive[]) => (ds.find((d) => d.letter.toUpperCase() === 'C:') ?? ds[0])?.id ?? null;
 
@@ -19,6 +20,9 @@ export function App() {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [drives, setDrives] = useState<Drive[]>([]);
   const [drive, setDrive] = useState<string | null>(null);
+  // The top bar's chips switch between drives that have a scan (design: none before the first scan, R1-Disk-First).
+  // Nothing is scanned until Phase 3–4, so the list stays empty.
+  const scanned: Drive[] = [];
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [slots, setSlots] = useState<SlotTargets>({});
   const topRight = useCallback((el: HTMLElement | null) => setSlots((s) => (s.topRight === el ? s : { ...s, topRight: el })), []);
@@ -52,16 +56,16 @@ export function App() {
 
   const stage: Record<Page, ReactNode> = {
     disk: <DiskPage drives={drives} picked={picked} toggle={toggle} />,
-    clean: null,
-    env: null,
-    agent: null,
+    clean: <Later label="CLEAN" phase={5} />,
+    env: <Later label="ENV" phase={6} />,
+    agent: <Later label="AGENT" phase={7} />,
     set: <SetPage pref={pref} setPref={setPref} info={info} />,
   };
 
   return (
     <div className="pk pk-dots dj" data-theme={theme}>
       <SlotContext.Provider value={slots}>
-        <TopBar page={page} go={go} drives={drives} drive={drive} pickDrive={setDrive} rightRef={topRight} />
+        <TopBar page={page} go={go} drives={scanned} drive={drive} pickDrive={setDrive} rightRef={topRight} />
         <main className="dj-stage" id={STAGE_ID} role="tabpanel" aria-labelledby={tabId(page)}>{stage[page]}</main>
         <Strip leftRef={stripLeft} />
       </SlotContext.Provider>

@@ -4,32 +4,33 @@
 
 ## 现在（2026-12-08）
 
-- **v1.0.0 Phase 3（扫描引擎）做完**，下一步 Phase 4（磁盘页）。没有正式版。
-- 有的：Tauri 工程（无系统标题栏，顶栏画窗口按钮）、五页导航（Ctrl+1～5）、深浅跟随系统、`?mock`、假 C 盘和沙盒、SQLite（`app.db`、设置、`scan.db`）、认盘。
-- 扫描（`crates/core/src/scan/`，做法见 `docs/architecture.md`「扫描」「进程」）：读 MFT、提权的扫描助手和命名管道、普通遍历、内存里的树、存 `scan.db`。Tauri 命令 `scan_start` / `scan_summary` / `scan_children` 和 `scan://progress|done|error` 事件已接好，**界面还没用**（Phase 4 接）。
-- Actions 上真扫那台机器的 C 盘（2026-12-08）：约 144 万个条目（116 万文件、21 万文件夹），读 MFT 9.6 秒，普通遍历 488 秒（16 线程）；MFT 合计 123.54 GiB，和 `$Bitmap` 一字节不差；和普通遍历逐目录比 99.6% 的文件夹一样、差的字节 0.02%。现做的小虚拟盘上 23 个文件夹完全一样。
-- 页面：DISK 只有首次打开的选盘（SCAN 灰着）；SET 只有 LOOK 和 ABOUT；CLEAN / ENV / AGENT 是「在 Phase N 做」的占位。顶栏的盘按钮只给扫过的盘。
-- GitHub Actions：每次推 `main` 在 Windows 上编译、测试、两遍扫描核对、出 NSIS 安装包（Artifacts 里 `DevJanitor-setup`，留 14 天；`ntfs-fixture` 是那块小虚拟盘的镜像）。
+- **v1.0.0 Phase 4（磁盘页）做完**，下一步 Phase 5（清理）。没有正式版。
+- 有的：Tauri 工程、五页导航、深浅跟随系统、`?mock`、沙盒（假 C:、D:、E: 都能扫，显示的大小按设计的数）、SQLite、认盘、扫描引擎（MFT、扫描助手、普通遍历、`scan.db`）。
+- 磁盘页：选盘和扫描（进度、STOP、出错、没提权退回普通遍历）、canvas 树图（点了定位、双击钻进去）、虚拟滚动的文件树（排序、宽表多出文件数和修改时间、占用空间 / 文件长度切换）、搜索（扩展名、大小、天数、名字）、点图例的类别看扩展名合计、底条的 SHOW / COPY PATH / RECYCLE（再点一次确认）。做法见 `docs/architecture.md`「磁盘页」。
+- 文件类别（先看位置再看扩展名）和受保护的地方各只有一份规则：`crates/core/src/scan/labels.rs`、`crates/core/src/protect.rs`。Phase 5 在这上面加。
+- 100 万个节点的假盘在浏览器里量过：树图画一次约 70 毫秒（另有约 1.7 秒是在浏览器里现编假盘，真 App 里没有这一步），钻进去重画 12 毫秒，10 万行的文件夹滚动 60 fps、没有卡顿。
 - 设计画布：[DevJanitor Explore](https://claude.ai/artifact/X7vigj3imVNc5GcXmdyFWg)，源在 `design/`（见 `design/README.md`）。
 
 ## 没做完的
 
-- 安装包没在真 Windows 上装过、开过（窗口拖动、最大化、深浅跟随系统、WebView2 里的字体）；图标没在真任务栏上看过。
-- 扫描没在你的电脑上跑过：UAC 弹窗、速度、和资源管理器里看到的对不对，留到 v1.0.0 收尾验收。
-- UAC 弹窗现在不挂在 App 窗口上（可能跑到后面），Phase 4 接界面时一起处理。
-- 沙盒的 D:、E: 没有对应的假盘目录，扫它们会报错；沙盒里显示的大小是按真文件折算的，Phase 4 做页面时再定怎么显示。
+- 只在 Windows 上才有、这里没跑过的：真回收站（IFileOperation，装不下时 Windows 问要不要永久删除）、UAC 弹窗挂在 App 窗口上、读 MFT 时 STOP、在资源管理器里显示。回收站有一个 Actions 上的测试；其余留到 v1.0.0 收尾验收。
+- 安装包没在真 Windows 上装过、开过（窗口拖动、最大化、深浅、字体、图标）。
+- 扫描没在你的电脑上跑过：UAC、速度、和资源管理器对不对，留到收尾验收。
+- 树图的 CLEAN 上色是灰的：「能不能清」的规则 Phase 5 才有。
+- 移到回收站后「差额」会变大（盘的已用没重读），重扫就好。
+- 重开 App 后第一次看一块盘要从 `scan.db` 读整棵树（大盘几秒）。
 
 ## 等你做的
 
-1. 想先看一眼的话：Actions 最新一次运行里下 `DevJanitor-setup`，装上开开（装到当前用户，不要管理员权限；没签名，Windows 会提示「未知发布者」）。不看也不挡 Phase 4。
-2. 做到那一步再问你、现在不用答：
-   - Phase 5：系统类（`C:\Windows\Temp`、更新缓存）要管理员权限才删得掉，又在受保护的地方里，由谁删；点 CLEAN 前要不要再确认一次；多大算大文件、多久算很久没动。
+1. 想看一眼的话：Actions 最新一次运行里下 `DevJanitor-setup`，装上开开（装到当前用户，不要管理员；没签名，会提示「未知发布者」）。不看也不挡 Phase 5。
+2. Phase 5 开工前要和你过：清理类别清单；系统类（`C:\Windows\Temp`、更新缓存）要管理员权限，由谁删；点 CLEAN 前要不要再确认一次；多大算大文件、多久算很久没动。
+3. 做到那一步再问你、现在不用答：
    - Phase 7：移到回收站以后空间没真腾出来（清空才算），Agent 报数时怎么说；Agent 的说明里哪些固定、不让改；真 DeepSeek 测试要一把 Key（到时用安全的方式给，不贴在对话里、不进仓库）。
    - Phase 8：更新下好后点 LATER 是下次打开再问还是关 App 时自己装；自动更新的签名私钥要你放进 GitHub 仓库的 Secrets（到时给步骤）。
 
 ## 要留意
 
-- **云端会话跑在 Linux 上**，运行不了 Windows 程序：编译和 Windows 上的测试靠 GitHub Actions，界面只能在浏览器里用 `?mock` 看（`pnpm build && pnpm shot`）。本地编 Tauri 那个 crate 要的库见 `docs/architecture.md`「怎么验证」。
+- **云端会话跑在 Linux 上**，运行不了 Windows 程序：编译和 Windows 上的测试靠 GitHub Actions，界面只能在浏览器里用 `?mock` 看（`pnpm build && pnpm shot`，流畅度 `pnpm perf`）。本地编 Tauri 那个 crate 要的库见 `docs/architecture.md`「怎么验证」。
 - **普通遍历慢**（真 C 盘 8 分钟，MFT 10 秒）：只在没提权、不是 NTFS 时用。系统压缩（WOF）的文件要对每个 2 KB 以上的文件多问一次大小，这一项占了约五分之一。
 - **Rust 1.100** 起 clippy 多了 `chunks_exact_to_as_chunks`：按定长切片用 `as_chunks::<N>()`。
 - 小虚拟盘里的 WOF 压缩（`compact /exe`）在 Actions 上经常做不成，脚本里是尽量做；WOF 靠真 C 盘那遍核对。

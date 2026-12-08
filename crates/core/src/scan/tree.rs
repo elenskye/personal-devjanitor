@@ -1,10 +1,18 @@
 //! The scanned tree: an arena of nodes built from an [`Entry`] stream, sizes rolled up, children
-//! largest first. Built for millions of nodes: `u32` indices, names in one string buffer.
+//! largest first. Built for millions of nodes: `u32` indices, names in one string buffer, children in
+//! one flat vector (a per-node `Vec` would cost an allocation and 24 bytes each).
 
 use super::{Entry, Source};
+use std::cmp::Ordering;
 
 /// Index of a node in [`Tree`]; the root is `0`.
 pub type NodeId = u32;
+
+/// Marks "parent unknown" while linking.
+const NONE: u32 = u32::MAX;
+
+/// Name of the synthetic folder that adopts entries whose parent never arrived.
+pub const ORPHANS: &str = "$Orphans";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Node {
@@ -13,7 +21,8 @@ pub struct Node {
     /// Own bytes for files; subtree sums for folders (own index allocation included).
     pub len: u64,
     pub alloc: u64,
-    /// Files below (a file counts itself as 1); folders below (excluding itself).
+    /// Files below (a file counts itself as 1, a hard-link duplicate as 0: it is counted at its first
+    /// name); folders below (excluding itself).
     pub files: u64,
     pub dirs: u64,
     /// FILETIME; folders: their own, not the newest below.
@@ -27,18 +36,153 @@ pub struct Tree {
     pub source: Source,
     /// The volume's used bytes (total − free) when known; drives the gap.
     pub volume_used: Option<u64>,
+    nodes: Vec<Node>,
+    /// All names back to back; `spans[i]` = (offset, len) of node `i`'s name.
+    names: String,
+    spans: Vec<(u32, u32)>,
+    /// `ranges[i]` = (start, len) of node `i`'s children inside `children`.
+    ranges: Vec<(u32, u32)>,
+    children: Vec<NodeId>,
 }
 
 impl Tree {
     /// Builds from entries in any order. `root` is the root entry's id. Entries whose parent never
-    /// arrives are attached under a synthetic root child named `$Orphans`.
-    pub fn build(source: Source, root: u64, entries: Vec<Entry>, volume_used: Option<u64>) -> Tree {
-        let _ = (source, root, entries, volume_used);
-        todo!("Phase 3: tree")
+    /// arrives (or that sit in a parent cycle) are attached under a synthetic root child named `$Orphans`.
+    pub fn build(source: Source, root: u64, mut entries: Vec<Entry>, volume_used: Option<u64>) -> Tree {
+        // Root first, the rest sorted by id: ids then map to indices by binary search (ids are sparse:
+        // MFT record numbers, hard-link names ≥ 1<<48) and "lowest id wins" for hard links is just
+        // "first index wins". Duplicate ids: the first is kept.
+        let root_entry = match entries.iter().position(|e| e.id == root) {
+            Some(p) => entries.swap_remove(p),
+            None => Entry {
+                id: root,
+                parent: root,
+                name: String::new(),
+                is_dir: true,
+                len: 0,
+                alloc: 0,
+                modified: 0,
+                attrs: super::attr::DIRECTORY,
+                file_key: None,
+            },
+        };
+        entries.retain(|e| e.id != root);
+        entries.sort_by_key(|e| e.id);
+        entries.dedup_by_key(|e| e.id);
+        let ids: Vec<u64> = entries.iter().map(|e| e.id).collect();
+        let index_of = |id: u64| -> Option<u32> {
+            if id == root {
+                Some(0)
+            } else {
+                ids.binary_search(&id).ok().map(|i| i as u32 + 1)
+            }
+        };
+
+        let n = entries.len() + 1;
+        assert!(n < NONE as usize - 1, "tree too large for u32 ids");
+        let mut nodes: Vec<Node> = Vec::with_capacity(n + 1);
+        let mut names = String::new();
+        let mut spans: Vec<(u32, u32)> = Vec::with_capacity(n + 1);
+        let mut par: Vec<u32> = Vec::with_capacity(n + 1);
+        let mut keys: Vec<(u64, u32)> = Vec::new();
+        for (i, e) in std::iter::once(root_entry).chain(entries).enumerate() {
+            spans.push((names.len() as u32, e.name.len() as u32));
+            names.push_str(&e.name);
+            par.push(if i == 0 { 0 } else { index_of(e.parent).unwrap_or(NONE) });
+            if let (false, Some(k)) = (e.is_dir, e.file_key) {
+                keys.push((k, i as u32));
+            }
+            nodes.push(Node {
+                parent: 0,
+                is_dir: e.is_dir,
+                len: e.len,
+                alloc: e.alloc,
+                files: u64::from(!e.is_dir),
+                dirs: 0,
+                modified: e.modified,
+                attrs: e.attrs,
+                link_dup: false,
+            });
+        }
+
+        // Hard links: per key, the lowest index (= lowest id) keeps the bytes.
+        keys.sort_unstable();
+        for w in keys.windows(2) {
+            if w[0].0 == w[1].0 {
+                let d = &mut nodes[w[1].1 as usize];
+                (d.link_dup, d.len, d.alloc, d.files) = (true, 0, 0, 0);
+            }
+        }
+        drop(keys);
+
+        // A file can't be a parent.
+        for p in par.iter_mut().skip(1) {
+            if *p != NONE && !nodes[*p as usize].is_dir {
+                *p = NONE;
+            }
+        }
+        break_cycles(&mut par);
+        if par.contains(&NONE) {
+            let orphans = n as u32;
+            for p in par.iter_mut() {
+                if *p == NONE {
+                    *p = orphans;
+                }
+            }
+            spans.push((names.len() as u32, ORPHANS.len() as u32));
+            names.push_str(ORPHANS);
+            par.push(0);
+            nodes.push(Node {
+                parent: 0,
+                is_dir: true,
+                len: 0,
+                alloc: 0,
+                files: 0,
+                dirs: 0,
+                modified: 0,
+                attrs: super::attr::DIRECTORY,
+                link_dup: false,
+            });
+        }
+        for (node, &p) in nodes.iter_mut().zip(&par) {
+            node.parent = p;
+        }
+
+        let (ranges, mut children) = link_children(&par);
+        roll_up(&mut nodes, &ranges, &children);
+        sort_children(&nodes, &names, &spans, &ranges, &mut children);
+        Tree { source, volume_used, nodes, names, spans, ranges, children }
+    }
+
+    /// Rebuilds a tree from nodes that are already rolled up (what [`Tree::build`] produced and the
+    /// store saved): node `i` has name `names[spans[i].0..][..spans[i].1]`. Only the child lists are
+    /// derived. `None` when the parts are inconsistent (corrupt store): bad lengths or parents, name
+    /// spans outside the buffer or off a char boundary, or a root that isn't its own parent.
+    pub fn from_parts(
+        source: Source,
+        volume_used: Option<u64>,
+        nodes: Vec<Node>,
+        names: String,
+        spans: Vec<(u32, u32)>,
+    ) -> Option<Tree> {
+        let n = nodes.len();
+        if n == 0 || n != spans.len() || n >= NONE as usize || nodes[0].parent != 0 {
+            return None;
+        }
+        if nodes.iter().any(|x| x.parent as usize >= n) {
+            return None;
+        }
+        for &(o, l) in &spans {
+            names.get(o as usize..o as usize + l as usize)?;
+        }
+        let par: Vec<u32> = nodes.iter().map(|x| x.parent).collect();
+        let (ranges, mut children) = link_children(&par);
+        sort_children(&nodes, &names, &spans, &ranges, &mut children);
+        Some(Tree { source, volume_used, nodes, names, spans, ranges, children })
     }
 
     pub fn len(&self) -> usize {
-        todo!()
+        self.nodes.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -46,35 +190,317 @@ impl Tree {
     }
 
     pub fn node(&self, id: NodeId) -> &Node {
-        let _ = id;
-        todo!()
+        &self.nodes[id as usize]
+    }
+
+    /// All nodes, index = [`NodeId`] (the store saves them in this order).
+    pub fn nodes(&self) -> &[Node] {
+        &self.nodes
+    }
+
+    pub fn ids(&self) -> std::ops::Range<NodeId> {
+        0..self.nodes.len() as NodeId
     }
 
     pub fn name(&self, id: NodeId) -> &str {
-        let _ = id;
-        todo!()
+        let (o, l) = self.spans[id as usize];
+        &self.names[o as usize..(o + l) as usize]
     }
 
     /// Children, largest `alloc` first (ties: name).
     pub fn children(&self, id: NodeId) -> &[NodeId] {
-        let _ = id;
-        todo!()
+        let (s, l) = self.ranges[id as usize];
+        &self.children[s as usize..(s + l) as usize]
     }
 
     /// `\`-joined path below the root (`Users\me`); the root is `""`.
     pub fn path(&self, id: NodeId) -> String {
-        let _ = id;
-        todo!()
+        let mut parts = Vec::new();
+        let mut cur = id;
+        // The step cap stops a (corrupt) parent cycle from looping forever.
+        while cur != 0 && parts.len() <= self.nodes.len() {
+            parts.push(self.name(cur));
+            cur = self.nodes[cur as usize].parent;
+        }
+        parts.reverse();
+        parts.join("\\")
     }
 
     /// Node at a `\`- or `/`-separated relative path, matched case-insensitively (as Windows does).
     pub fn find(&self, rel: &str) -> Option<NodeId> {
-        let _ = rel;
-        todo!()
+        let mut cur: NodeId = 0;
+        for comp in rel.split(['\\', '/']).filter(|c| !c.is_empty()) {
+            cur = *self.children(cur).iter().find(|&&c| cmp_ci(self.name(c), comp) == Ordering::Equal)?;
+        }
+        Some(cur)
+    }
+
+    /// Allocated bytes of the whole tree.
+    pub fn root_alloc(&self) -> u64 {
+        self.nodes[0].alloc
     }
 
     /// Volume used bytes the tree can't account for (`volume_used − root alloc`, never negative).
     pub fn gap_bytes(&self) -> u64 {
-        todo!()
+        self.volume_used.unwrap_or(0).saturating_sub(self.root_alloc())
+    }
+}
+
+/// Case-insensitive name order without allocating.
+fn cmp_ci(a: &str, b: &str) -> Ordering {
+    a.chars().flat_map(char::to_lowercase).cmp(b.chars().flat_map(char::to_lowercase))
+}
+
+/// Re-parents one node of every parent cycle to `NONE` (→ `$Orphans`). `par[0]` is the root (its own
+/// parent, a done node); `NONE` entries are orphans already.
+fn break_cycles(par: &mut [u32]) {
+    // 0 = unvisited, 1 = on the current walk, 2 = known to end at the root or at an orphan.
+    let mut state = vec![0u8; par.len()];
+    state[0] = 2;
+    let mut walk = Vec::new();
+    for start in 1..par.len() {
+        let mut cur = start;
+        loop {
+            match state[cur] {
+                2 => break,
+                // Walked into itself: `cur` is on a cycle.
+                1 => {
+                    par[cur] = NONE;
+                    break;
+                }
+                _ => {}
+            }
+            state[cur] = 1;
+            walk.push(cur);
+            if par[cur] == NONE {
+                break;
+            }
+            cur = par[cur] as usize;
+        }
+        for w in walk.drain(..) {
+            state[w] = 2;
+        }
+    }
+}
+
+/// Flat child lists from a parent array (counting pass, then fill); the root is nobody's child.
+fn link_children(par: &[u32]) -> (Vec<(u32, u32)>, Vec<NodeId>) {
+    let mut ranges = vec![(0u32, 0u32); par.len()];
+    for &p in &par[1..] {
+        ranges[p as usize].1 += 1;
+    }
+    let mut at = 0;
+    for r in ranges.iter_mut() {
+        r.0 = at;
+        at += r.1;
+    }
+    let mut fill = vec![0u32; par.len()];
+    let mut children = vec![0; par.len() - 1];
+    for (i, &p) in par.iter().enumerate().skip(1) {
+        let r = ranges[p as usize];
+        children[(r.0 + fill[p as usize]) as usize] = i as NodeId;
+        fill[p as usize] += 1;
+    }
+    (ranges, children)
+}
+
+/// Adds every node into its parent, children before parents, without recursion (trees can be
+/// hundreds of thousands deep): breadth-first order, walked backwards.
+fn roll_up(nodes: &mut [Node], ranges: &[(u32, u32)], children: &[NodeId]) {
+    let mut order: Vec<NodeId> = Vec::with_capacity(nodes.len());
+    order.push(0);
+    let mut head = 0;
+    while head < order.len() {
+        let (s, l) = ranges[order[head] as usize];
+        order.extend_from_slice(&children[s as usize..(s + l) as usize]);
+        head += 1;
+    }
+    for &id in order[1..].iter().rev() {
+        let c = nodes[id as usize].clone();
+        let p = &mut nodes[c.parent as usize];
+        p.len = p.len.saturating_add(c.len);
+        p.alloc = p.alloc.saturating_add(c.alloc);
+        p.files += c.files;
+        p.dirs += c.dirs + u64::from(c.is_dir);
+    }
+}
+
+fn sort_children(nodes: &[Node], names: &str, spans: &[(u32, u32)], ranges: &[(u32, u32)], children: &mut [NodeId]) {
+    let name = |i: NodeId| {
+        let (o, l) = spans[i as usize];
+        &names[o as usize..(o + l) as usize]
+    };
+    for &(s, l) in ranges {
+        if l > 1 {
+            children[s as usize..(s + l) as usize].sort_unstable_by(|&a, &b| {
+                nodes[b as usize]
+                    .alloc
+                    .cmp(&nodes[a as usize].alloc)
+                    .then_with(|| cmp_ci(name(a), name(b)))
+                    .then_with(|| name(a).cmp(name(b)))
+                    .then(a.cmp(&b))
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scan::attr;
+    use std::time::Instant;
+
+    fn dir(id: u64, parent: u64, name: &str) -> Entry {
+        Entry {
+            id,
+            parent,
+            name: name.into(),
+            is_dir: true,
+            len: 0,
+            alloc: 0,
+            modified: 7,
+            attrs: attr::DIRECTORY,
+            file_key: None,
+        }
+    }
+
+    fn file(id: u64, parent: u64, name: &str, len: u64, alloc: u64) -> Entry {
+        Entry { id, parent, name: name.into(), is_dir: false, len, alloc, modified: 9, attrs: 0, file_key: None }
+    }
+
+    fn sample() -> Tree {
+        let mut link_a = file(30, 2, "a.bin", 100, 4096);
+        link_a.file_key = Some(30);
+        let mut link_b = file((1 << 48) + 1, 3, "b-link.bin", 100, 4096);
+        link_b.file_key = Some(30);
+        let mut reparse = dir(6, 0, "Junction");
+        reparse.attrs |= attr::REPARSE;
+        let mut d2 = dir(2, 0, "Alpha");
+        d2.alloc = 4096; // folder's own index
+        let entries = vec![
+            link_b,
+            file(10, 3, "Big.iso", 1000, 8192),
+            dir(3, 0, "beta"),
+            d2,
+            link_a,
+            file(11, 2, "small.txt", 5, 4096),
+            reparse,
+            dir(0, 0, ""),
+            file(50, 999, "lost.txt", 1, 4096), // parent never arrives
+        ];
+        Tree::build(Source::Walk, 0, entries, Some(100_000))
+    }
+
+    #[test]
+    fn rolls_up_and_orders() {
+        let t = sample();
+        let root = t.node(0);
+        // 4096 (Alpha) + 4096 (a.bin) + 4096 (small) + 8192 (Big) + 0 (dup) + 4096 (lost)
+        assert_eq!(root.alloc, 24576);
+        assert_eq!(t.root_alloc(), 24576);
+        assert_eq!((root.files, root.dirs), (4, 4)); // a.bin small Big lost; Alpha beta Junction $Orphans
+        assert_eq!(t.gap_bytes(), 100_000 - 24576);
+
+        let names: Vec<&str> = t.children(0).iter().map(|&c| t.name(c)).collect();
+        // alloc desc: Alpha 12288, beta 8192, $Orphans 4096, Junction 0
+        assert_eq!(names, ["Alpha", "beta", "$Orphans", "Junction"]);
+        let alpha = t.find("alpha").unwrap();
+        assert_eq!(t.node(alpha).alloc, 12288);
+        assert_eq!(t.name(t.children(alpha)[0]), "a.bin");
+        assert_eq!(t.path(alpha), "Alpha");
+    }
+
+    #[test]
+    fn hard_links_count_once_lowest_id_wins() {
+        let t = sample();
+        let a = t.find(r"Alpha\a.bin").unwrap();
+        let b = t.find("beta/b-link.bin").unwrap();
+        assert!(!t.node(a).link_dup);
+        assert!(t.node(b).link_dup);
+        assert_eq!((t.node(b).len, t.node(b).alloc, t.node(b).files), (0, 0, 0));
+        assert_eq!(t.node(t.find("beta").unwrap()).alloc, 8192);
+    }
+
+    #[test]
+    fn orphans_and_reparse() {
+        let t = sample();
+        let o = t.find("$orphans").unwrap();
+        assert_eq!(t.children(o).len(), 1);
+        assert_eq!(t.path(t.children(o)[0]), r"$Orphans\lost.txt");
+        let j = t.find("Junction").unwrap();
+        assert!(t.children(j).is_empty());
+        assert_ne!(t.node(j).attrs & attr::REPARSE, 0);
+        assert_eq!(t.find(""), Some(0));
+        assert_eq!(t.find("nope\\x"), None);
+        assert_eq!(t.find("beta\\Big.iso\\x"), None);
+    }
+
+    #[test]
+    fn no_orphans_dir_when_not_needed() {
+        let t = Tree::build(Source::Mft, 5, vec![dir(5, 5, ""), file(6, 5, "x", 1, 1)], None);
+        assert_eq!(t.len(), 2);
+        assert_eq!(t.find("$Orphans"), None);
+        assert_eq!(t.gap_bytes(), 0);
+    }
+
+    #[test]
+    fn cycles_become_orphans() {
+        let entries = vec![dir(0, 0, ""), dir(1, 2, "a"), dir(2, 1, "b"), file(3, 2, "f", 7, 8), dir(4, 4, "self")];
+        let t = Tree::build(Source::Walk, 0, entries, None);
+        let o = t.find("$Orphans").unwrap();
+        assert_eq!(t.children(o).len(), 2); // one member of the a/b cycle, and "self"
+        assert_eq!(t.root_alloc(), 8);
+        assert_eq!(t.node(0).files, 1);
+        for id in t.ids() {
+            let _ = t.path(id); // terminates
+        }
+    }
+
+    #[test]
+    fn deep_chain_does_not_overflow() {
+        let n = 100_000u64;
+        let mut e = vec![dir(0, 0, "")];
+        for i in 1..=n {
+            e.push(dir(i, i - 1, "d"));
+        }
+        e.push(file(n + 1, n, "leaf", 3, 4096));
+        let t = Tree::build(Source::Walk, 0, e, None);
+        assert_eq!(t.root_alloc(), 4096);
+        assert_eq!(t.node(0).dirs, n);
+        assert_eq!(t.path(n as NodeId + 1).len(), (n as usize) * 2 + 4);
+        drop(t); // no recursive Drop either
+    }
+
+    /// `n` entries below the root: n/20 folders (a bushy tree), the rest files.
+    fn synthetic(n: u64) -> Vec<Entry> {
+        let mut e = vec![dir(0, 0, "")];
+        let dirs = n / 20;
+        for i in 1..=dirs {
+            e.push(dir(i, i / 8, &format!("dir{i}")));
+        }
+        for i in 0..n - dirs {
+            let a = (i % 5000 + 4095) & !4095;
+            let mut f = file(dirs + 1 + i, 1 + (i * 7919) % dirs, &format!("file{i}.dat"), i % 5000, a);
+            f.file_key = Some(f.id);
+            e.push(f);
+        }
+        e
+    }
+
+    #[test]
+    fn fifty_k_synthetic() {
+        let t = Tree::build(Source::Mft, 0, synthetic(50_000), None);
+        assert_eq!(t.len(), 50_001);
+        assert_eq!(t.node(0).files + t.node(0).dirs, 50_000);
+    }
+
+    #[test]
+    #[ignore = "perf: 1M entries"]
+    fn million_entries() {
+        let e = synthetic(1_000_000);
+        let start = Instant::now();
+        let t = Tree::build(Source::Mft, 0, e, None);
+        eprintln!("build 1M: {:?}", start.elapsed());
+        assert_eq!(t.len(), 1_000_001);
     }
 }

@@ -132,7 +132,10 @@ $pattern = [byte[]]::new(262144)
 for ($k = 0; $k -lt $pattern.Length; $k++) { $pattern[$k] = [byte](($k * 7) % 251) }
 New-Dir "$R\wof"
 [IO.File]::WriteAllBytes($wof, $pattern)
-Invoke-Tool compact @('/c', '/q', '/exe:xpress4k', $wof)
+# Best effort: compact /exe refuses this VHD on the runner ([ERR], exit 1); then the file stays plain and
+# WOF is covered by the C: check only.
+& compact /c /q /exe:xpress4k $wof 2>&1 | Out-Host
+if ($LASTEXITCODE -ne 0) { Write-Warning "WOF compression unavailable on the fixture volume ($LASTEXITCODE)" }
 
 # Reparse points (listed, never followed): a junction and a directory symlink, both on this volume.
 New-Dir "$R\reparse"

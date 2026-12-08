@@ -57,6 +57,8 @@
 | GitHub Actions（Windows 机器，有管理员权限） | 每次推送：编译、全部测试、出安装包；真读那台机器 C 盘的 MFT，和普通遍历、卷的已用空间对；在临时目录里真删、真进回收站 |
 | 站主的 Windows 电脑 | v1.0.0 收尾时用本地的 Agent 验收：真 C 盘的速度和准确性、UAC、界面手感、真 DeepSeek |
 
+云端会话里：Tauri 那个 crate 要先装 GTK / WebKit 的开发库（`libwebkit2gtk-4.1-dev`、`libgtk-3-dev`）才编得过；只在 Windows 上编的代码用 `x86_64-pc-windows-gnu` 目标（装 `gcc-mingw-w64-x86-64`）跑 `cargo clippy -p devjanitor-core` 先查一遍。Rust 的格式照根目录的 `rustfmt.toml`（一行 120）。
+
 云端会话跑不了 Windows 程序，所以 Phase 中间「界面在真窗口里什么样」只能看浏览器里的；这一条留到站主本机验收。
 
 ## 正式版

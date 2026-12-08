@@ -105,16 +105,6 @@ impl Tree {
             });
         }
 
-        // Hard links: per key, the lowest index (= lowest id) keeps the bytes.
-        keys.sort_unstable();
-        for w in keys.windows(2) {
-            if w[0].0 == w[1].0 {
-                let d = &mut nodes[w[1].1 as usize];
-                (d.link_dup, d.len, d.alloc, d.files) = (true, 0, 0, 0);
-            }
-        }
-        drop(keys);
-
         // A file can't be a parent.
         for p in par.iter_mut().skip(1) {
             if *p != NONE && !nodes[*p as usize].is_dir {
@@ -147,6 +137,29 @@ impl Tree {
         for (node, &p) in nodes.iter_mut().zip(&par) {
             node.parent = p;
         }
+
+        // Hard links: per key, the name with the smallest path (case-insensitive) keeps the bytes. By
+        // path, not by id, so the MFT and the walk (whose ids depend on thread timing) agree on which
+        // folder a linked file's size lands in.
+        keys.sort_unstable();
+        let path_key = |mut i: u32| {
+            let mut parts = Vec::new();
+            while i != 0 && parts.len() <= par.len() {
+                let (o, l) = spans[i as usize];
+                parts.push(names[o as usize..(o + l) as usize].to_lowercase());
+                i = par[i as usize];
+            }
+            parts.reverse();
+            parts.join("\\")
+        };
+        for group in keys.chunk_by(|a, b| a.0 == b.0).filter(|g| g.len() > 1) {
+            let keep = group.iter().map(|&(_, i)| (path_key(i), i)).min().map(|(_, i)| i);
+            for &(_, i) in group.iter().filter(|&&(_, i)| Some(i) != keep) {
+                let d = &mut nodes[i as usize];
+                (d.link_dup, d.len, d.alloc, d.files) = (true, 0, 0, 0);
+            }
+        }
+        drop(keys);
 
         let (ranges, mut children) = link_children(&par);
         roll_up(&mut nodes, &ranges, &children);
@@ -368,6 +381,19 @@ mod tests {
         Entry { id, parent, name: name.into(), is_dir: false, len, alloc, modified: 9, attrs: 0, file_key: None }
     }
 
+    #[test]
+    fn hard_link_keeper_is_by_path_not_id() {
+        let mut low = file(40, 2, "x.bin", 10, 4096); // lower id, but under "zeta"
+        low.file_key = Some(40);
+        let mut high = file(41, 3, "x.bin", 10, 4096);
+        high.file_key = Some(40);
+        let t =
+            Tree::build(Source::Walk, 0, vec![dir(0, 0, ""), dir(2, 0, "zeta"), dir(3, 0, "Alpha"), low, high], None);
+        assert!(t.node(t.find(r"zeta\x.bin").unwrap()).link_dup);
+        assert!(!t.node(t.find(r"alpha\x.bin").unwrap()).link_dup);
+        assert_eq!(t.node(t.find("Alpha").unwrap()).alloc, 4096);
+    }
+
     fn sample() -> Tree {
         let mut link_a = file(30, 2, "a.bin", 100, 4096);
         link_a.file_key = Some(30);
@@ -411,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn hard_links_count_once_lowest_id_wins() {
+    fn hard_links_count_once_smallest_path_wins() {
         let t = sample();
         let a = t.find(r"Alpha\a.bin").unwrap();
         let b = t.find("beta/b-link.bin").unwrap();

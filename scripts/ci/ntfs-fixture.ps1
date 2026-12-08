@@ -135,7 +135,10 @@ New-Dir "$R\wof"
 # Best effort: compact /exe refuses this VHD on the runner ([ERR], exit 1); then the file stays plain and
 # WOF is covered by the C: check only.
 & compact /c /q /exe:xpress4k $wof 2>&1 | Out-Host
-if ($LASTEXITCODE -ne 0) { Write-Warning "WOF compression unavailable on the fixture volume ($LASTEXITCODE)" }
+if ($LASTEXITCODE -ne 0) {
+    Write-Warning "WOF compression unavailable on the fixture volume ($LASTEXITCODE)"
+    $global:LASTEXITCODE = 0 # the runner fails the step on a non-zero exit code left behind
+}
 
 # Reparse points (listed, never followed): a junction and a directory symlink, both on this volume.
 New-Dir "$R\reparse"

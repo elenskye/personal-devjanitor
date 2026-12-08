@@ -3,6 +3,11 @@
 //! call, with allocation size and file id, no per-file open). Elsewhere (dev / CI on Linux): `std::fs`.
 //! Several threads take folders from a shared queue. Reparse points are listed and not entered;
 //! folders that can't be opened are listed (empty) and counted.
+//!
+//! Resident data: NTFS keeps a small file's data inside its MFT record, so it occupies no cluster
+//! of its own (the MFT reader says `alloc` 0). A directory listing still reports an AllocationSize
+//! for it: the data size rounded up to 8. Real allocations are whole clusters, so on Windows an
+//! AllocationSize that is not a multiple of the volume's cluster size is taken as resident → 0.
 
 use super::{attr, Entry, Progress};
 use crate::error::{Error, Result};
@@ -67,6 +72,8 @@ pub fn read(
     };
     root_entry.attrs |= sys::root_attrs(&md);
 
+    // Once per walk: one folder tree is one volume (mount points are reparse points, not entered).
+    let cluster = sys::cluster_size(root);
     let threads = threads.max(1);
     let next_id = AtomicU64::new(1);
     let denied = AtomicU64::new(0);
@@ -84,7 +91,7 @@ pub fn read(
         for _ in 0..threads {
             let tx = tx.clone();
             let (queue, wake, next_id, denied) = (&queue, &wake, &next_id, &denied);
-            s.spawn(move || worker(queue, wake, next_id, denied, tx));
+            s.spawn(move || worker(queue, wake, next_id, denied, cluster, tx));
         }
         drop(tx); // the channel closes when the last worker is done
         for batch in rx {
@@ -109,7 +116,24 @@ pub fn read(
     Ok(stats)
 }
 
-fn worker(queue: &Mutex<Queue>, wake: &Condvar, next_id: &AtomicU64, denied: &AtomicU64, tx: mpsc::Sender<Vec<Entry>>) {
+/// `alloc` as a listing reports it → bytes in clusters of their own: not a whole number of clusters
+/// means resident data (see the module doc). `cluster` 0 = unknown, left as is.
+pub fn cluster_alloc(alloc: u64, cluster: u64) -> u64 {
+    if cluster > 0 && !alloc.is_multiple_of(cluster) {
+        0
+    } else {
+        alloc
+    }
+}
+
+fn worker(
+    queue: &Mutex<Queue>,
+    wake: &Condvar,
+    next_id: &AtomicU64,
+    denied: &AtomicU64,
+    cluster: u64,
+    tx: mpsc::Sender<Vec<Entry>>,
+) {
     loop {
         let job = {
             let mut q = queue.lock().unwrap();
@@ -126,7 +150,10 @@ fn worker(queue: &Mutex<Queue>, wake: &Condvar, next_id: &AtomicU64, denied: &At
                 q = wake.wait(q).unwrap();
             }
         };
-        let listing = sys::list_dir(&job, next_id);
+        let mut listing = sys::list_dir(&job, next_id);
+        for e in &mut listing.entries {
+            e.alloc = cluster_alloc(e.alloc, cluster);
+        }
         if listing.denied {
             denied.fetch_add(1, Ordering::Relaxed);
         }
@@ -149,10 +176,28 @@ mod sys {
     use windows::core::{HRESULT, PCWSTR};
     use windows::Win32::Foundation::{CloseHandle, ERROR_NO_MORE_FILES, HANDLE};
     use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo, GetFileInformationByHandleEx,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, OPEN_EXISTING,
+        CreateFileW, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo, GetDiskFreeSpaceW,
+        GetFileInformationByHandleEx, GetVolumePathNameW, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_BOTH_DIR_INFO,
+        FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
+
+    /// Cluster size of the volume `p` is on; 0 if it can't be found out.
+    pub fn cluster_size(p: &Path) -> u64 {
+        let p = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+        let wide: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
+        let mut vol = [0u16; 1024];
+        // SAFETY: `wide` is NUL-terminated; the crate passes `vol`'s length.
+        if unsafe { GetVolumePathNameW(PCWSTR(wide.as_ptr()), &mut vol) }.is_err() {
+            return 0;
+        }
+        let (mut spc, mut bps) = (0u32, 0u32);
+        // SAFETY: `vol` was NUL-terminated by the call above; out-pointers to live locals.
+        let ok = unsafe { GetDiskFreeSpaceW(PCWSTR(vol.as_ptr()), Some(&raw mut spc), Some(&raw mut bps), None, None) };
+        if ok.is_err() {
+            return 0;
+        }
+        u64::from(spc) * u64::from(bps)
+    }
 
     /// FILETIME of a std timestamp (the root's own).
     pub fn modified(md: &std::fs::Metadata) -> u64 {
@@ -306,6 +351,11 @@ mod sys {
     }
 
     pub fn root_attrs(_md: &std::fs::Metadata) -> u32 {
+        0
+    }
+
+    /// Unknown: block counts elsewhere are whole blocks already.
+    pub fn cluster_size(_p: &Path) -> u64 {
         0
     }
 
@@ -497,6 +547,16 @@ mod tests {
         assert_eq!((s1.dirs, s1.files), (30 + 150, 150));
         assert_eq!(shape(&t1), shape(&t8));
         assert_eq!(t1.root_alloc(), t8.root_alloc());
+    }
+
+    #[test]
+    fn resident_sizes_are_not_clusters() {
+        assert_eq!(cluster_alloc(0, 4096), 0);
+        assert_eq!(cluster_alloc(56, 4096), 0, "a resident file, listed 8-rounded");
+        assert_eq!(cluster_alloc(4096, 4096), 4096);
+        assert_eq!(cluster_alloc(3 * 65536, 65536), 3 * 65536);
+        assert_eq!(cluster_alloc(4096, 65536), 0);
+        assert_eq!(cluster_alloc(56, 0), 56, "unknown cluster size: unchanged");
     }
 
     #[test]

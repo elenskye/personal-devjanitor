@@ -24,6 +24,8 @@ pub struct ScanMeta {
     pub took_ms: u64,
     /// Ignored by [`Store::save`] (the tree's own count is stored); filled by [`Store::load`].
     pub nodes: u64,
+    /// MFT scans: clusters in use per the volume's $Bitmap, in bytes (`mft::Stats::used_bytes`).
+    pub used_bytes: Option<u64>,
 }
 
 // Sizes and FILETIMEs fit i64 (a FILETIME reaches i64::MAX in the year 30828), so `as i64` is lossless.
@@ -34,7 +36,8 @@ CREATE TABLE scans (
     finished_at INTEGER NOT NULL,
     took_ms     INTEGER NOT NULL,
     volume_used INTEGER,
-    nodes       INTEGER NOT NULL
+    nodes       INTEGER NOT NULL,
+    used_bytes  INTEGER
 );
 CREATE TABLE nodes (
     drive    TEXT NOT NULL,
@@ -98,14 +101,15 @@ impl Store {
             }
         }
         tx.execute(
-            "INSERT INTO scans VALUES (?1,?2,?3,?4,?5,?6)",
+            "INSERT INTO scans VALUES (?1,?2,?3,?4,?5,?6,?7)",
             params![
                 meta.drive,
                 meta.source.as_str(),
                 meta.finished_at,
                 meta.took_ms as i64,
                 tree.volume_used.map(|v| v as i64),
-                tree.len() as i64
+                tree.len() as i64,
+                meta.used_bytes.map(|v| v as i64)
             ],
         )?;
         tx.commit()?;
@@ -115,7 +119,7 @@ impl Store {
     /// The stored scan of `drive`, `None` if there is none or its rows don't add up to a tree.
     pub fn load(&self, drive: &str) -> Result<Option<(ScanMeta, Tree)>> {
         let row = self.conn.query_row(
-            "SELECT source, finished_at, took_ms, volume_used, nodes FROM scans WHERE drive = ?1",
+            "SELECT source, finished_at, took_ms, volume_used, nodes, used_bytes FROM scans WHERE drive = ?1",
             [drive],
             |r| {
                 Ok((
@@ -124,10 +128,11 @@ impl Store {
                     r.get::<_, i64>(2)?,
                     r.get::<_, Option<i64>>(3)?,
                     r.get::<_, i64>(4)?,
+                    r.get::<_, Option<i64>>(5)?,
                 ))
             },
         );
-        let (source, finished_at, took_ms, volume_used, count) = match row {
+        let (source, finished_at, took_ms, volume_used, count, used_bytes) = match row {
             Ok(r) => r,
             Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
             Err(e) => return Err(e.into()),
@@ -175,8 +180,14 @@ impl Store {
         let Some(tree) = Tree::from_parts(source, volume_used.map(|v| v as u64), nodes, names, spans) else {
             return Ok(None);
         };
-        let meta =
-            ScanMeta { drive: drive.to_string(), source, finished_at, took_ms: took_ms as u64, nodes: count as u64 };
+        let meta = ScanMeta {
+            drive: drive.to_string(),
+            source,
+            finished_at,
+            took_ms: took_ms as u64,
+            nodes: count as u64,
+            used_bytes: used_bytes.map(|v| v as u64),
+        };
         Ok(Some((meta, tree)))
     }
 }
@@ -263,7 +274,14 @@ mod tests {
     }
 
     fn meta(drive: &str) -> ScanMeta {
-        ScanMeta { drive: drive.into(), source: Source::Mft, finished_at: 1_700_000_000_000, took_ms: 1234, nodes: 0 }
+        ScanMeta {
+            drive: drive.into(),
+            source: Source::Mft,
+            finished_at: 1_700_000_000_000,
+            took_ms: 1234,
+            nodes: 0,
+            used_bytes: Some(1 << 40),
+        }
     }
 
     fn assert_same(a: &Tree, b: &Tree) {
@@ -298,7 +316,7 @@ mod tests {
         let t = TempDir::new("store-nv");
         let tree = Tree::build(Source::Walk, 0, vec![dir(0, 0, "")], None);
         let mut s = Store::open(&t.path().join("scan.db")).unwrap();
-        let m = ScanMeta { source: Source::Walk, ..meta("D:") };
+        let m = ScanMeta { source: Source::Walk, used_bytes: None, ..meta("D:") };
         s.save(&m, &tree).unwrap();
         let (m2, back) = s.load("D:").unwrap().unwrap();
         assert_eq!((m2.source, back.volume_used, back.len()), (Source::Walk, None, 1));

@@ -65,12 +65,13 @@ jobs:
         run: |
           $letter = & ./scripts/ci/ntfs-fixture.ps1 -Vhd "$env:RUNNER_TEMP\djfix.vhd" | Select-Object -Last 1
           "letter=$letter" >> $env:GITHUB_OUTPUT
-      # A non-resident alternate stream is invisible to a directory listing: that folder's difference is allowed.
+      # A directory listing can't see a non-resident alternate stream or attribute list (the 200-name file):
+      # those two folders' differences are allowed.
       - name: Scan check (fixture, exact)
         shell: pwsh
         run: >-
           cargo run --release -p devjanitor-core --example scancheck --
-          ${{ steps.fixture.outputs.letter }} --compare --expect-exact --via-helper --allow-diff ads\nonresident
+          ${{ steps.fixture.outputs.letter }} --compare --expect-exact --via-helper --allow-diff ads\nonresident --allow-diff links\many
           --dump-image target/ntfs-fixture.djimg --summary $env:GITHUB_STEP_SUMMARY
       - name: Scan check (C:, tolerant)
         continue-on-error: false

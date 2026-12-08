@@ -33,12 +33,17 @@ function New-Dir([string] $Path) {
     New-Item -ItemType Directory -Force -Path $Path | Out-Null
 }
 
-# A file of $Size pseudo-random bytes (seeded: the same content every run).
-function New-Data([string] $Path, [long] $Size, [int] $Seed) {
+# $Count copies of one byte (1..255): every 4 KiB block of it is one repeated byte, which the image
+# format stores in a byte.
+function Get-Bytes([long] $Count, [int] $Fill) {
+    $bytes = [byte[]]::new($Count)
+    [Array]::Fill($bytes, [byte]$Fill)
+    return , $bytes
+}
+
+function New-Data([string] $Path, [long] $Size, [int] $Fill) {
     New-Dir (Split-Path -Parent $Path)
-    $bytes = [byte[]]::new($Size)
-    [Random]::new($Seed).NextBytes($bytes)
-    [IO.File]::WriteAllBytes($Path, $bytes)
+    [IO.File]::WriteAllBytes($Path, (Get-Bytes $Size $Fill))
 }
 
 if ($Detach) {
@@ -72,10 +77,10 @@ for ($i = 0; -not (Test-Path -LiteralPath "$R\"); $i++) {
 # Nested folders; files of many sizes: empty, resident, exactly one cluster, one byte more, > 1 MiB.
 New-Dir "$R\nested\a\b\c\d\e"
 New-Dir "$R\empty"
-$seed = 1
+$fill = 1
 foreach ($size in 0, 1, 100, 700, 1023, 4096, 4097, 65536, 1048579) {
-    New-Data "$R\nested\size-$size.bin" $size $seed
-    $seed++
+    New-Data "$R\nested\size-$size.bin" $size $fill
+    $fill++
 }
 New-Data "$R\nested\a\b\c\d\e\leaf.bin" 12345 50
 
@@ -92,12 +97,12 @@ New-Data "$R\names\MixedCase.TXT" 10 62
 New-Data "$R\ads\resident\note.txt" 50 70
 Set-Content -LiteralPath "$R\ads\resident\note.txt" -Stream 'note' -Value 'hello'
 New-Data "$R\ads\nonresident\payload.bin" 2000 71
-$ads = [byte[]]::new(40000)
-[Random]::new(72).NextBytes($ads)
+$ads = Get-Bytes 40000 72
 Set-Content -LiteralPath "$R\ads\nonresident\payload.bin" -Stream 'payload' -Value $ads -AsByteStream
 
 # Hard links: a pair across folders, and one file with 200 names (its $FILE_NAMEs overflow the
-# record: attribute list + extension records).
+# record: attribute list + extension records). That attribute list is non-resident (8 KiB), which
+# the MFT counts and a directory listing can't see: ci.yml allows the difference in links\many.
 New-Data "$R\links\a\pair.bin" 20000 80
 New-Dir "$R\links\b"
 New-Item -ItemType HardLink -Path "$R\links\b\pair.bin" -Target "$R\links\a\pair.bin" | Out-Null
@@ -109,8 +114,7 @@ for ($k = 1; $k -lt 200; $k++) {
 # Compressed folder: the folder flag makes new files compressed; the second compact makes sure.
 New-Dir "$R\compressed"
 Invoke-Tool compact @('/c', '/q', "$R\compressed")
-$text = [Text.Encoding]::ASCII.GetBytes('DevJanitor compresses well. ' * 20000)
-[IO.File]::WriteAllBytes("$R\compressed\text.txt", $text)
+New-Data "$R\compressed\text.txt" 560000 68
 New-Data "$R\compressed\random.bin" 100000 90
 Invoke-Tool compact @('/c', '/q', '/i', "$R\compressed\*")
 
@@ -126,10 +130,10 @@ New-Dir "$R\reparse"
 New-Item -ItemType Junction -Path "$R\reparse\junction" -Target "$R\nested" | Out-Null
 New-Item -ItemType SymbolicLink -Path "$R\reparse\dirlink" -Target "$R\nested\a" | Out-Null
 
-# A large folder index: 2000 small (resident) files.
+# A folder index over several index blocks: 300 small (resident) files of 1..40 bytes.
 New-Dir "$R\many"
-for ($k = 0; $k -lt 2000; $k++) {
-    [IO.File]::WriteAllText(("$R\many\file-{0:D4}.txt" -f $k), "file $k")
+for ($k = 0; $k -lt 300; $k++) {
+    New-Data ("$R\many\file-{0:D4}.txt" -f $k) ($k % 40 + 1) 120
 }
 
 # Flush so the raw volume (read through \\.\X:) has everything on it.

@@ -8,19 +8,24 @@
 //! Reads the drive twice, $MFT in-process and with the directory walk, and prints counts and timings.
 //! - `--compare`: folder by folder (path, case-insensitive), the number of files below and their
 //!   allocated bytes, for every folder the walk could list completely (nothing denied below it); plus
-//!   the MFT tree's root against the volume's used bytes.
+//!   the MFT tree's root against the clusters $Bitmap marks in use (`mft::Stats::used_bytes`). The
+//!   volume's used bytes as Windows reports them are higher by what NTFS reserves; that is reported,
+//!   not checked.
 //! - `--expect-exact`: exit 1 on any difference (the static fixture volume). Without it the
 //!   tolerances below apply (a live C: changes while it is read twice).
-//! - `--allow-diff <folder>`: a known difference by design (e.g. a non-resident alternate stream,
-//!   which a directory listing doesn't report); its delta is reported and taken out of the folder and
-//!   its ancestors.
+//! - `--allow-diff <folder>`: a known difference by design; its delta is reported and taken out of
+//!   the folder and its ancestors. A directory listing reports a file's unnamed data stream only, so
+//!   it can't see non-resident alternate streams or a non-resident $ATTRIBUTE_LIST (a file with
+//!   hundreds of hard links); the MFT counts both.
 //! - `--via-helper`: the same MFT read through the helper process (this exe run as
 //!   `--scan-helper <pipe>`, unelevated: the runner is admin already) must give the same entries.
 //! - `--summary <file>`: append the report as markdown (`$GITHUB_STEP_SUMMARY`).
-//! - `--dump-image <file>`: the raw volume as `mft::image` (the small fixture volume only).
+//! - `--dump-image <file>`: the volume as `mft::image::encode_trimmed` (only the blocks the MFT
+//!   reader needs; the fixture volume).
 //!
 //! The comparison counts every name of a hard-linked file as a file, and its bytes once, at the
-//! name with the smallest path: the same rule on both sides whatever order the readers met them in.
+//! name with the smallest path, the group's largest (a listing's index entries of the other names
+//! can be stale): the same rule on both sides whatever order the readers met them in, as the tree.
 //! A folder's own index allocation is left out (a directory listing can't see it); the root check
 //! against the volume covers it. NTFS metafiles at the root ($MFT, $LogFile, $Extend …) are not
 //! listed by a walk and are left out of the folder comparison (not of the root check).
@@ -40,11 +45,9 @@ use std::time::Instant;
 const MIN_EQUAL_DIRS: f64 = 0.99;
 /// Tolerant mode: differing bytes / compared bytes (over the top-most compared folders).
 const MAX_BYTES_DIFF: f64 = 0.01;
-/// Tolerant mode: |MFT root allocated − volume used| / volume used.
-const MAX_VOLUME_DIFF: f64 = 0.02;
-/// Exact mode: |MFT root allocated − volume used| may not exceed this (a few clusters of slack for
-/// what NTFS counts as used outside any file record, if anything).
-const EXACT_VOLUME_SLACK: u64 = 256 << 10;
+/// Tolerant mode: |MFT root allocated − $Bitmap in use| / $Bitmap in use (files change while the
+/// volume is read). Exact mode: equal.
+const MAX_BITMAP_DIFF: f64 = 0.005;
 
 /// NTFS metafiles in the root, lower case: in the MFT, never in a directory listing.
 const METAFILES: [&str; 11] = [
@@ -122,6 +125,8 @@ struct Read {
     entries: Vec<Entry>,
     ms: u128,
     detail: String,
+    /// MFT: $Bitmap's in-use bytes.
+    used_bytes: Option<u64>,
 }
 
 #[cfg(windows)]
@@ -131,7 +136,7 @@ fn read_mft(letter: char) -> devjanitor_core::Result<Read> {
     let mut vol = mft::volume::open(letter)?;
     let s = mft::read(&mut vol, &mut |e| entries.push(e), &mut |_| {})?;
     let detail = format!("{} records, {} in use, {} bad", s.records, s.in_use, s.bad);
-    Ok(Read { entries, ms: t.elapsed().as_millis(), detail })
+    Ok(Read { entries, ms: t.elapsed().as_millis(), detail, used_bytes: s.used_bytes })
 }
 
 #[cfg(windows)]
@@ -142,7 +147,7 @@ fn read_walk(letter: char) -> devjanitor_core::Result<(Read, u64)> {
     let root = PathBuf::from(format!("{letter}:\\"));
     let s = devjanitor_core::scan::walk::read(&root, threads, &mut |e| entries.push(e), &mut |_| {})?;
     let detail = format!("{} folders, {} files, {} not listed", s.dirs, s.files, s.denied);
-    Ok((Read { entries, ms: t.elapsed().as_millis(), detail }, s.denied))
+    Ok((Read { entries, ms: t.elapsed().as_millis(), detail, used_bytes: None }, s.denied))
 }
 
 /// Entry count, total allocated, stats: through the helper process vs in-process.
@@ -169,7 +174,7 @@ fn dump_image(letter: char, out: &Path) -> devjanitor_core::Result<u64> {
     let len = vol.len() / mft::image::BLOCK as u64 * mft::image::BLOCK as u64;
     let f = std::fs::File::create(out).map_err(|e| devjanitor_core::Error::io(out, e))?;
     let mut w = std::io::BufWriter::new(f);
-    mft::image::encode(&mut vol, len, &mut w)?;
+    mft::image::encode_trimmed(&mut vol, len, &mut w)?;
     std::io::Write::flush(&mut w).map_err(|e| devjanitor_core::Error::io(out, e))?;
     Ok(len)
 }
@@ -202,6 +207,7 @@ fn run(a: &Args) -> devjanitor_core::Result<i32> {
     let helper_check = if a.via_helper { Some(read_via_helper(letter)?) } else { None };
     let (walk_read, denied_count) = read_walk(letter)?;
     let used = volume_used(letter);
+    let bitmap = mft_read.used_bytes;
 
     // Rollups before the entries move into the trees.
     let (mft_roll, walk_roll) = if a.compare {
@@ -225,7 +231,7 @@ fn run(a: &Args) -> devjanitor_core::Result<i32> {
     let _ = writeln!(md, "| reader | {} | {} |\n", mft_read.detail, walk_read.detail);
 
     if let Some((n, alloc, stats, ms)) = helper_check {
-        let same = n == mft_n as u64 && alloc == mft_alloc_sum;
+        let same = n == mft_n as u64 && alloc == mft_alloc_sum && stats.used_bytes == bitmap;
         let _ = writeln!(
             md,
             "Helper process: {n} entries, {} allocated, {} records in {ms} ms: {}\n",
@@ -234,33 +240,47 @@ fn run(a: &Args) -> devjanitor_core::Result<i32> {
             if same { "same as in-process" } else { "**differs from in-process**" }
         );
         if !same && a.exact {
-            failures.push(format!("helper read {n} entries / {alloc} B, in-process {mft_n} / {mft_alloc_sum} B"));
+            failures.push(format!(
+                "helper read {n} entries / {alloc} B / in use {:?}, in-process {mft_n} / {mft_alloc_sum} B / {bitmap:?}",
+                stats.used_bytes
+            ));
         }
     }
 
     if let (Some(m), Some(w)) = (&mft_roll, &walk_roll) {
-        // Volume used vs the MFT tree's root.
-        match used {
-            Some(used) => {
-                let diff = mr.alloc as i128 - used as i128;
-                let share = diff.unsigned_abs() as f64 / used.max(1) as f64;
+        // The MFT tree's root vs the clusters in use; the volume's reported used bytes for information.
+        match bitmap {
+            Some(in_use) => {
+                let diff = mr.alloc as i128 - in_use as i128;
+                let share = diff.unsigned_abs() as f64 / in_use.max(1) as f64;
                 let _ = writeln!(
                     md,
-                    "Volume used {} · MFT root allocated {} · gap {} · difference {}{} ({:.3}%)\n",
-                    bytes(used),
+                    "$Bitmap in use {} · MFT root allocated {} · difference {}{} ({:.4}%)",
+                    bytes(in_use),
                     bytes(mr.alloc),
-                    bytes(mft_tree.gap_bytes()),
                     if diff < 0 { "−" } else { "+" },
                     bytes(diff.unsigned_abs() as u64),
                     share * 100.0
                 );
-                let bad =
-                    if a.exact { diff.unsigned_abs() > EXACT_VOLUME_SLACK as u128 } else { share > MAX_VOLUME_DIFF };
+                let bad = if a.exact { diff != 0 } else { share > MAX_BITMAP_DIFF };
                 if bad {
-                    failures.push(format!("MFT root allocated vs volume used differs by {diff} B"));
+                    failures.push(format!("MFT root allocated vs $Bitmap in use differs by {diff} B"));
                 }
             }
-            None => failures.push(format!("{letter}: not in drives::list(Real): no volume used to compare")),
+            None => failures.push("the MFT read gave no $Bitmap figure".into()),
+        }
+        match (used, bitmap) {
+            (Some(used), Some(in_use)) => {
+                let _ = writeln!(
+                    md,
+                    "Volume used (Windows) {} · reserved by the file system {}\n",
+                    bytes(used),
+                    bytes(used.saturating_sub(in_use))
+                );
+            }
+            (used, _) => {
+                let _ = writeln!(md, "Volume used (Windows) {}\n", used.map_or("unknown".into(), bytes));
+            }
         }
 
         let denied = denied_dirs(letter, w);

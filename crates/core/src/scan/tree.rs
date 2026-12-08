@@ -140,7 +140,9 @@ impl Tree {
 
         // Hard links: per key, the name with the smallest path (case-insensitive) keeps the bytes. By
         // path, not by id, so the MFT and the walk (whose ids depend on thread timing) agree on which
-        // folder a linked file's size lands in.
+        // folder a linked file's size lands in. The keeper gets the group's largest `len` / `alloc`: a
+        // directory listing's index entries of the other names can be stale (often 0), and the
+        // freshest is the largest seen.
         keys.sort_unstable();
         let path_key = |mut i: u32| {
             let mut parts = Vec::new();
@@ -153,10 +155,16 @@ impl Tree {
             parts.join("\\")
         };
         for group in keys.chunk_by(|a, b| a.0 == b.0).filter(|g| g.len() > 1) {
-            let keep = group.iter().map(|&(_, i)| (path_key(i), i)).min().map(|(_, i)| i);
-            for &(_, i) in group.iter().filter(|&&(_, i)| Some(i) != keep) {
+            let Some(keep) = group.iter().map(|&(_, i)| (path_key(i), i)).min().map(|(_, i)| i) else { continue };
+            let len = group.iter().map(|&(_, i)| nodes[i as usize].len).max().unwrap_or(0);
+            let alloc = group.iter().map(|&(_, i)| nodes[i as usize].alloc).max().unwrap_or(0);
+            for &(_, i) in group {
                 let d = &mut nodes[i as usize];
-                (d.link_dup, d.len, d.alloc, d.files) = (true, 0, 0, 0);
+                if i == keep {
+                    (d.len, d.alloc) = (len, alloc);
+                } else {
+                    (d.link_dup, d.len, d.alloc, d.files) = (true, 0, 0, 0);
+                }
             }
         }
         drop(keys);
@@ -392,6 +400,27 @@ mod tests {
         assert!(t.node(t.find(r"zeta\x.bin").unwrap()).link_dup);
         assert!(!t.node(t.find(r"alpha\x.bin").unwrap()).link_dup);
         assert_eq!(t.node(t.find("Alpha").unwrap()).alloc, 4096);
+    }
+
+    #[test]
+    fn hard_link_keeper_takes_the_freshest_sizes() {
+        // A listing: the keeper's index entry is stale (0), another name carries the real sizes.
+        let mut stale = file(5, 2, "x.bin", 0, 0);
+        stale.file_key = Some(9);
+        let mut fresh = file(6, 3, "x.bin", 20000, 20480);
+        fresh.file_key = Some(9);
+        let mut other = file(7, 3, "y.bin", 19000, 8192);
+        other.file_key = Some(9);
+        let entries = vec![dir(0, 0, ""), dir(2, 0, "a"), dir(3, 0, "b"), stale, fresh, other];
+        let t = Tree::build(Source::Walk, 0, entries, None);
+        let keep = t.node(t.find(r"a\x.bin").unwrap());
+        assert_eq!((keep.link_dup, keep.len, keep.alloc), (false, 20000, 20480));
+        for p in [r"b\x.bin", r"b\y.bin"] {
+            let d = t.node(t.find(p).unwrap());
+            assert_eq!((d.link_dup, d.len, d.alloc, d.files), (true, 0, 0, 0));
+        }
+        assert_eq!((t.node(0).alloc, t.node(0).files), (20480, 1));
+        assert_eq!(t.node(t.find("b").unwrap()).alloc, 0);
     }
 
     fn sample() -> Tree {

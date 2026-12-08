@@ -157,7 +157,7 @@ impl ScanState {
         }
         let Some((meta, tree)) = engine::load(paths, drive_id)? else { return Ok(None) };
         let tree = Arc::new(tree);
-        self.keep(ScanSummary::new(drive_id, meta.took_ms, &tree, None), tree, false);
+        self.keep(ScanSummary::new(drive_id, meta.took_ms, &tree, meta.used_bytes, None), tree, false);
         Ok(lock(&self.trees).get(drive_id).cloned())
     }
 }
@@ -255,7 +255,8 @@ fn run_scan(
     let result = engine::scan_drive(&req, &mut lock(&scan.helper), &mut progress);
     match result {
         Ok(outcome) => {
-            let summary = ScanSummary::new(&drive_id, outcome.took_ms, &outcome.tree, outcome.fallback);
+            let summary =
+                ScanSummary::new(&drive_id, outcome.took_ms, &outcome.tree, outcome.used_bytes, outcome.fallback);
             let meta = engine::meta(&drive_id, &outcome);
             let tree = Arc::new(outcome.tree);
             scan.keep(summary.clone(), tree.clone(), true);

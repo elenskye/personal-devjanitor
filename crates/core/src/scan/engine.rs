@@ -53,6 +53,8 @@ pub struct ScanOutcome {
     pub denied: u64,
     /// The MFT was planned but not used: the failure's [`Error::code`] (`uacDenied`, `helper`, `ntfs`…).
     pub fallback: Option<&'static str>,
+    /// MFT scans: clusters in use per the volume's $Bitmap, in bytes ([`mft::Stats::used_bytes`]).
+    pub used_bytes: Option<u64>,
 }
 
 /// `C:` / `c` / `C:\` → `'C'`.
@@ -99,22 +101,23 @@ pub fn scan_drive(
 ) -> Result<ScanOutcome> {
     let started = Instant::now();
     let plan = choose_source(req, helper::is_elevated())?;
-    let (source, root, entries, denied, fallback) = match plan {
+    let (source, root, entries, denied, fallback, used_bytes) = match plan {
         Plan::Walk(root) => {
             let (entries, denied) = walk_entries(&root, progress)?;
-            (Source::Walk, 0, entries, denied, None)
+            (Source::Walk, 0, entries, denied, None, None)
         }
         Plan::Mft { letter, in_process } => match mft_entries(letter, in_process, helper, progress) {
-            Ok(entries) => (Source::Mft, mft::ROOT, entries, 0, None),
+            Ok((entries, stats)) => (Source::Mft, mft::ROOT, entries, 0, None, stats.used_bytes),
             Err(e) => {
                 let (entries, denied) = walk_entries(&drive_root(letter), progress)?;
-                (Source::Walk, 0, entries, denied, Some(e.code()))
+                (Source::Walk, 0, entries, denied, Some(e.code()), None)
             }
         },
     };
     let n = entries.len() as u64;
     let tree = Tree::build(source, root, entries, req.volume_used);
-    Ok(ScanOutcome { tree, source, took_ms: started.elapsed().as_millis() as u64, entries: n, denied, fallback })
+    let took_ms = started.elapsed().as_millis() as u64;
+    Ok(ScanOutcome { tree, source, took_ms, entries: n, denied, fallback, used_bytes })
 }
 
 fn walk_entries(root: &std::path::Path, progress: &mut dyn FnMut(Progress)) -> Result<(Vec<Entry>, u64)> {
@@ -128,11 +131,11 @@ fn mft_entries(
     in_process: bool,
     helper: &mut Option<HelperClient>,
     progress: &mut dyn FnMut(Progress),
-) -> Result<Vec<Entry>> {
+) -> Result<(Vec<Entry>, mft::Stats)> {
     let mut entries = Vec::new();
     if in_process {
-        read_mft_here(letter, &mut |e| entries.push(e), progress)?;
-        return Ok(entries);
+        let stats = read_mft_here(letter, &mut |e| entries.push(e), progress)?;
+        return Ok((entries, stats));
     }
     if helper.as_ref().is_none_or(HelperClient::is_broken) {
         *helper = None; // a broken one goes first (its drop reaps the old process)
@@ -143,17 +146,17 @@ fn mft_entries(
     if client.is_broken() {
         *helper = None;
     }
-    r.map(|_| entries)
+    r.map(|stats| (entries, stats))
 }
 
 #[cfg(windows)]
-fn read_mft_here(letter: char, sink: &mut dyn FnMut(Entry), progress: &mut dyn FnMut(Progress)) -> Result<()> {
+fn read_mft_here(letter: char, sink: &mut dyn FnMut(Entry), progress: &mut dyn FnMut(Progress)) -> Result<mft::Stats> {
     let mut vol = mft::volume::open(letter)?;
-    mft::read(&mut vol, sink, progress).map(drop)
+    mft::read(&mut vol, sink, progress)
 }
 
 #[cfg(not(windows))]
-fn read_mft_here(letter: char, sink: &mut dyn FnMut(Entry), progress: &mut dyn FnMut(Progress)) -> Result<()> {
+fn read_mft_here(letter: char, sink: &mut dyn FnMut(Entry), progress: &mut dyn FnMut(Progress)) -> Result<mft::Stats> {
     let _ = (sink, progress);
     Err(Error::Ntfs(format!("{letter}: live volumes are read on Windows only")))
 }
@@ -171,14 +174,27 @@ pub struct ScanSummary {
     pub files: u64,
     pub dirs: u64,
     pub alloc_bytes: u64,
+    /// The volume's used bytes as Windows reports them (total − free).
     pub volume_used: Option<u64>,
+    /// MFT scans: what the file system holds back beyond the clusters files use (`volume_used` minus
+    /// the $Bitmap's in-use clusters): reserved clusters, not anything a file could be blamed for.
+    pub reserved_bytes: Option<u64>,
+    /// Used bytes the tree can't account for: the $Bitmap's in-use bytes − root allocated (MFT), else
+    /// `volume_used` − root allocated.
     pub gap_bytes: u64,
     /// See [`ScanOutcome::fallback`]; `None` for a scan loaded from `scan.db`.
     pub fallback: Option<String>,
 }
 
 impl ScanSummary {
-    pub fn new(drive_id: &str, took_ms: u64, tree: &Tree, fallback: Option<&str>) -> ScanSummary {
+    /// `used_bytes`: [`ScanOutcome::used_bytes`] / [`ScanMeta::used_bytes`].
+    pub fn new(
+        drive_id: &str,
+        took_ms: u64,
+        tree: &Tree,
+        used_bytes: Option<u64>,
+        fallback: Option<&str>,
+    ) -> ScanSummary {
         let root = tree.node(0);
         ScanSummary {
             drive_id: drive_id.to_owned(),
@@ -189,7 +205,8 @@ impl ScanSummary {
             dirs: root.dirs,
             alloc_bytes: root.alloc,
             volume_used: tree.volume_used,
-            gap_bytes: tree.gap_bytes(),
+            reserved_bytes: tree.volume_used.zip(used_bytes).map(|(v, u)| v.saturating_sub(u)),
+            gap_bytes: used_bytes.map_or_else(|| tree.gap_bytes(), |u| u.saturating_sub(root.alloc)),
             fallback: fallback.map(str::to_owned),
         }
     }
@@ -248,6 +265,7 @@ pub fn meta(drive_id: &str, outcome: &ScanOutcome) -> ScanMeta {
         finished_at,
         took_ms: outcome.took_ms,
         nodes: outcome.tree.len() as u64,
+        used_bytes: outcome.used_bytes,
     }
 }
 
@@ -370,11 +388,22 @@ mod tests {
         let (files, dirs) = (on_disk(crate::sandbox::spec::Kind::File), on_disk(crate::sandbox::spec::Kind::Dir));
         assert_eq!(out.entries, files + dirs + 1, "every file and folder plus the root");
 
-        let s = ScanSummary::new(&c.id, out.took_ms, &out.tree, out.fallback);
+        let s = ScanSummary::new(&c.id, out.took_ms, &out.tree, out.used_bytes, out.fallback);
         assert_eq!((s.files, s.dirs, s.nodes), (files, dirs, out.entries));
-        assert_eq!((s.volume_used, s.gap_bytes, s.fallback.as_deref()), (None, 0, None));
+        assert_eq!((s.volume_used, s.reserved_bytes, s.gap_bytes, s.fallback.as_deref()), (None, None, 0, None));
         let v = serde_json::to_value(&s).unwrap();
-        for k in ["driveId", "source", "tookMs", "nodes", "files", "dirs", "allocBytes", "volumeUsed", "gapBytes"] {
+        for k in [
+            "driveId",
+            "source",
+            "tookMs",
+            "nodes",
+            "files",
+            "dirs",
+            "allocBytes",
+            "volumeUsed",
+            "reservedBytes",
+            "gapBytes",
+        ] {
             assert!(v.get(k).is_some(), "missing {k}");
         }
         assert_eq!(v["source"], "walk");
@@ -392,6 +421,41 @@ mod tests {
         save(&paths, &meta(&c.id, &out), &out.tree).unwrap();
         let (m, back) = load(&paths, &c.id).unwrap().unwrap();
         assert_eq!((m.drive.as_str(), m.source, m.nodes), (c.id.as_str(), Source::Walk, out.entries));
-        assert_eq!(ScanSummary::new(&c.id, m.took_ms, &back, None), s);
+        assert_eq!(ScanSummary::new(&c.id, m.took_ms, &back, m.used_bytes, None), s);
+    }
+
+    #[test]
+    fn gap_and_reserved_from_the_bitmap() {
+        let entries = vec![
+            Entry {
+                id: 5,
+                parent: 5,
+                name: String::new(),
+                is_dir: true,
+                len: 0,
+                alloc: 4096,
+                modified: 0,
+                attrs: crate::scan::attr::DIRECTORY,
+                file_key: None,
+            },
+            Entry {
+                id: 64,
+                parent: 5,
+                name: "f".into(),
+                is_dir: false,
+                len: 9000,
+                alloc: 12288,
+                modified: 0,
+                attrs: 0,
+                file_key: None,
+            },
+        ];
+        let tree = Tree::build(Source::Mft, mft::ROOT, entries, Some(100_000));
+        // MFT scan: volume used 100000 = 20480 in use per $Bitmap + 79520 reserved; the tree has 16384
+        let s = ScanSummary::new("C:", 1, &tree, Some(20480), None);
+        assert_eq!((s.alloc_bytes, s.reserved_bytes, s.gap_bytes), (16384, Some(79520), 4096));
+        // no $Bitmap figure (a walk, or loaded from an older store): the gap is against volume used
+        let s = ScanSummary::new("C:", 1, &tree, None, None);
+        assert_eq!((s.reserved_bytes, s.gap_bytes), (None, 100_000 - 16384));
     }
 }

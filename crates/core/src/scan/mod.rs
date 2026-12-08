@@ -28,7 +28,7 @@ pub mod walk;
 use serde::Serialize;
 
 /// Bump when the meaning of a stored scan changes (fields, size rules): stored scans are then dropped.
-pub const SCAN_VERSION: u32 = 1;
+pub const SCAN_VERSION: u32 = 2;
 
 /// How a drive was read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

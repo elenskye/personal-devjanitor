@@ -33,7 +33,7 @@ pub const HELPER_ARG: &str = "--scan-helper";
 /// Every pipe the UI creates is `<prefix><ui pid>-<16 hex digits>`.
 pub const PIPE_PREFIX: &str = r"\\.\pipe\devjanitor-scan-";
 /// Bump on any change to the frames above: an old helper and a new UI then refuse each other.
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 const MAGIC: [u8; 4] = *b"DJSH";
 /// Largest accepted frame payload.
 pub const MAX_FRAME: usize = 64 << 20;
@@ -1085,7 +1085,7 @@ mod tests {
         let n = newer.len();
         newer[n - 2..].copy_from_slice(&(PROTOCOL_VERSION + 1).to_le_bytes());
         let err = read_hello(&mut Cursor::new(newer)).unwrap_err();
-        assert!(err.to_string().contains("protocol v2"), "{err}");
+        assert!(err.to_string().contains(&format!("protocol v{}", PROTOCOL_VERSION + 1)), "{err}");
         let mut alien = buf;
         alien[5] = b'X';
         assert!(is_helper_err(read_hello(&mut Cursor::new(alien))));

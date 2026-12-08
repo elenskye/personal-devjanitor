@@ -371,7 +371,7 @@ mod sys {
             loop {
                 let next = rd::<4>(bytes, at).map(u32::from_le_bytes).unwrap_or(0) as usize;
                 if let Some((mut e, tag)) = parse(bytes, at) {
-                    if !e.is_dir && e.attrs & attr::REPARSE != 0 {
+                    if !e.is_dir && (e.attrs & attr::REPARSE != 0 || hidden_streams(&e, cluster)) {
                         let listed = cluster_alloc(e.alloc, cluster);
                         let path = job.path.join(&e.name);
                         e.alloc = stream_alloc(&path, listed, e.attrs, tag, cluster, streams).unwrap_or(listed);
@@ -385,6 +385,16 @@ mod sys {
             }
         }
         out
+    }
+
+    /// A file that looks smaller on disk than it is, with nothing in the listing to say why: wof.sys
+    /// hides a WOF file's reparse point from directory listings, so the listing shows the sparse,
+    /// empty unnamed stream and none of the `WofCompressedData` stream (CI's C: lost 13.5 % this way).
+    /// Resident files (a few hundred bytes, alloc 0 after `cluster_alloc`) are not suspects.
+    fn hidden_streams(e: &Entry, cluster: u64) -> bool {
+        e.len > 2048
+            && cluster_alloc(e.alloc, cluster) < e.len.saturating_sub(cluster)
+            && e.attrs & (attr::SPARSE | attr::COMPRESSED) == 0
     }
 
     /// One record at `at` → (entry, reparse tag or 0); `.`/`..` and anything malformed give `None`.

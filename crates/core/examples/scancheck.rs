@@ -265,6 +265,7 @@ fn run(a: &Args) -> devjanitor_core::Result<i32> {
     } else {
         (None, None)
     };
+    let file_diffs = if a.compare { worst_files(&mft_read.entries, &walk_read.entries, 15) } else { Vec::new() };
     let mft_n = mft_read.entries.len();
     let walk_n = walk_read.entries.len();
     let mft_alloc_sum: u64 = mft_read.entries.iter().map(|e| e.alloc).sum();
@@ -372,6 +373,14 @@ fn run(a: &Args) -> devjanitor_core::Result<i32> {
             let _ = writeln!(md, "| folder | Δ files | Δ allocated | note |\n|---|---|---|---|");
             for d in worst.iter().take(a.worst) {
                 let _ = writeln!(md, "| `{}` | {} | {} | {} |", d.path, d.files, d.alloc, d.note);
+            }
+            md.push('\n');
+        }
+        if !file_diffs.is_empty() {
+            let _ = writeln!(md, "Worst files (same file id, MFT − walk allocated):\n");
+            let _ = writeln!(md, "| file | length | MFT | walk | attrs MFT / walk |\n|---|---|---|---|---|");
+            for f in &file_diffs {
+                let _ = writeln!(md, "| `{}` | {} | {} | {} | {:#x} / {:#x} |", f.0, f.1, f.2, f.3, f.4, f.5);
             }
             md.push('\n');
         }
@@ -686,6 +695,23 @@ fn compare(mft: &Rolled, walk: &Rolled, denied: &HashSet<String>, allow: &[Strin
         });
     }
     c
+}
+
+/// Files the two reads disagree on most (by file id = MFT record number): name, length, MFT alloc, walk
+/// alloc, MFT attrs, walk attrs. Diagnostics only.
+fn worst_files(mft: &[Entry], walk: &[Entry], n: usize) -> Vec<(String, u64, u64, u64, u32, u32)> {
+    let w: HashMap<u64, &Entry> = walk.iter().filter(|e| !e.is_dir).filter_map(|e| Some((e.file_key?, e))).collect();
+    let mut v: Vec<_> = mft
+        .iter()
+        .filter(|e| !e.is_dir && e.id < mft::LINK_ID_BASE)
+        .filter_map(|m| {
+            let x = w.get(&m.id)?;
+            (m.alloc != x.alloc).then(|| (m.name.clone(), m.len, m.alloc, x.alloc, m.attrs, x.attrs))
+        })
+        .collect();
+    v.sort_by_key(|f| std::cmp::Reverse(f.2.abs_diff(f.3)));
+    v.truncate(n);
+    v
 }
 
 fn bytes(b: u64) -> String {

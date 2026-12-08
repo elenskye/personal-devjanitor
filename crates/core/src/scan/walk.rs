@@ -225,13 +225,13 @@ mod sys {
     use std::ffi::OsString;
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use windows::core::{HRESULT, PCWSTR};
-    use windows::Win32::Foundation::{CloseHandle, ERROR_NO_MORE_FILES, HANDLE};
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_NO_MORE_FILES, HANDLE, NO_ERROR};
     use windows::Win32::Storage::FileSystem::{
         CreateFileW, FileCompressionInfo, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo, FileStreamInfo,
-        GetDiskFreeSpaceW, GetFileInformationByHandleEx, GetVolumePathNameW, FILE_ACCESS_RIGHTS, FILE_COMPRESSION_INFO,
-        FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO,
-        FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        FILE_STREAM_INFO, OPEN_EXISTING,
+        GetCompressedFileSizeW, GetDiskFreeSpaceW, GetFileInformationByHandleEx, GetVolumePathNameW,
+        FILE_ACCESS_RIGHTS, FILE_COMPRESSION_INFO, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STREAM_INFO, OPEN_EXISTING,
     };
 
     /// Cluster size of the volume `p` is on; 0 if it can't be found out.
@@ -375,6 +375,10 @@ mod sys {
                         let listed = cluster_alloc(e.alloc, cluster);
                         let path = job.path.join(&e.name);
                         e.alloc = stream_alloc(&path, listed, e.attrs, tag, cluster, streams).unwrap_or(listed);
+                        if hidden_streams(&e, cluster) {
+                            // wof.sys answers this one by path with the compressed bytes it keeps.
+                            e.alloc = e.alloc.max(path_compressed_size(&path).map_or(0, |c| round_up(c, cluster)));
+                        }
                     }
                     push(job, next_id, e, tag, &mut out);
                 }
@@ -443,6 +447,20 @@ mod sys {
             listed
         };
         Some(unnamed + named)
+    }
+
+    /// `GetCompressedFileSizeW`: what Explorer shows as size on disk; wof.sys fills it in for WOF files
+    /// whose streams a handle never shows.
+    fn path_compressed_size(path: &Path) -> Option<u64> {
+        let w = wide(path);
+        let mut high = 0u32;
+        // SAFETY: `w` is NUL-terminated and outlives the call; `high` is a live local.
+        let low = unsafe { GetCompressedFileSizeW(PCWSTR(w.as_ptr()), Some(&raw mut high)) };
+        // SAFETY: plain thread-local read, right after the call.
+        if low == u32::MAX && unsafe { GetLastError() } != NO_ERROR {
+            return None;
+        }
+        Some(u64::from(high) << 32 | u64::from(low))
     }
 
     /// `FileCompressionInfo.CompressedFileSize`: allocated bytes of a sparse / compressed stream.

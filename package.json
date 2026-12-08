@@ -10,7 +10,8 @@
     "test": "vitest run",
     "check": "tsc --noEmit && vitest run",
     "tauri": "tauri",
-    "shot": "node scripts/shot.mjs"
+    "shot": "node scripts/shot.mjs",
+    "perf": "node scripts/perf.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

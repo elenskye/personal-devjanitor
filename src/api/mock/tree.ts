@@ -235,7 +235,7 @@ export class FakeTree {
   }
 
   search(root: number, q: SearchQuery, limit: number, now = Date.now()): SearchResult {
-    const extSet = q.exts?.length ? new Set(q.exts.map((e) => this.exts.indexOf(e.toLowerCase())).filter((x) => x > 0)) : null;
+    const extSet = q.exts?.length ? new Set(q.exts.map((e) => this.exts.indexOf(e.toLowerCase())).filter((x) => x >= 0)) : null; // '' = no extension (id 0)
     const ci = q.cat ? CATS.indexOf(q.cat) : -1;
     const text = q.text?.trim().toLowerCase();
     const re = text && /[*?]/.test(text) ? new RegExp(text.split('').map((ch) => (ch === '*' ? '.*' : ch === '?' ? '.' : ch.replace(/[.+^${}()|[\]\\]/g, '\\$&'))).join('')) : null;

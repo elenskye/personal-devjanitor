@@ -39,4 +39,8 @@ describe('parseQuery', () => {
     expect(chipOf('notes')).toBeNull();
     expect(chipOf('>1GB .iso')).toBeNull();
   });
+  it('chips keep the typed order', () => {
+    expect(parseQuery('.vhdx .iso >1GB >180d').tokens.map((t) => t.op + t.value)).toEqual(['.vhdx', '.iso', '>1 GB', '>180 天']);
+    expect(parseQuery('<7天 big .zip').tokens.map((t) => t.kind)).toEqual(['newer', 'ext', 'text']);
+  });
 });

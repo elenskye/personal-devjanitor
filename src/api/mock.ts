@@ -25,9 +25,8 @@ function load(): Settings {
 const noop = async () => {};
 
 // Scans, the map, the tree: ./mock/backend, imported on first use so the fake drive stays out of the main bundle.
-type Backend = import('./mock/backend').MockBackend;
-let backend: Promise<Backend> | null = null;
-const be = () => (backend ??= import('./mock/backend').then((m) => m.mockBackend()));
+// No promise cache: the module is cached by the loader, and mockBackend() follows resetMockBackend() in tests.
+const be = () => import('./mock/backend').then((m) => m.mockBackend());
 
 const scan: ScanApi = {
   list: () => be().then((b) => b.list()),

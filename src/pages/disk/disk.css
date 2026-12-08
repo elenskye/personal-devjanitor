@@ -1,0 +1,135 @@
+/* DISK after the first scan. Ported from the boards' own CSS: design/src/r1/disk-scan.mjs (r1n-*), disk-slow.mjs (r1w-*),
+   disk-error.mjs (r1e-*), disk-drill.mjs (r1r-crumb), disk-search.mjs (r1s-*); the tree / legend / float parts are in
+   src/styles/dj.css. App-only additions are marked. */
+
+/* the map fills the stage above the 30 px legend bar */
+.dj-disk-map{position:absolute;left:0;right:0;top:0;bottom:30px}
+.dj-disk-map>.dj-tm{position:absolute;inset:0}
+.dj-tm-c{outline:none;cursor:default}
+.dj-tm-c canvas{position:absolute;left:0;top:0;display:block}
+.dj-tm-c:focus-visible:after{content:"";position:absolute;inset:2px;border:1px dotted var(--color-focus);pointer-events:none}
+/* the previous scan while a new one runs or failed (R1-Disk-Error .r1e-old) */
+.dj-disk-map.is-old{filter:saturate(.25);opacity:.5}
+.dj-legend.is-faded .dj-legend-row{filter:saturate(.25);opacity:.5}
+/* scanning with nothing to show yet: one dotted 「未扫」 block where the map goes (decided 2026-12-08) */
+.dj-todo{background:transparent}
+.dj-todo:before{content:"";position:absolute;left:2px;top:18px;right:3px;bottom:3px;outline:1px dotted var(--color-line-strong);outline-offset:-1px}
+.dj-todo .dj-tm-l{left:7px;top:21px;color:var(--color-text-3)}
+.dj-todo .dj-tm-l b{display:block;font-weight:400}
+
+/* legend: segments are buttons (they open the extensions) */
+.dj-legend-row .dj-seg{display:flex;align-items:center;gap:var(--space-3);min-width:0;margin:0;padding:0 var(--space-3);border:0;overflow:hidden;white-space:nowrap;color:var(--dj-on-cat);font:inherit;text-align:left;cursor:pointer}
+.dj-legend-row b{font-weight:400}
+.dj-legend-row .dj-seg i{font:11px/18px var(--font-code);font-style:normal;opacity:.78}
+.dj-legend-row .dj-seg:hover,.dj-legend-row .dj-seg.is-open{box-shadow:inset 0 -2px 0 var(--color-text)}
+.dj-legend-row .dj-seg:focus-visible{outline:1px dotted var(--color-focus);outline-offset:-3px}
+.dj-legend-row .dj-seg-gap{color:var(--color-text-2)}
+.dj-legend-row .dj-seg-todo{background:transparent;outline:1px dotted var(--color-line-strong);outline-offset:-1px;color:var(--color-text-3)}
+.dj-look .dj-litchip{margin-left:var(--space-4);font-family:var(--font-code);font-weight:400;letter-spacing:0;font-size:11px}
+
+/* the extensions of one category, above its segment */
+.dj-pop{top:auto;bottom:34px;width:420px;z-index:8}
+.dj-pop-mod{padding:12px 10px 10px}
+.dj-pop-mod .pk-mod-head{margin:0 4px 8px}
+.dj-pop-mod .pk-mod-head .dj-sw{margin-left:2px}
+.dj-pop-gh{grid-template-columns:minmax(0,1fr) 64px 44px 64px}
+.dj-pop-list{max-height:300px;overflow-y:auto}
+.dj-pop-row{grid-template-columns:12px minmax(0,1fr) 64px 44px 64px}
+.dj-pop-row>.dj-code{text-align:right;color:var(--color-text-2)}
+.dj-pop-row>.dj-pc{color:var(--color-text-3)}
+
+/* tree: virtualized rows sit at index × 23 px inside a spacer */
+.dj-tscroll{position:relative;overflow-y:auto;overflow-x:hidden;outline:none;scrollbar-width:thin;scrollbar-color:var(--color-line-strong) transparent}
+.dj-tscroll:focus-visible{box-shadow:inset 0 0 0 1px var(--color-focus)}
+.dj-tspace{position:relative;flex:none} /* .pk-tree is a flex column: without flex:none the spacer shrinks to the viewport */
+.dj-trow{position:absolute;left:0;right:0}
+.dj-trow .pk-row-name{display:flex;align-items:center;gap:var(--space-2)}
+.dj-trow .pk-row-name>span{overflow:hidden;text-overflow:ellipsis}
+.dj-trow .dj-trow-lock{flex:none;width:10px;height:10px}
+.dj-trow.is-dup{opacity:.55}
+.dj-trow.is-wait .pk-row-name{color:var(--color-text-3)}
+.dj-trow--gap{cursor:pointer}
+.dj-trow .dj-sw,.dj-scan-denied .dj-sw{width:12px;height:12px}
+.dj-ghead button{margin:0;padding:0;border:0;background:none;font:900 13px/16px var(--font-dots);letter-spacing:.06em;color:var(--color-text-3);text-align:right;cursor:pointer;white-space:nowrap}
+.dj-ghead button:first-child{text-align:left}
+.dj-ghead button:hover{color:var(--color-text-2)}
+.dj-ghead button.is-sort{color:var(--color-text)}
+.dj-tree .pk-mod-head{gap:var(--space-2)}
+.dj-sizemode{height:22px;padding:0 6px;font-size:12px}
+/* app: WIDE adds FILES and MODIFIED */
+.dj-tree.is-wide{width:600px}
+.dj-tree.is-wide .dj-ghead{grid-template-columns:minmax(0,1fr) 58px 40px 64px 80px}
+.dj-tree.is-wide .pk-row{grid-template-columns:12px minmax(0,1fr) 58px 40px 64px 80px}
+.dj-tree.is-wide .pk-row>.dj-pc{text-align:right}
+
+/* drilled: the panel head is the path (R1-Disk-Drill) */
+.dj-crumb{display:flex;align-items:center;gap:var(--space-1);min-width:0;margin-left:-4px;overflow:hidden}
+.dj-crumb .pk-btn--square{margin-right:var(--space-2);flex:none}
+.dj-crumb-part{display:flex;align-items:center;gap:var(--space-1);flex:none}
+.dj-crumb-seg{margin:0;padding:0 var(--space-1);border:0;background:none;font:11px/18px var(--font-code);color:var(--color-text-3);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dj-crumb-seg:hover{color:var(--color-text)}
+.dj-crumb-seg.is-here{color:var(--color-text);cursor:default;flex:0 1 auto;max-width:140px}
+.dj-crumb-sep{font:11px/18px var(--font-code);color:var(--color-line-strong)}
+
+/* the tree put away (R1-Disk-Clean panelTab) */
+.dj-tab{padding:3px;clip-path:var(--pk-clip2)}
+
+/* search (R1-Disk-Search) */
+.dj-search-head{margin:0 0 8px!important}
+.dj-q{flex:1;min-width:0;height:30px;padding:0 6px 0 8px;gap:var(--space-2);overflow:hidden;cursor:text}
+.dj-q>svg{flex:none;color:var(--color-cyan-text);margin-right:var(--space-1)}
+.dj-q input{min-width:48px;font:11px/18px var(--font-code)}
+.dj-tok{flex:none;height:20px;padding:0 5px;gap:0;font:11px/18px var(--font-code);letter-spacing:0;color:var(--color-text)}
+.dj-tok b{font-weight:400;color:var(--color-text-3);margin-right:3px}
+.dj-search-gh{grid-template-columns:minmax(0,1fr) 58px 44px}
+.dj-search-gh .dj-hits{color:var(--color-text);text-align:left}
+.dj-hitlist{max-height:max(184px,calc(100vh - 456px));overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--color-line-strong) transparent}
+.dj-hit{grid-template-columns:12px minmax(0,1fr) 58px 44px;grid-template-rows:18px 16px;row-gap:0;height:auto;padding-top:3px;padding-bottom:3px;align-items:center}
+.dj-hit>.dj-code{text-align:right;color:var(--color-text-2)}
+.dj-hit>.dj-age{color:var(--color-text-3)}
+.dj-hit.is-on>.dj-code{color:var(--color-text)}
+.dj-hit .pk-row-name{color:var(--color-text)}
+.dj-hit .dj-hit-in{grid-column:2 / 5;grid-row:2;font:11px/16px var(--font-code);color:var(--color-text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.dj-more{margin:6px 6px 0;font-size:var(--text-small);line-height:18px;color:var(--color-text-3)}
+
+/* SCAN module: RUN (R1-Disk-Scan), walk fallback (R1-Disk-Slow), ERROR (R1-Disk-Error) */
+.dj-float>.pk-mod--run{--pk-edge:var(--color-cyan-line)}
+.dj-float>.pk-mod--err{--pk-edge:var(--color-bad-line)}
+.dj-scan{width:360px}
+.dj-scan--slow,.dj-scan--err{width:376px}
+.dj-scan .pk-mod-head .pk-btn--square{margin:-4px -6px -4px 2px}
+.dj-scan-top{display:flex;align-items:center;gap:var(--space-6);margin-bottom:var(--space-6)}
+.dj-scan-top .pk-state{margin-right:auto}
+.dj-scan--err .dj-scan-top b{font:900 var(--text-num)/1 var(--font-dots);color:var(--color-text-3)}
+.dj-scan-read{display:flex;gap:var(--space-11);margin-top:var(--space-7)}
+.dj-scan-read div{display:flex;flex-direction:column;gap:var(--space-2)}
+.dj-scan-read span{font:900 var(--text-label)/16px var(--font-dots);letter-spacing:.06em;color:var(--color-text-3)}
+.dj-scan-read b{white-space:nowrap;color:var(--color-text);text-shadow:none}
+.dj-scan-at{display:flex;align-items:center;gap:var(--space-3);margin:var(--space-7) 0 0;padding-top:var(--space-6);border-top:1px dotted var(--color-line-strong);color:var(--color-text-2);min-width:0}
+.dj-scan-at .dj-code{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dj-scan-denied{margin-top:var(--space-6);padding-top:var(--space-5);border-top:1px dotted var(--color-line-strong)}
+.dj-scan-denied .pk-row{grid-template-columns:12px minmax(0,1fr) auto;cursor:default}
+.dj-scan-denied .pk-row:hover{background:none}
+.dj-scan-denied .pk-row-name{color:var(--color-text-2)}
+.dj-scan-denied .pk-row>.dj-code{color:var(--color-text-3)}
+.dj-scan-sum .pk-row-name,.dj-scan-denied .dj-scan-sum>.dj-code{color:var(--color-text)}
+.dj-scan-foot{display:flex;align-items:center;gap:var(--space-4);margin-top:var(--space-6);padding-top:var(--space-6);border-top:1px dotted var(--color-line-strong)}
+.dj-scan--err .dj-scan-foot{margin-top:var(--space-7);padding-top:0;border-top:0}
+.dj-scan-hint{display:flex;align-items:center;gap:var(--space-3);font-size:var(--text-small);line-height:18px;color:var(--color-text-3);white-space:nowrap}
+.dj-dead i.is-on{background:var(--color-line-strong);box-shadow:none}
+.dj-dead i.dj-stop{background:var(--color-bad);box-shadow:none}
+.dj-scan-what{display:flex;align-items:center;gap:var(--space-4);margin:var(--space-8) 0 var(--space-5);color:var(--color-bad)}
+.dj-scan-what .dj-name{color:var(--color-text)}
+.dj-scan-log{margin:0;padding:var(--space-5) var(--space-6);background:var(--color-panel-2);clip-path:var(--pk-clip2);font:11px/18px var(--font-code);color:var(--color-text-2);white-space:pre-wrap;word-break:break-all;max-height:160px;overflow:auto}
+
+/* top bar right end: an old scan says how old (R1-Disk-Error .r1e-age) */
+.dj-meta.dj-old{display:flex;align-items:center;gap:var(--space-3);color:var(--color-text-2)}
+
+/* strip */
+.dj-strip .dj-size,.dj-strip .dj-share,.dj-strip .dj-acts,.dj-strip .pk-tag{flex:none}
+.dj-strip .pk-tag{gap:var(--space-2)}
+.dj-sel-gap{width:16px;height:16px;flex:none}
+
+/* toast above the strip */
+.dj-toast{position:absolute;left:50%;bottom:44px;z-index:20;transform:translateX(-50%);pointer-events:none}
+.dj-toast .pk-toast{gap:var(--space-4)}

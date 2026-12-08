@@ -1,8 +1,8 @@
-// DISK before anything is scanned: pick drives, SCAN. Ported from design/src/r1/disk-first.mjs (R1-Disk-First).
+// DISK before a drive is scanned: pick drives, SCAN. Ported from design/src/r1/disk-first.mjs (R1-Disk-First).
 // Used / total come from the OS before any scan, so the meters are honest here.
-import type { Drive } from '../api/types';
-import { formatSize, litBlocks } from '../lib/size';
-import './disk.css';
+import type { Drive, Mode } from '../../api/types';
+import { formatSize, litBlocks } from '../../lib/size';
+import './first.css';
 
 const N = 40; // blocks per meter
 
@@ -28,13 +28,18 @@ function DriveRow({ d, on, toggle }: { d: Drive; on: boolean; toggle: () => void
   );
 }
 
-export interface DiskPageProps {
+export interface FirstOpenProps {
   drives: Drive[];
   picked: ReadonlySet<string>;
   toggle: (id: string) => void;
+  scan: (ids: string[]) => void;
+  mode: Mode | null;
 }
 
-export function DiskPage({ drives, picked, toggle }: DiskPageProps) {
+export function FirstOpen({ drives, picked, toggle, scan, mode }: FirstOpenProps) {
+  const ids = drives.filter((d) => picked.has(d.id)).map((d) => d.id);
+  // Windows asks for admin once when an NTFS drive is read through the MFT; the sandbox never asks
+  const uac = mode !== 'sandbox' && drives.some((d) => picked.has(d.id) && d.fast);
   return (
     <div className="dj-first-wrap">
       <section className="pk-mod dj-first-mod" aria-label="选盘">
@@ -43,10 +48,9 @@ export function DiskPage({ drives, picked, toggle }: DiskPageProps) {
           {drives.map((d) => <DriveRow key={d.id} d={d} on={picked.has(d.id)} toggle={() => toggle(d.id)} />)}
         </div>
         <div className="dj-first-foot">
-          <span className="dj-first-hint"><i className="pk-i pk-i--shield pk-i--12" />Windows 会问一次管理员权限</span>
+          {uac && <span className="dj-first-hint"><i className="pk-i pk-i--shield pk-i--12" />Windows 会问一次管理员权限</span>}
           <span className="dj-sp" />
-          {/* Scanning is Phase 3–4: the button is truly disabled until then, not wired to nothing. */}
-          <button type="button" className="pk-btn pk-btn--primary" disabled><i className="pk-i pk-i--shield" />SCAN</button>
+          <button type="button" className="pk-btn pk-btn--primary" disabled={!ids.length} onClick={() => scan(ids)}>{uac && <i className="pk-i pk-i--shield" />}SCAN</button>
         </div>
       </section>
     </div>

@@ -9,26 +9,20 @@ export type TokenKind = 'ext' | 'min' | 'max' | 'older' | 'newer' | 'text';
 export interface Token { kind: TokenKind; /** dim prefix the chip shows: '>' '<' or '' */ op: string; /** the chip's value: ".iso" "1 GB" "180 天" */ value: string }
 
 const UNIT: Record<string, number> = { B: 1, K: 1024, M: 1024 ** 2, G: 1024 ** 3, T: 1024 ** 4 };
-const SIZE_RE = /([<>])\s*(\d+(?:\.\d+)?)\s*([KMGT]?B|[KMGT])(?![\p{L}\p{N}])/giu;
-const AGE_RE = /([<>])\s*(\d+)\s*(d|天)(?![\p{L}\p{N}])/giu;
+/** One size/age token (`>1 GB`, `<7天`) or one plain word. */
+const TOKEN_RE = /([<>])\s*(\d+(?:\.\d+)?)\s*([KMGT]?B|[KMGT]|d|天)(?![\p{L}\p{N}])|\S+/giu;
 const EXT_RE = /^\.[\p{L}\p{N}_-]+$/u;
 
-/** Parses the whole text. Later tokens of the same kind win (">1GB >2GB" = at least 2 GB). */
+/** Parses the whole text; chips keep the typed order. Later tokens of the same kind win (">1GB >2GB" = at least 2 GB). */
 export function parseQuery(text: string): { query: SearchQuery; tokens: Token[] } {
   const tokens: Token[] = [];
-  let rest = text.replace(SIZE_RE, (_m, op: string, n: string, u: string) => {
-    const unit = u.toUpperCase().replace(/B$/, '') || 'B';
-    tokens.push({ kind: op === '>' ? 'min' : 'max', op, value: `${Number(n)} ${unit === 'B' ? 'B' : `${unit}B`}` });
-    return ' ';
-  });
-  rest = rest.replace(AGE_RE, (_m, op: string, n: string) => {
-    tokens.push({ kind: op === '>' ? 'older' : 'newer', op, value: `${Number(n)} 天` });
-    return ' ';
-  });
   const words: string[] = [];
-  for (const w of rest.split(/\s+/)) {
-    if (!w) continue;
-    if (EXT_RE.test(w)) tokens.push({ kind: 'ext', op: '', value: w.toLowerCase() });
+  for (const [w, op, n, u] of text.matchAll(TOKEN_RE)) {
+    if (op && /^(d|天)$/i.test(u)) tokens.push({ kind: op === '>' ? 'older' : 'newer', op, value: `${Math.round(Number(n))} 天` });
+    else if (op) {
+      const unit = u.toUpperCase().replace(/B$/, '') || 'B';
+      tokens.push({ kind: op === '>' ? 'min' : 'max', op, value: `${Number(n)} ${unit === 'B' ? 'B' : `${unit}B`}` });
+    } else if (EXT_RE.test(w)) tokens.push({ kind: 'ext', op: '', value: w.toLowerCase() });
     else words.push(w);
   }
   if (words.length) tokens.push({ kind: 'text', op: '', value: words.join(' ') });

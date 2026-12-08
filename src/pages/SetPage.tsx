@@ -1,7 +1,9 @@
-// SET: only the modules that are real in Phase 2 — LOOK (theme) and ABOUT (version, mode). Ported from design/src/r1/set.mjs.
-// ABOUT's update check (CHECK, 已是最新) arrives with the updater in Phase 8.
+// SET (design/src/r1/set.mjs): LOOK (theme), CLEAN (one-click rules, idle days, big files), PRIVACY (folders), ABOUT
+// (version, mode). AGENT comes in Phase 7; ABOUT's update check (CHECK, 已是最新) with the updater in Phase 8.
 import { useRef, type KeyboardEvent } from 'react';
-import type { AppInfo, Mode, ThemePref } from '../api/types';
+import type { Api, AppInfo, Mode, Settings, ThemePref } from '../api/types';
+import { CleanSettings, type Save } from './set/CleanSettings';
+import { Privacy } from './set/Privacy';
 import './set.css';
 
 const THEMES: { id: ThemePref; name: string }[] = [
@@ -59,14 +61,17 @@ export interface SetPageProps {
   pref: ThemePref;
   setPref: (p: ThemePref) => void;
   info: AppInfo | null;
+  settings: Settings | null;
+  save: Save;
+  api: Api;
 }
 
-export function SetPage({ pref, setPref, info }: SetPageProps) {
+export function SetPage({ pref, setPref, info, settings, save, api }: SetPageProps) {
   return (
     <div className="dj-set">
       <div className="dj-set-col"><Look pref={pref} setPref={setPref} /></div>
-      <div className="dj-set-col" />
-      <div className="dj-set-col"><About info={info} /></div>
+      <div className="dj-set-col"><CleanSettings api={api} settings={settings} save={save} /></div>
+      <div className="dj-set-col"><Privacy api={api} settings={settings} save={save} inline={info?.mode === 'mock'} /><About info={info} /></div>
     </div>
   );
 }

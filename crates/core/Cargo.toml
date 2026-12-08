@@ -20,7 +20,14 @@ windows = { version = "0.62", features = [
     "Win32_System_IO",
     "Win32_System_Ioctl",
     "Win32_System_Pipes",
+    # SHELLEXECUTEINFOW (ShellExecuteExW, the UAC launch of the scan helper) is gated on it.
+    "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# CI's real-volume check (see the file); `test = true` runs its unit tests with the workspace's.
+[[example]]
+name = "scancheck"
+test = true

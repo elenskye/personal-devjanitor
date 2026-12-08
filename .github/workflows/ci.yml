@@ -20,7 +20,7 @@ env:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     # Default shell on the runner is PowerShell; steps that need POSIX behaviour say `shell: bash` (Git Bash).
     steps:
       - uses: actions/checkout@v4
@@ -53,6 +53,41 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Rust tests
         run: cargo test --workspace
+
+      # Scan engine on real NTFS (the runner is admin). A small VHD with the hard cases (hard links, attribute
+      # lists, compressed, sparse, streams, reparse points, a large index) must read the same through the
+      # MFT (in-process and through the helper process) and the directory walk; its raw image is kept for
+      # the Linux unit tests. Then the runner's own C:, tolerant (it changes while it is read twice).
+      # Thresholds: crates/core/examples/scancheck.rs. Results land in the run's summary page.
+      - name: NTFS fixture volume
+        id: fixture
+        shell: pwsh
+        run: |
+          $letter = & ./scripts/ci/ntfs-fixture.ps1 -Vhd "$env:RUNNER_TEMP\djfix.vhd" | Select-Object -Last 1
+          "letter=$letter" >> $env:GITHUB_OUTPUT
+      # A non-resident alternate stream is invisible to a directory listing: that folder's difference is allowed.
+      - name: Scan check (fixture, exact)
+        shell: pwsh
+        run: >-
+          cargo run --release -p devjanitor-core --example scancheck --
+          ${{ steps.fixture.outputs.letter }} --compare --expect-exact --via-helper --allow-diff ads\nonresident
+          --dump-image target/ntfs-fixture.djimg --summary $env:GITHUB_STEP_SUMMARY
+      - name: Scan check (C:, tolerant)
+        continue-on-error: false
+        shell: pwsh
+        run: |
+          cargo run --release -p devjanitor-core --example scancheck -- C: --compare --summary $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.fixture.outcome == 'success'
+        with:
+          name: ntfs-fixture
+          path: target/ntfs-fixture.djimg
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Detach NTFS fixture
+        if: always()
+        shell: pwsh
+        run: ./scripts/ci/ntfs-fixture.ps1 -Vhd "$env:RUNNER_TEMP\djfix.vhd" -Detach
 
       # Icons are generated; committed copies must match. .gitattributes marks png/ico binary, so no EOL conversion.
       - name: Icons are up to date

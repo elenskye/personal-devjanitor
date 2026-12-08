@@ -3,8 +3,10 @@
 //! ```text
 //! <base>                      DEVJANITOR_DATA_DIR, else %LOCALAPPDATA%\DevJanitor (dev on other OS: XDG)
 //! ├── app.db                  real mode
+//! ├── scan.db                 latest scan per drive (derived; deleted when stale or corrupt)
 //! └── sandbox\                sandbox mode: its own app.db, and nothing outside this folder is touched
 //!     ├── app.db
+//!     ├── scan.db
 //!     └── drives\C\           the fake C: drive (+ C.manifest.json beside it), see `sandbox`
 //! ```
 
@@ -18,6 +20,7 @@ pub const APP_DIR: &str = "DevJanitor";
 pub const SANDBOX_DIR: &str = "sandbox";
 pub const DRIVES_DIR: &str = "drives";
 pub const DB_FILE: &str = "app.db";
+pub const SCAN_DB_FILE: &str = "scan.db";
 
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -54,6 +57,11 @@ impl Paths {
 
     pub fn db_file(&self) -> PathBuf {
         self.data.join(DB_FILE)
+    }
+
+    /// `scan.db` (see `scan::store`), beside this mode's `app.db`.
+    pub fn scan_db_file(&self) -> PathBuf {
+        self.data.join(SCAN_DB_FILE)
     }
 
     /// `<base>\sandbox\drives`; `None` in real mode, so real-mode code cannot even name it.
@@ -162,6 +170,8 @@ mod tests {
         assert_eq!(sb.data_dir(), Path::new(ABS).join(SANDBOX_DIR));
         assert_eq!(sb.db_file(), Path::new(ABS).join(SANDBOX_DIR).join(DB_FILE));
         assert_ne!(real.db_file(), sb.db_file());
+        assert_eq!(sb.scan_db_file(), Path::new(ABS).join(SANDBOX_DIR).join(SCAN_DB_FILE));
+        assert_eq!(real.scan_db_file(), Path::new(ABS).join(SCAN_DB_FILE));
         assert!(real.sandbox_drives_dir().is_none());
         assert!(real.sandbox_drive_root("C").is_none());
         assert_eq!(sb.sandbox_drive_root("C:").unwrap(), Path::new(ABS).join(SANDBOX_DIR).join(DRIVES_DIR).join("C"));

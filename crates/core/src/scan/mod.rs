@@ -18,6 +18,7 @@
 //! - system files ($MFT, pagefile.sys …) are ordinary entries; what the tree can't account for against
 //!   the volume's used bytes is a separate gap ([`tree::Tree::gap_bytes`]).
 
+pub mod engine;
 pub mod helper;
 pub mod mft;
 pub mod store;

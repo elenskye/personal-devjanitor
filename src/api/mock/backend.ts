@@ -5,14 +5,19 @@
 //   done   C: scanned (default)     error  C: scanned 3 days ago; a rescan failed at 61 % (helper gone)
 //   slow   C: walk fallback (UAC refused) stuck at 93 %, two folders denied
 //   drill / search  = done (the page opens the drilled / searched view itself, see pages/disk/demo.ts)
-import type { CmdError, Drive, ItemApi, Page, RecycleResult, Row, ScanApi, ScanEvent, ScanProgress, ScanSummary, SearchQuery, SortKey } from '../types';
-import { MOCK_DRIVES } from '../mock';
+//   disk-clean      = done, the map in its CLEAN look (R1-Disk-Clean)
+//   clean-done      = done; CLEAN runs the board's selection at once (R1-Clean-Done, see pages/clean/demo.ts)
+//   clean-dupes     = done + a finished duplicate search (R1-Clean-Lists)
+import type { CmdError, Drive, ItemApi, Page, RecycleResult, Row, ScanApi, ScanEvent, ScanProgress, ScanSummary, SearchQuery, Settings, SortKey } from '../types';
+import { MOCK_DRIVES, mockSettings } from '../mock';
+import { MockClean } from './clean';
 import { buildC, buildD, buildE, DEFAULT_NODES } from './drives';
 import type { FakeTree } from './tree';
 
-export type MockState = 'first' | 'scan' | 'done' | 'error' | 'slow' | 'drill' | 'search';
+export type MockState = 'first' | 'scan' | 'done' | 'error' | 'slow' | 'drill' | 'search' | 'disk-clean' | 'clean-done' | 'clean-dupes';
 export interface MockConfig { state: MockState; nodes: number; /** scan speed factor: 2 = twice as fast */ speed: number }
-const STATES: readonly MockState[] = ['first', 'scan', 'done', 'error', 'slow', 'drill', 'search'];
+const STATES: readonly MockState[] = ['first', 'scan', 'done', 'error', 'slow', 'drill', 'search', 'disk-clean', 'clean-done', 'clean-dupes'];
+const SCANNED: readonly MockState[] = ['done', 'drill', 'search', 'disk-clean', 'clean-done', 'clean-dupes'];
 
 export function configFrom(search: string): MockConfig {
   const p = new URLSearchParams(search);
@@ -35,11 +40,40 @@ export class MockBackend implements ScanApi, ItemApi {
   private listeners = new Set<(e: ScanEvent) => void>();
   private running: Running | null = null;
   private scripted = false;
+  /** The volumes' used bytes: one-click cleaning deletes for good, so they drop. */
+  private used = new Map<string, number>(MOCK_DRIVES.map((d) => [d.id, d.usedBytes]));
+  /** Per drive: the settings the tree's clean / private marks were made with. */
+  private synced = new Map<string, string>();
+  readonly clean: MockClean;
 
   constructor(readonly cfg: MockConfig) {
+    this.clean = new MockClean({
+      scanned: (id) => this.scanned(id), isScanned: (id) => this.stored.has(id), settings: () => mockSettings(), speed: () => this.cfg.speed,
+      freeOf: (id) => this.drive(id).totalBytes - this.usedOf(id), changed: (id, deleted) => this.changed(id, deleted),
+    });
     const s = cfg.state;
-    if (s === 'done' || s === 'drill' || s === 'search') this.store('C:', 2400, Date.now() - 12 * 60_000);
+    if (SCANNED.includes(s)) this.store('C:', 2400, Date.now() - 12 * 60_000);
     if (s === 'error') this.store('C:', 2600, Date.now() - 3 * 864e5 - 2 * 3600e3);
+    if (s === 'clean-dupes') this.clean.presetDupes(['C:']);
+  }
+
+  drives(): Drive[] { return MOCK_DRIVES.map((d) => ({ ...d, usedBytes: this.usedOf(d.id) })); }
+  private usedOf(id: string) { return this.used.get(id) ?? this.drive(id).usedBytes; }
+  /** After a clean run / recycle: the volume shrinks by what was deleted for good; a fresh summary of the same scan. */
+  private changed(id: string, deleted: number): ScanSummary {
+    this.used.set(id, Math.max(0, this.usedOf(id) - deleted));
+    const old = this.stored.get(id)!;
+    const s = this.summarize(id, old.tookMs, old.finishedAt, old.source, old.fallback, old.denied);
+    this.stored.set(id, s);
+    return s;
+  }
+  /** Re-marks the tree (cleanable, private) when the settings that decide it changed. */
+  private sync(id: string, t: FakeTree, s: Settings = mockSettings()) {
+    const key = JSON.stringify([s.privacy, s.skipRules, s.idleDays, s.bigMinBytes]);
+    if (this.synced.get(id) === key) return;
+    this.synced.set(id, key);
+    const m = this.clean.marks(id, t, s);
+    t.classify(m.auto, m.ask, m.priv);
   }
 
   private drive(id: string): Drive {
@@ -59,8 +93,8 @@ export class MockBackend implements ScanApi, ItemApi {
   private summarize(id: string, tookMs: number, finishedAt: number, source: 'mft' | 'walk', fallback: string | null = null, denied: string[] = []): ScanSummary {
     const d = this.drive(id), t = this.tree(id);
     return {
-      driveId: id, source, tookMs, finishedAt, nodes: t.live, files: t.files[0], dirs: t.dirs[0], allocBytes: t.alloc[0], volumeUsed: d.usedBytes,
-      reservedBytes: source === 'mft' ? 64 * MiB : null, gapBytes: Math.max(0, d.usedBytes - t.alloc[0]), fallback, deniedCount: denied.length, denied,
+      driveId: id, source, tookMs, finishedAt, nodes: t.live, files: t.files[0], dirs: t.dirs[0], allocBytes: t.alloc[0], volumeUsed: this.usedOf(d.id),
+      reservedBytes: source === 'mft' ? 64 * MiB : null, gapBytes: Math.max(0, this.usedOf(d.id) - t.alloc[0]), fallback, deniedCount: denied.length, denied,
     };
   }
   private store(id: string, tookMs: number, finishedAt: number) {
@@ -70,9 +104,11 @@ export class MockBackend implements ScanApi, ItemApi {
     return s;
   }
   /** The tree of a scanned drive; rejects like the Rust side when there is none. */
-  private scanned(id: string): FakeTree {
+  scanned(id: string): FakeTree {
     if (!this.stored.has(id)) throw fail('notScanned', `${id} has no scan`);
-    return this.tree(id);
+    const t = this.tree(id);
+    this.sync(id, t);
+    return t;
   }
   private live(id: string, node: number): FakeTree {
     const t = this.scanned(id);
@@ -165,12 +201,13 @@ export class MockBackend implements ScanApi, ItemApi {
   async recycle(driveId: string, nodeId: number): Promise<RecycleResult> {
     const t = this.live(driveId, nodeId);
     if (nodeId === 0 || t.isLock(nodeId)) throw fail('protected', `${t.path(nodeId)} is protected`);
+    if (t.isPrivate(nodeId)) throw fail('protected', `${t.path(nodeId)} is a privacy folder`);
     const { bytes } = t.remove(nodeId);
-    const old = this.stored.get(driveId)!;
-    const s = this.summarize(driveId, old.tookMs, old.finishedAt, old.source, old.fallback, old.denied);
-    this.stored.set(driveId, s);
-    return { removedBytes: bytes, summary: s };
+    return { removedBytes: bytes, summary: this.changed(driveId, 0) };
   }
+  recycleMany(items: { driveId: string; nodeId: number }[]) { return this.clean.recycleMany(items); }
+  /** No Windows folder picker in a browser: the SET page asks for the path inline in mock mode. */
+  async pickFolder(): Promise<string | null> { return null; }
 }
 
 /** The folder a walk would be listing when it reaches node `i`. */

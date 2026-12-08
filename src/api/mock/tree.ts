@@ -1,10 +1,13 @@
 // The mock's in-memory scan tree: typed arrays (1 M nodes stay cheap) in DFS pre-order, so a subtree is the id range
 // [id, end[id]) and a parent always comes before its children. Answers the same questions as the Rust tree:
-// children (sorted, paged), node, map (pruned), types, search, recycle.
-import { CATS, MAP_CUT, MAP_DIR, MAP_LOCK, MAP_REST, type Cat, type MapData, type NodeInfo, type Page, type Row, type SearchQuery, type SearchResult, type SearchRow, type SortKey, type TypeRow } from '../types';
+// children (sorted, paged), node, map (pruned), types, search, recycle. Phase 5: what is cleanable (auto / ask, set by
+// classify()) and privacy folders (closed: no children, never searched or listed).
+import { CATS, MAP_ASK, MAP_AUTO, MAP_CUT, MAP_DIR, MAP_LOCK, MAP_PRIVATE, MAP_REST, type Cat, type MapData, type NodeInfo, type Page, type Row, type SearchQuery, type SearchResult, type SearchRow, type SortKey, type TypeRow } from '../types';
 
 const F_DIR = 1, F_LOCK = 2, F_DUP = 4, F_GONE = 8;
 const NC = CATS.length;
+/** Clean buckets, MapData.cleans order. */
+const K_AUTO = 0, K_ASK = 1, K_NONE = 2, K_LOCK = 3, NK = 4;
 export const DAY = 864e5;
 
 /** Appends nodes in DFS order: open() a folder, add its children, close() it. */
@@ -74,6 +77,12 @@ export class FakeTree {
   readonly kidStart: Int32Array; readonly kidCount: Int32Array; readonly kids: Int32Array;
   private sorted = new Map<string, Int32Array>();
   live: number;
+  /** Per node: 1 auto / 2 ask (own mark or one above it), else 0; 1 = a privacy folder or inside one. */
+  readonly eff: Uint8Array; readonly priv: Uint8Array;
+  /** Bytes below each node by clean bucket [auto, ask, none, lock] (private counts as lock). */
+  readonly cleanB: Float64Array;
+  private marks: { auto: number[]; ask: number[]; priv: number[] } = { auto: [], ask: [], priv: [] };
+  private cleanDirty = true;
 
   constructor(b: TreeBuilder) {
     const n = (this.n = b.size);
@@ -115,11 +124,53 @@ export class FakeTree {
     for (let i = 1; i < n; i++) this.kids[fill[this.parent[i]]++] = i;
     const a = this.alloc;
     for (let i = 0; i < n; i++) if (this.kidCount[i] > 1) this.kidsOf(i).sort((x, y) => a[y] - a[x] || x - y);
+    this.eff = new Uint8Array(n); this.priv = new Uint8Array(n); this.cleanB = new Float64Array(n * NK);
+  }
+
+  /** Marks what one-click cleaning takes (auto), what is listed for you (ask) and the privacy folders; marks below inherit. */
+  classify(auto: readonly number[], ask: readonly number[], priv: readonly number[]) {
+    this.marks = { auto: [...auto], ask: [...ask], priv: [...priv] };
+    const own = new Uint8Array(this.n), p = new Uint8Array(this.n);
+    for (const i of ask) own[i] = 2;
+    for (const i of auto) own[i] = 1;
+    for (const i of priv) p[i] = 1;
+    for (let i = 0; i < this.n; i++) {
+      const up = this.parent[i];
+      this.priv[i] = p[i] || (up >= 0 ? this.priv[up] : 0);
+      this.eff[i] = this.priv[i] ? 0 : own[i] || (up >= 0 ? this.eff[up] : 0);
+    }
+    this.cleanDirty = true;
+  }
+  get marked() { return this.marks; }
+  /** Rolls the clean buckets up over the live nodes (after classify / remove). */
+  private rollClean() {
+    if (!this.cleanDirty) return;
+    this.cleanDirty = false;
+    const B = this.cleanB, n = this.n;
+    B.fill(0);
+    const dead = new Uint8Array(n);
+    for (let i = 0; i < n; i++) dead[i] = this.flags[i] & F_GONE || (i > 0 && dead[this.parent[i]]) ? 1 : 0;
+    for (let i = n - 1; i >= 0; i--) {
+      if (dead[i]) continue;
+      if (!(this.flags[i] & F_DIR)) {
+        const k = this.priv[i] ? K_LOCK : this.eff[i] === 1 ? K_AUTO : this.eff[i] === 2 ? K_ASK : this.flags[i] & F_LOCK ? K_LOCK : K_NONE;
+        B[i * NK + k] += this.alloc[i];
+      }
+      const up = this.parent[i];
+      if (up >= 0) for (let k = 0; k < NK; k++) B[up * NK + k] += B[i * NK + k];
+    }
+  }
+  /** MAP_* clean bits for bucket bytes: the largest share wins. */
+  private static cleanBits(b: ArrayLike<number>, o: number): number {
+    let m = 0;
+    for (let k = 1; k < NK; k++) if (b[o + k] > b[o + m]) m = k;
+    return b[o + m] <= 0 ? 0 : m === K_AUTO ? MAP_AUTO : m === K_ASK ? MAP_ASK : m === K_LOCK ? MAP_LOCK : 0;
   }
 
   kidsOf(id: number): Int32Array { return this.kids.subarray(this.kidStart[id], this.kidStart[id] + this.kidCount[id]); }
   isDir(id: number) { return (this.flags[id] & F_DIR) !== 0; }
   isLock(id: number) { return (this.flags[id] & F_LOCK) !== 0; }
+  isPrivate(id: number) { return this.priv[id] === 1; }
   exists(id: number) {
     if (!Number.isInteger(id) || id < 0 || id >= this.n) return false;
     for (let i = id; i >= 0; i = this.parent[i]) if (this.flags[i] & F_GONE) return false;
@@ -129,7 +180,8 @@ export class FakeTree {
   row(id: number): Row {
     return {
       id, name: this.names[id], isDir: this.isDir(id), len: this.len[id], alloc: this.alloc[id], files: this.files[id], dirs: this.dirs[id],
-      kids: this.kidCount[id], modified: this.modified[id], cat: CATS[this.cat[id]], lock: this.isLock(id), linkDup: (this.flags[id] & F_DUP) !== 0,
+      kids: this.priv[id] ? 0 : this.kidCount[id], modified: this.modified[id], cat: CATS[this.cat[id]], lock: this.isLock(id), linkDup: (this.flags[id] & F_DUP) !== 0,
+      clean: this.eff[id] === 1 ? 'auto' : this.eff[id] === 2 ? 'ask' : null, private: this.priv[id] === 1,
     };
   }
   chain(id: number): number[] { const c: number[] = []; for (let i = id; i >= 0; i = this.parent[i]) c.push(i); return c.reverse(); }
@@ -138,9 +190,23 @@ export class FakeTree {
     if (c.length === 1) return `${this.names[0]}\\`;
     return [this.names[0], ...c.slice(1).map((i) => this.names[i])].join('\\');
   }
+  /** Full path (`C:\Users\me`, case-insensitive, a trailing \ is fine) → live node id, or -1. */
+  lookup(path: string): number {
+    const segs = path.replace(/\\+$/, '').split('\\');
+    if (segs[0].toLowerCase() !== this.names[0].toLowerCase()) return -1;
+    let id = 0;
+    for (const s of segs.slice(1)) {
+      const low = s.toLowerCase();
+      const k = Array.from(this.kidsOf(id)).find((c) => this.names[c].toLowerCase() === low);
+      if (k === undefined) return -1;
+      id = k;
+    }
+    return id;
+  }
   node(id: number): NodeInfo { return { row: this.row(id), path: this.path(id), chain: this.chain(id) }; }
 
   children(id: number, sort: SortKey, desc: boolean, offset: number, limit: number): Page<Row> {
+    if (this.priv[id]) return { total: 0, rows: [] };
     const ks = this.sortedKids(id, sort, desc);
     const rows: Row[] = [];
     for (let k = Math.max(0, offset); k < Math.min(ks.length, offset + limit); k++) rows.push(this.row(ks[k]));
@@ -167,12 +233,13 @@ export class FakeTree {
 
   /** The pruned map of `root`: blocks largest-first until maxBlocks or < 1/400 000 of the root. */
   map(root: number, maxBlocks: number): MapData {
-    const A = this.alloc, min = A[root] / 400_000;
+    this.rollClean();
+    const A = this.alloc, min = A[root] / 400_000, P = this.priv;
     const ids = [root], parentIdx = [-1], index = new Map<number, number>([[root, 0]]);
     // a k-way merge over the sorted child lists: the heap holds one candidate per open list (its next-largest child)
     const pos = new Map<number, number>(); // folder id → how many of its kids were taken
     const heap: Heap = { ids: [], key: (i) => A[i] };
-    if (this.kidCount[root]) { hpush(heap, this.kids[this.kidStart[root]]); pos.set(root, 0); }
+    if (this.kidCount[root] && !P[root]) { hpush(heap, this.kids[this.kidStart[root]]); pos.set(root, 0); }
     while (heap.ids.length && ids.length < maxBlocks) {
       const id = hpop(heap);
       if (A[id] < min) break;
@@ -181,16 +248,20 @@ export class FakeTree {
       const taken = pos.get(p)! + 1;
       pos.set(p, taken);
       if (taken < this.kidCount[p]) hpush(heap, this.kids[this.kidStart[p] + taken]);
-      if (this.kidCount[id]) { pos.set(id, 0); hpush(heap, this.kids[this.kidStart[id]]); }
+      if (this.kidCount[id] && !P[id]) { pos.set(id, 0); hpush(heap, this.kids[this.kidStart[id]]); }
     }
     const n0 = ids.length;
-    const m: MapData = { root, ids, parent: parentIdx, alloc: [], flags: [], cat: [], names: [], cats: [] };
-    const takenBytes = new Float64Array(n0 * NC);
+    const m: MapData = { root, ids, parent: parentIdx, alloc: [], flags: [], cat: [], names: [], cats: [], cleans: [] };
+    const takenBytes = new Float64Array(n0 * NC), takenClean = new Float64Array(n0 * NK), B = this.cleanB;
     for (let k = 0; k < n0; k++) {
       const id = ids[k];
       m.alloc.push(A[id]); m.names.push(this.names[id]); m.cat.push(this.cat[id]);
-      m.flags.push((this.isDir(id) ? MAP_DIR : 0) | (this.isLock(id) ? MAP_LOCK : 0) | (this.isDir(id) && this.kidCount[id] && !pos.get(id) ? MAP_CUT : 0));
+      const cut = this.isDir(id) && this.kidCount[id] > 0 && !pos.get(id) && !P[id];
+      const own = this.eff[id] === 1 ? MAP_AUTO : this.eff[id] === 2 ? MAP_ASK : 0;
+      m.flags.push((this.isDir(id) ? MAP_DIR : 0) | (this.isLock(id) ? MAP_LOCK : 0) | (cut ? MAP_CUT : 0) | (P[id] ? MAP_PRIVATE : 0)
+        | (P[id] ? 0 : own || (cut ? FakeTree.cleanBits(B, id * NK) : 0)));
       if (k > 0) {
+        for (let c = 0; c < NK; c++) takenClean[parentIdx[k] * NK + c] += B[id * NK + c];
         const po = parentIdx[k] * NC;
         if (this.isDir(id)) { const o = this.dirIdx[id] * NC; for (let c = 0; c < NC; c++) takenBytes[po + c] += this.catBytes[o + c]; }
         else takenBytes[po + this.cat[id]] += A[id];
@@ -204,19 +275,23 @@ export class FakeTree {
       let sum = 0;
       for (let c = 0; c < NC; c++) { left[c] = Math.max(0, this.catBytes[o + c] - takenBytes[k * NC + c]); sum += left[c]; }
       if (sum <= 0) continue;
-      ids.push(id); m.parent.push(k); m.alloc.push(sum); m.flags.push(MAP_REST); m.cat.push(argmax(left, 0)); m.names.push('');
+      const lc = new Float64Array(NK);
+      for (let c = 0; c < NK; c++) lc[c] = Math.max(0, B[id * NK + c] - takenClean[k * NK + c]);
+      ids.push(id); m.parent.push(k); m.alloc.push(sum); m.flags.push(MAP_REST | FakeTree.cleanBits(lc, 0)); m.cat.push(argmax(left, 0)); m.names.push('');
     }
     const ro = this.dirIdx[root];
+    m.cleans = Array.from(B.subarray(root * NK, root * NK + NK));
     m.cats = ro < 0 ? CATS.map((_, c) => (c === this.cat[root] ? A[root] : 0)) : Array.from(this.catBytes.subarray(ro * NC, ro * NC + NC));
     return m;
   }
 
-  /** Visits the live nodes below `root` (root included). */
-  private each(root: number, fn: (i: number) => void) {
+  /** Visits the live nodes below `root` (root included); nothing inside a privacy folder unless `all`. */
+  each(root: number, fn: (i: number) => void, all = false) {
     const e = this.end[root];
     for (let i = root; i < e;) {
       if (this.flags[i] & F_GONE) { i = this.end[i]; continue; }
-      fn(i); i++;
+      fn(i);
+      i = this.priv[i] && !all ? this.end[i] : i + 1;
     }
   }
 
@@ -272,7 +347,7 @@ export class FakeTree {
   remove(id: number): { bytes: number; nodes: number } {
     const p = this.parent[id];
     let nodes = 0;
-    this.each(id, () => nodes++);
+    this.each(id, () => nodes++, true);
     const da = this.alloc[id], dl = this.len[id], df = this.files[id], dd = this.dirs[id] + (this.isDir(id) ? 1 : 0);
     const dv = new Float64Array(NC);
     if (this.isDir(id)) dv.set(this.catBytes.subarray(this.dirIdx[id] * NC, this.dirIdx[id] * NC + NC)); else dv[this.cat[id]] = da;
@@ -291,6 +366,7 @@ export class FakeTree {
       if (pp >= 0) this.kidsOf(pp).sort((x, y) => this.alloc[y] - this.alloc[x] || x - y);
     }
     this.sorted.clear();
+    this.cleanDirty = true;
     this.live -= nodes;
     return { bytes: da, nodes };
   }

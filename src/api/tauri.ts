@@ -3,7 +3,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import type { Api, AppInfo, Drive, MapData, NodeInfo, Page, RecycleResult, Row, ScanEvent, ScanFailure, ScanProgress, ScanSummary, SearchResult, Settings, StoredScan, TypeRow } from './types';
+import type {
+  Api, AppInfo, CleanItem, CleanProgress, CleanReport, CleanRule, Drive, DupeProgress, DupeResult, ListApi, ListResult, MapData, NodeInfo, Page,
+  RecycleManyResult, RecycleResult, Row, ScanEvent, ScanFailure, ScanProgress, ScanSummary, SearchResult, Settings, StoredScan, SystemItem, TypeRow,
+} from './types';
 
 // Window calls need capabilities on the Rust side: core:window:allow-minimize, -toggle-maximize, -close, -is-maximized,
 // -start-dragging and -internal-toggle-maximize (the last two for data-tauri-drag-region). Events need core:event:default.
@@ -14,6 +17,16 @@ async function onEvent(cb: (e: ScanEvent) => void): Promise<() => void> {
     listen<ScanProgress>('scan://progress', (e) => cb({ kind: 'progress', data: e.payload })),
     listen<ScanSummary>('scan://done', (e) => cb({ kind: 'done', data: e.payload })),
     listen<ScanFailure>('scan://error', (e) => cb({ kind: 'error', data: e.payload })),
+  ]);
+  return () => offs.forEach((off) => off());
+}
+
+type DupesEvent = Parameters<Parameters<ListApi['onDupes']>[0]>[0];
+async function onDupes(cb: (e: DupesEvent) => void): Promise<() => void> {
+  const offs = await Promise.all([
+    listen<DupeProgress>('dupes://progress', (e) => cb({ kind: 'progress', data: e.payload })),
+    listen<DupeResult>('dupes://done', (e) => cb({ kind: 'done', data: e.payload })),
+    listen<ScanFailure>('dupes://error', (e) => cb({ kind: 'error', data: e.payload })),
   ]);
   return () => offs.forEach((off) => off());
 }
@@ -38,6 +51,25 @@ export const tauriApi: Api = {
   item: {
     show: (driveId, nodeId) => invoke<void>('item_show', { driveId, nodeId }),
     recycle: (driveId, nodeId) => invoke<RecycleResult>('item_recycle', { driveId, nodeId }),
+    recycleMany: (items) => invoke<RecycleManyResult>('items_recycle', { items }),
+    pickFolder: () => invoke<string | null>('pick_folder'),
+  },
+  clean: {
+    rules: () => invoke<CleanRule[]>('clean_rules'),
+    items: (driveId) => invoke<CleanItem[]>('clean_items', { driveId }),
+    check: (ids) => invoke<{ id: string; inUse: string | null }[]>('clean_check', { ids }),
+    run: (driveId, ids) => invoke<CleanReport>('clean_run', { driveId, ids }),
+    openWindows: () => invoke<void>('clean_open_windows'),
+    onProgress: async (cb) => listen<CleanProgress>('clean://progress', (e) => cb(e.payload)),
+  },
+  list: {
+    big: (driveId, limit) => invoke<ListResult>('list_big', { driveId, limit }),
+    packs: (driveId, limit) => invoke<ListResult>('list_packs', { driveId, limit }),
+    system: (driveId) => invoke<SystemItem[]>('list_system', { driveId }),
+    dupesStart: (driveIds) => invoke<{ started: boolean }>('dupes_start', { driveIds }),
+    dupesCancel: () => invoke<void>('dupes_cancel'),
+    dupesResult: () => invoke<DupeResult | null>('dupes_result'),
+    onDupes,
   },
   win: {
     minimize: () => win().minimize(),

@@ -51,7 +51,7 @@ describe('App (mock)', () => {
     expect(container.querySelector('.dj')!.getAttribute('data-theme')).toBe('dark');
     fireEvent.click(await screen.findByRole('radio', { name: '浅色' }));
     expect(container.querySelector('.dj')!.getAttribute('data-theme')).toBe('light');
-    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(MOCK_SETTINGS_KEY) ?? '{}')).toEqual({ theme: 'light' }));
+    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(MOCK_SETTINGS_KEY) ?? '{}')).toMatchObject({ theme: 'light' }));
     expect(localStorage.getItem('dj.theme')).toBe('light');
     expect(await screen.findByText('MOCK')).toBeTruthy();
   });

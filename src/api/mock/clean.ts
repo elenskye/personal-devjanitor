@@ -1,0 +1,341 @@
+// The mock's CLEAN side on the fake drives: the one-click items and lists of the design boards (design/src/r1/clean.mjs),
+// in-use programs, a run that deletes from the tree with progress events, the BIG / INSTALLERS / SYSTEM lists and a
+// duplicate search that takes ~2 s. Also says which nodes are cleanable (auto / ask) and private, for the tree's flags.
+import type {
+  CleanGroup, CleanItem, CleanProgress, CleanReport, CleanRule, CmdError, DupeCopy, DupeGroup, DupeProgress, DupeResult, ListApi, ListResult,
+  ListRow, RecycleManyResult, ScanFailure, ScanSummary, Settings, SkipReason, SystemItem,
+} from '../types';
+import { CLEAN_GROUPS } from '../types';
+import { DAY, type FakeTree } from './tree';
+
+const MiB = 1024 ** 2;
+const fail = (code: string, message: string): CmdError => ({ code, message });
+
+const r = (id: string, group: CleanGroup, name: string, admin = false): CleanRule => ({ id, group, name, admin });
+export const RULES: readonly CleanRule[] = [
+  r('node_modules', 'proj', 'node_modules'), r('venv', 'proj', '.venv'), r('pycache', 'proj', '__pycache__'), r('rust-target', 'proj', 'target'),
+  r('build-output', 'proj', '构建产物'),
+  r('npm', 'dl', 'npm'), r('pnpm', 'dl', 'pnpm'), r('yarn', 'dl', 'Yarn'), r('bun', 'dl', 'Bun'), r('pip', 'dl', 'pip'), r('uv', 'dl', 'uv'),
+  r('poetry', 'dl', 'Poetry'), r('conda', 'dl', 'Conda'), r('cargo', 'dl', 'cargo'), r('nuget', 'dl', 'NuGet'), r('gradle', 'dl', 'Gradle'),
+  r('maven', 'dl', 'Maven'), r('go', 'dl', 'Go'), r('playwright', 'dl', 'Playwright'), r('electron', 'dl', 'Electron'),
+  r('edge', 'app', 'Edge'), r('chrome', 'app', 'Chrome'), r('firefox', 'app', 'Firefox'), r('vscode', 'app', 'VS Code'), r('cursor', 'app', 'Cursor'),
+  r('jetbrains', 'app', 'JetBrains'), r('slack', 'app', 'Slack'), r('discord', 'app', 'Discord'),
+  r('user-temp', 'sys', '用户 Temp'), r('user-dumps', 'sys', '崩溃转储'), r('thumbnails', 'sys', '缩略图缓存'), r('recycle-bin', 'sys', '回收站'),
+  r('windows-temp', 'sys', '系统 Temp', true), r('windows-update', 'sys', 'Windows 更新缓存', true), r('system-dumps', 'sys', '系统崩溃转储和错误报告', true),
+  r('delivery-optimization', 'sys', '传递优化缓存', true),
+];
+const RULE = new Map(RULES.map((x) => [x.id, x]));
+
+const ME = 'C:\\Users\\me', PJ = `${ME}\\Projects`, LOC = `${ME}\\AppData\\Local`;
+interface Spec {
+  rule: string; path: string; idle?: number;
+  /** In use from the start (sticky) / found in use only when the run reaches it (cleared by one RECHECK). */
+  use?: string; late?: string;
+  /** Part of it stays: reason, detail and about how many bytes. */
+  keep?: { reason: SkipReason; detail: string; bytes: number };
+}
+/** C:'s one-click items (design R1-Clean, the same order). */
+const SPECS: readonly Spec[] = [
+  { rule: 'rust-target', path: `${PJ}\\notes-sync\\target`, idle: 74 },
+  { rule: 'venv', path: `${PJ}\\ml-playground\\.venv`, idle: 41, late: 'python.exe' },
+  { rule: 'node_modules', path: `${PJ}\\weather-cli\\node_modules`, idle: 0, use: 'node.exe' },
+  { rule: 'build-output', path: `${PJ}\\weather-cli\\dist`, idle: 0 },
+  { rule: 'node_modules', path: `${PJ}\\pomelo-site\\node_modules`, idle: 3 },
+  { rule: 'build-output', path: `${PJ}\\pomelo-site\\.next`, idle: 3 },
+  { rule: 'pnpm', path: `${LOC}\\pnpm\\store` },
+  { rule: 'npm', path: `${LOC}\\npm-cache`, keep: { reason: 'failed', detail: '拒绝访问 · 3 个文件', bytes: 12 * MiB } },
+  { rule: 'gradle', path: `${ME}\\.gradle\\caches` },
+  { rule: 'cargo', path: `${ME}\\.cargo\\registry` },
+  { rule: 'nuget', path: `${ME}\\.nuget` },
+  { rule: 'pip', path: `${LOC}\\pip\\cache` },
+  { rule: 'chrome', path: `${LOC}\\Google\\Chrome\\User Data`, use: 'chrome.exe' },
+  { rule: 'jetbrains', path: `${LOC}\\JetBrains` },
+  { rule: 'edge', path: `${LOC}\\Microsoft\\Edge` },
+  { rule: 'user-temp', path: `${LOC}\\Temp`, keep: { reason: 'protected', detail: 'Temp\\DevJanitor', bytes: 38 * MiB } },
+  { rule: 'recycle-bin', path: 'C:\\$Recycle.Bin' },
+  { rule: 'windows-update', path: 'C:\\Windows\\SoftwareDistribution\\Download' },
+  { rule: 'windows-temp', path: 'C:\\Windows\\Temp' },
+];
+
+const SYS: readonly { kind: SystemItem['kind']; name: string; path: string; ask: boolean }[] = [
+  { kind: 'docker', name: 'Docker 虚拟磁盘', path: `${LOC}\\Docker\\wsl\\data\\ext4.vhdx`, ask: true },
+  { kind: 'pagefile', name: 'pagefile.sys', path: 'C:\\pagefile.sys', ask: false },
+  { kind: 'hiberfil', name: 'hiberfil.sys', path: 'C:\\hiberfil.sys', ask: true },
+  { kind: 'winsxs', name: 'WinSxS', path: 'C:\\Windows\\WinSxS', ask: true },
+  { kind: 'restore', name: '还原点', path: 'C:\\System Volume Information', ask: true },
+  { kind: 'wsl', name: 'WSL 虚拟磁盘', path: `${LOC}\\Packages\\Ubuntu\\ext4.vhdx`, ask: true },
+  { kind: 'swapfile', name: 'swapfile.sys', path: 'C:\\swapfile.sys', ask: false },
+  { kind: 'windowsOld', name: 'Windows.old', path: 'C:\\Windows.old', ask: true },
+];
+const PACK_EXT = new Set(['.exe', '.msi', '.msix', '.appx', '.zip', '.7z', '.rar', '.tar', '.gz', '.tgz', '.iso', '.cab']);
+const DUPE_MIN = MiB;
+
+/** What the clean side needs of the scan backend. */
+export interface CleanHost {
+  scanned(driveId: string): FakeTree;
+  isScanned(driveId: string): boolean;
+  settings(): Settings;
+  speed(): number;
+  freeOf(driveId: string): number;
+  /** Bytes deleted for good (the volume's used bytes drop) / moved to the Recycle Bin (they don't); returns the new summary. */
+  changed(driveId: string, deletedBytes: number): ScanSummary;
+}
+
+type DupesEvent = Parameters<Parameters<ListApi['onDupes']>[0]>[0];
+const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+const extOf = (name: string) => { const d = name.lastIndexOf('.'); return d > 0 ? name.slice(d).toLowerCase() : ''; };
+
+export class MockClean {
+  private inUse = new Map<string, string>();
+  private late = new Set<string>(); // late in-use already found (so it happens once)
+  private progressCbs = new Set<(p: CleanProgress) => void>();
+  private dupeCbs = new Set<(e: DupesEvent) => void>();
+  private dupes: { timer: ReturnType<typeof setInterval> | null } | null = null;
+  private lastDupes: DupeResult | null = null;
+  private running = false;
+
+  constructor(private host: CleanHost) {
+    for (const s of SPECS) if (s.use) this.inUse.set(s.path, s.use);
+  }
+
+  // ---------------------------------------------------------------- what the tree marks
+  /** Node ids: one-click items (auto), listed for you (ask), privacy folders. */
+  marks(driveId: string, t: FakeTree, s: Settings): { auto: number[]; ask: number[]; priv: number[] } {
+    const priv = s.privacy.map((p) => (p.slice(0, 2).toUpperCase() === driveId.toUpperCase() ? t.lookup(p) : -1)).filter((i) => i >= 0);
+    t.classify([], [], priv); // privacy first: the lists below leave private nodes out
+    const auto = this.found(driveId, t, s).map((f) => f.id);
+    const ask = [
+      ...this.bigIds(driveId, t, s).filter((i) => !t.isLock(i)),
+      ...this.packIds(driveId, t),
+      ...this.sysFound(driveId, t).filter((x) => x.ask && x.id >= 0).map((x) => x.id),
+    ];
+    return { auto, ask, priv };
+  }
+
+  /** The specs found on this drive's tree, minus skipped rules and private places. */
+  private found(driveId: string, t: FakeTree, s: Settings) {
+    if (driveId !== 'C:') return [];
+    const skip = new Set(s.skipRules);
+    return SPECS.flatMap((spec) => {
+      const id = t.lookup(spec.path);
+      return id >= 0 && !skip.has(spec.rule) && !t.isPrivate(id) ? [{ spec, id }] : [];
+    });
+  }
+  private sysFound(driveId: string, t: FakeTree) {
+    return SYS.filter((x) => x.path.startsWith(driveId) || x.kind === 'restore')
+      .map((x) => ({ ...x, path: x.kind === 'restore' ? `${driveId}\\System Volume Information` : x.path }))
+      .map((x) => ({ ...x, id: t.lookup(x.path) }))
+      .filter((x) => x.id >= 0 || (x.kind === 'windowsOld' && driveId === 'C:'));
+  }
+  private bigIds(driveId: string, t: FakeTree, s: Settings) {
+    const sys = new Set(this.sysFound(driveId, t).map((x) => x.id));
+    const out: number[] = [];
+    t.each(0, (i) => { if (!t.isDir(i) && !t.isPrivate(i) && t.alloc[i] >= s.bigMinBytes && !sys.has(i)) out.push(i); });
+    return out;
+  }
+  private packIds(driveId: string, t: FakeTree) {
+    if (driveId !== 'C:') return [];
+    const out: number[] = [];
+    for (const root of [`${ME}\\Downloads`, `${ME}\\Desktop`].map((p) => t.lookup(p)).filter((i) => i >= 0)) {
+      t.each(root, (i) => { if (!t.isDir(i) && !t.isPrivate(i) && t.alloc[i] > 0 && PACK_EXT.has(extOf(t.names[i]))) out.push(i); });
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------- CleanApi
+  async rules() { return RULES.map((x) => ({ ...x })); }
+
+  async items(driveId: string): Promise<CleanItem[]> {
+    const t = this.host.scanned(driveId), s = this.host.settings();
+    const items = this.found(driveId, t, s).map(({ spec, id }): CleanItem => {
+      const rule = RULE.get(spec.rule)!, proj = rule.group === 'proj';
+      const path = t.path(id), parts = path.split('\\');
+      const use = this.inUse.get(spec.path) ?? null;
+      return {
+        id: `${rule.id}:${id}`, rule: rule.id, group: rule.group, name: proj ? parts[parts.length - 2] : rule.name, item: proj ? parts[parts.length - 1] : null,
+        driveId, nodeId: id, path, bytes: t.alloc[id], idleDays: proj ? spec.idle ?? null : null,
+        defaultOn: !rule.admin && (rule.group === 'dl' || (proj && (spec.idle ?? 0) >= s.idleDays)), inUse: use, admin: rule.admin,
+      };
+    }).filter((i) => i.bytes > 0);
+    return items.sort((a, b) => CLEAN_GROUPS.indexOf(a.group) - CLEAN_GROUPS.indexOf(b.group));
+  }
+
+  private specOf(id: string): Spec | null {
+    const [rule, node] = id.split(':');
+    const t = this.host.isScanned('C:') ? this.host.scanned('C:') : null;
+    if (!t) return null;
+    const n = Number(node);
+    return SPECS.find((s) => s.rule === rule && t.exists(n) && t.lookup(s.path) === n) ?? null;
+  }
+
+  async check(ids: string[]) {
+    return ids.map((id) => {
+      const spec = this.specOf(id);
+      if (spec?.late && this.inUse.get(spec.path) === spec.late) this.inUse.delete(spec.path); // the program was closed
+      return { id, inUse: spec ? this.inUse.get(spec.path) ?? null : null };
+    });
+  }
+
+  async run(driveId: string, ids: string[]): Promise<CleanReport> {
+    if (this.running) throw fail('io', 'a clean is already running');
+    this.running = true;
+    try {
+      const t = this.host.scanned(driveId);
+      const freeBefore = this.host.freeOf(driveId);
+      const byId = new Map((await this.items(driveId)).map((i) => [i.id, i]));
+      const report: Omit<CleanReport, 'freeBefore' | 'freeAfter' | 'summary'> = { freedBytes: 0, done: [], skipped: [] };
+      const emit = (done: number, at: string | null) => { const p = { done, total: ids.length, freedBytes: report.freedBytes, at }; this.progressCbs.forEach((f) => f(p)); };
+      emit(0, null);
+      for (let k = 0; k < ids.length; k++) {
+        await sleep(240 / this.host.speed());
+        const id = ids[k], it = byId.get(id), spec = it ? this.specOf(id) : null;
+        const skip = (reason: SkipReason, detail: string | null, bytes: number) => report.skipped.push({ id, reason, detail, bytes });
+        if (!it || !spec || !t.exists(it.nodeId)) skip('gone', null, 0);
+        else if (it.admin) skip('protected', '要管理员权限', it.bytes);
+        else if (t.isPrivate(it.nodeId)) skip('private', null, it.bytes);
+        else if (this.inUse.has(spec.path)) skip('inUse', this.inUse.get(spec.path)!, it.bytes);
+        else if (spec.late && !this.late.has(spec.path)) {
+          this.late.add(spec.path);
+          this.inUse.set(spec.path, spec.late);
+          skip('inUse', spec.late, it.bytes);
+        } else if (spec.keep) {
+          const gone = prune(t, it.nodeId, spec.keep.bytes);
+          report.freedBytes += gone;
+          report.done.push({ id, bytes: gone });
+          skip(spec.keep.reason, spec.keep.detail, t.alloc[it.nodeId]);
+        } else {
+          const { bytes } = t.remove(it.nodeId);
+          report.freedBytes += bytes;
+          report.done.push({ id, bytes });
+        }
+        emit(k + 1, it?.path ?? null);
+      }
+      const summary = this.host.changed(driveId, report.freedBytes);
+      return { ...report, freeBefore, freeAfter: this.host.freeOf(driveId), summary };
+    } finally {
+      this.running = false;
+    }
+  }
+
+  async onProgress(cb: (p: CleanProgress) => void) { this.progressCbs.add(cb); return () => { this.progressCbs.delete(cb); }; }
+
+  // ---------------------------------------------------------------- ListApi
+  private listOf(driveId: string, t: FakeTree, ids: number[], limit: number): ListResult {
+    const s = this.host.settings(), old = Date.now() - s.bigOldDays * DAY;
+    const sorted = ids.slice().sort((a, b) => t.alloc[b] - t.alloc[a]);
+    const rows = sorted.slice(0, limit).map((i): ListRow => ({ ...t.row(i), path: t.path(i), driveId, old: t.modified[i] > 0 && t.modified[i] < old }));
+    return { total: ids.length, totalBytes: ids.reduce((a, i) => a + t.alloc[i], 0), rows };
+  }
+  async big(driveId: string, limit: number) { const t = this.host.scanned(driveId); return this.listOf(driveId, t, this.bigIds(driveId, t, this.host.settings()), limit); }
+  async packs(driveId: string, limit: number) { const t = this.host.scanned(driveId); return this.listOf(driveId, t, this.packIds(driveId, t), limit); }
+  async system(driveId: string): Promise<SystemItem[]> {
+    const t = this.host.scanned(driveId);
+    return this.sysFound(driveId, t).map((x) => ({ kind: x.kind, name: x.name, path: x.path, bytes: x.id >= 0 ? t.alloc[x.id] : 0, driveId, nodeId: x.id >= 0 ? x.id : null }));
+  }
+
+  /** Same name and length = same content (the mock has no contents). Copies oldest first; groups by waste. */
+  findDupes(driveIds: string[]): DupeResult {
+    const by = new Map<string, DupeCopy[] & { bytes?: number; name?: string }>();
+    for (const d of driveIds) {
+      if (!this.host.isScanned(d)) continue;
+      const t = this.host.scanned(d);
+      const s = this.host.settings();
+      const skip = new Set(d === 'C:' ? [t.lookup(`${ME}\\AppData`), ...this.found(d, t, s).map((f) => f.id)] : []);
+      const root = d === 'C:' ? t.lookup(ME) : 0;
+      if (root < 0) continue;
+      const walk = (from: number) => t.each(from, (i) => {
+        if (t.isDir(i) || t.alloc[i] < DUPE_MIN) return;
+        for (let p = i; p >= 0; p = t.parent[p]) if (skip.has(p)) return;
+        const key = `${t.names[i].toLowerCase()}|${t.len[i]}`;
+        let g = by.get(key);
+        if (!g) { g = Object.assign([], { bytes: t.alloc[i], name: t.names[i] }); by.set(key, g); }
+        g.push({ driveId: d, nodeId: i, path: t.path(i), modified: t.modified[i], lock: t.isLock(i) });
+      });
+      walk(root);
+    }
+    const groups: DupeGroup[] = [...by.values()].filter((g) => g.length > 1)
+      .map((g) => ({ name: g.name!, bytes: g.bytes!, copies: [...g].sort((a, b) => a.modified - b.modified) }))
+      .sort((a, b) => b.bytes * (b.copies.length - 1) - a.bytes * (a.copies.length - 1));
+    return { groups, wasteBytes: groups.reduce((a, g) => a + g.bytes * (g.copies.length - 1), 0), files: groups.reduce((a, g) => a + g.copies.length, 0) };
+  }
+  /** Tests / ?mock&state=clean-dupes: a finished search without the wait. */
+  presetDupes(driveIds: string[]) { this.lastDupes = this.findDupes(driveIds); }
+
+  async dupesStart(driveIds: string[]) {
+    if (this.dupes) return { started: false };
+    const run: { timer: ReturnType<typeof setInterval> | null } = { timer: null };
+    this.dupes = run;
+    const t0 = performance.now(), ms = 2000 / this.host.speed();
+    const total = 640, bytes = 48 * 1024 ** 3;
+    run.timer = setInterval(() => {
+      const f = Math.min(1, (performance.now() - t0) / ms);
+      if (f < 1) {
+        const phase: DupeProgress['phase'] = f < 0.3 ? 'size' : f < 0.6 ? 'head' : 'full';
+        const pf = phase === 'size' ? f / 0.3 : phase === 'head' ? (f - 0.3) / 0.3 : (f - 0.6) / 0.4;
+        this.emitDupes({ kind: 'progress', data: { phase, done: Math.round(pf * total), total, bytes: Math.round(pf * bytes) } });
+        return;
+      }
+      clearInterval(run.timer!);
+      this.dupes = null;
+      this.lastDupes = this.findDupes(driveIds);
+      this.emitDupes({ kind: 'done', data: this.lastDupes });
+    }, 100);
+    return { started: true };
+  }
+  async dupesCancel() {
+    const run = this.dupes;
+    if (!run) return;
+    if (run.timer) clearInterval(run.timer);
+    this.dupes = null;
+    const err: ScanFailure = { driveId: '', code: 'cancelled', message: 'stopped by the user' };
+    setTimeout(() => this.emitDupes({ kind: 'error', data: err }), 0);
+  }
+  async dupesResult() { return this.lastDupes; }
+  async onDupes(cb: (e: DupesEvent) => void) { this.dupeCbs.add(cb); return () => { this.dupeCbs.delete(cb); }; }
+  private emitDupes(e: DupesEvent) { this.dupeCbs.forEach((f) => f(e)); }
+
+  // ---------------------------------------------------------------- ItemApi (the many-at-once part)
+  async recycleMany(items: { driveId: string; nodeId: number }[]): Promise<RecycleManyResult> {
+    const out: RecycleManyResult = { removedBytes: 0, done: [], skipped: [] };
+    const touched = new Set<string>();
+    for (const { driveId, nodeId } of items) {
+      const skip = (reason: SkipReason) => out.skipped.push({ driveId, nodeId, reason, detail: null });
+      if (!this.host.isScanned(driveId)) { skip('gone'); continue; }
+      const t = this.host.scanned(driveId);
+      if (!t.exists(nodeId)) skip('gone');
+      else if (nodeId === 0 || t.isLock(nodeId)) skip('protected');
+      else if (t.isPrivate(nodeId)) skip('private');
+      else { out.removedBytes += t.remove(nodeId).bytes; out.done.push({ driveId, nodeId }); touched.add(driveId); }
+    }
+    for (const d of touched) this.host.changed(d, 0); // the Recycle Bin still holds them: the volume's used bytes stay
+    if (this.lastDupes) this.lastDupes = this.dropGone(this.lastDupes);
+    return out;
+  }
+  /** The last dupes result without copies that are gone; groups left with one copy drop out. */
+  private dropGone(r: DupeResult): DupeResult {
+    const live = (c: DupeCopy) => this.host.isScanned(c.driveId) && this.host.scanned(c.driveId).exists(c.nodeId);
+    const groups = r.groups.map((g) => ({ ...g, copies: g.copies.filter(live) })).filter((g) => g.copies.length > 1);
+    return { groups, wasteBytes: groups.reduce((a, g) => a + g.bytes * (g.copies.length - 1), 0), files: groups.reduce((a, g) => a + g.copies.length, 0) };
+  }
+}
+
+/** Deletes everything below `root` but about `keepBytes` of files (the part that stays: protected, access denied). Returns the bytes gone. */
+export function prune(t: FakeTree, root: number, keepBytes: number): number {
+  const before = t.alloc[root];
+  const files: number[] = [];
+  t.each(root, (i) => { if (!t.isDir(i) && t.alloc[i] > 0) files.push(i); }, true);
+  files.sort((a, b) => t.alloc[b] - t.alloc[a]);
+  const keep = new Set<number>();
+  let need = keepBytes;
+  for (const f of files) if (t.alloc[f] <= need) { keep.add(f); need -= t.alloc[f]; }
+  if (!keep.size && files.length) keep.add(files[files.length - 1]);
+  const holds = (d: number) => { for (const k of keep) if (k >= d && k < t.end[d]) return true; return false; };
+  const walk = (d: number) => {
+    for (const k of Array.from(t.kidsOf(d))) {
+      if (keep.has(k)) continue;
+      if (t.isDir(k) && holds(k)) walk(k); else t.remove(k);
+    }
+  };
+  walk(root);
+  return before - t.alloc[root];
+}

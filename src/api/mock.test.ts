@@ -1,21 +1,23 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { wantsMock } from './index';
-import { MOCK_SETTINGS_KEY, mockApi } from './mock';
+import { MOCK_DEFAULTS, MOCK_SETTINGS_KEY, mockApi } from './mock';
 import { formatSize } from '../lib/size';
 
 afterEach(() => localStorage.clear());
 
 describe('mock api', () => {
   it('settings default to system and round-trip through localStorage', async () => {
-    expect(await mockApi.settingsGet()).toEqual({ theme: 'system' });
-    expect(await mockApi.settingsSet({ theme: 'light' })).toEqual({ theme: 'light' });
-    expect(await mockApi.settingsGet()).toEqual({ theme: 'light' });
-    expect(JSON.parse(localStorage.getItem(MOCK_SETTINGS_KEY)!)).toEqual({ theme: 'light' });
-    expect(await mockApi.settingsSet({})).toEqual({ theme: 'light' }); // empty patch keeps what is stored
+    expect(await mockApi.settingsGet()).toEqual(MOCK_DEFAULTS);
+    expect(MOCK_DEFAULTS).toMatchObject({ theme: 'system', idleDays: 30, bigMinBytes: 500 * 1024 ** 2, bigOldDays: 90, skipRules: [] });
+    const light = { ...MOCK_DEFAULTS, theme: 'light' };
+    expect(await mockApi.settingsSet({ theme: 'light' })).toEqual(light);
+    expect(await mockApi.settingsGet()).toEqual(light);
+    expect(JSON.parse(localStorage.getItem(MOCK_SETTINGS_KEY)!)).toEqual(light);
+    expect(await mockApi.settingsSet({})).toEqual(light); // empty patch keeps what is stored
   });
   it('survives corrupt storage', async () => {
     localStorage.setItem(MOCK_SETTINGS_KEY, '{nope');
-    expect(await mockApi.settingsGet()).toEqual({ theme: 'system' });
+    expect(await mockApi.settingsGet()).toEqual(MOCK_DEFAULTS);
   });
   it('lists the three invented drives as the design draws them', async () => {
     const ds = await mockApi.drivesList();

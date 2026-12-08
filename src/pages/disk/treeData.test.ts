@@ -4,7 +4,7 @@ import { entryAt, flatIndexOf, flatten, PAGE, TreeCache } from './treeData';
 
 // folder 0: 5 kids (ids 1..5); folder 2: 1200 kids (ids 1000…); folder 4: 2 kids (ids 50, 51)
 const kids: Record<number, number[]> = { 0: [1, 2, 3, 4, 5], 2: Array.from({ length: 1200 }, (_, i) => 1000 + i), 4: [50, 51] };
-const row = (id: number): Row => ({ id, name: `n${id}`, isDir: id in kids, len: 1, alloc: 1, files: 1, dirs: 0, kids: kids[id]?.length ?? 0, modified: 0, cat: 'other', lock: false, linkDup: false });
+const row = (id: number): Row => ({ id, name: `n${id}`, isDir: id in kids, len: 1, alloc: 1, files: 1, dirs: 0, kids: kids[id]?.length ?? 0, modified: 0, cat: 'other', lock: false, linkDup: false, clean: null, private: false });
 const calls: [number, number][] = [];
 const fetch = async (folder: number, offset: number, limit: number): Promise<Page<Row>> => {
   calls.push([folder, offset]);

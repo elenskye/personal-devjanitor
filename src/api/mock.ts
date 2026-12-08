@@ -1,6 +1,6 @@
 // Browser-only backend (?mock, or any page outside Tauri): no Rust. Drives are the design's invented ones;
 // settings live in localStorage so a reload keeps them.
-import type { Api, AppInfo, Drive, ItemApi, ScanApi, Settings } from './types';
+import type { Api, AppInfo, CleanApi, Drive, ItemApi, ListApi, ScanApi, Settings } from './types';
 
 const GiB = 1024 ** 3;
 const gib = (n: number) => Math.round(n * GiB);
@@ -12,15 +12,21 @@ export const MOCK_DRIVES: readonly Drive[] = [
 ];
 
 export const MOCK_SETTINGS_KEY = 'dj.mock.settings';
-const DEFAULTS: Settings = { theme: 'system' };
+/** The Rust defaults, plus the design's three privacy folders (R1-Set) so the closed blocks show on the fake drives. */
+export const MOCK_DEFAULTS: Settings = {
+  theme: 'system', idleDays: 30, bigMinBytes: 500 * 1024 ** 2, bigOldDays: 90, skipRules: [],
+  privacy: ['C:\\Users\\me\\Documents\\私人', 'C:\\Users\\me\\Pictures\\家里', 'D:\\报税'],
+};
 
 function load(): Settings {
   try {
     const raw = localStorage.getItem(MOCK_SETTINGS_KEY);
-    if (raw) return { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Settings>) };
+    if (raw) return { ...MOCK_DEFAULTS, ...(JSON.parse(raw) as Partial<Settings>) };
   } catch { /* corrupt or unavailable storage: fall back to defaults */ }
-  return { ...DEFAULTS };
+  return { ...MOCK_DEFAULTS };
 }
+/** The stored mock settings, synchronously (the mock backend decides privacy and cleanability with them). */
+export const mockSettings = load;
 
 const noop = async () => {};
 
@@ -43,6 +49,25 @@ const scan: ScanApi = {
 const item: ItemApi = {
   show: (id, n) => be().then((b) => b.show(id, n)),
   recycle: (id, n) => be().then((b) => b.recycle(id, n)),
+  recycleMany: (items) => be().then((b) => b.recycleMany(items)),
+  pickFolder: () => be().then((b) => b.pickFolder()),
+};
+const clean: CleanApi = {
+  rules: () => be().then((b) => b.clean.rules()),
+  items: (id) => be().then((b) => b.clean.items(id)),
+  check: (ids) => be().then((b) => b.clean.check(ids)),
+  run: (id, ids) => be().then((b) => b.clean.run(id, ids)),
+  openWindows: async () => {},
+  onProgress: (cb) => be().then((b) => b.clean.onProgress(cb)),
+};
+const list: ListApi = {
+  big: (id, limit) => be().then((b) => b.clean.big(id, limit)),
+  packs: (id, limit) => be().then((b) => b.clean.packs(id, limit)),
+  system: (id) => be().then((b) => b.clean.system(id)),
+  dupesStart: (ids) => be().then((b) => b.clean.dupesStart(ids)),
+  dupesCancel: () => be().then((b) => b.clean.dupesCancel()),
+  dupesResult: () => be().then((b) => b.clean.dupesResult()),
+  onDupes: (cb) => be().then((b) => b.clean.onDupes(cb)),
 };
 
 export const mockApi: Api = {
@@ -53,8 +78,10 @@ export const mockApi: Api = {
     try { localStorage.setItem(MOCK_SETTINGS_KEY, JSON.stringify(next)); } catch { /* keep in memory only */ }
     return next;
   },
-  drivesList: async () => MOCK_DRIVES.map((d) => ({ ...d })),
+  drivesList: () => be().then((b) => b.drives()),
   scan,
   item,
+  clean,
+  list,
   win: { minimize: noop, toggleMaximize: noop, close: noop, isMaximized: async () => false, onResized: async () => () => {} },
 };

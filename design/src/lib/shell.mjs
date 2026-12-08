@@ -69,6 +69,21 @@ export const SHELL_CSS = DJ_CSS + `
 .dj-tree .pk-row--dir .pk-row-name{color:var(--color-text-2)}
 .dj-tree .pk-row.is-on .pk-row-name{color:var(--color-text)}
 .dj-agent{width:384px}
+.dj-tree .pk-mod-head{gap:var(--space-2)}
+.dj-sizemode{height:22px;padding:0 6px;font-size:12px}
+.dj-tree.is-wide{width:600px}
+.dj-tree.is-wide .dj-ghead{grid-template-columns:minmax(0,1fr) 58px 40px 64px 80px}
+.dj-tree.is-wide .pk-row{grid-template-columns:12px minmax(0,1fr) 58px 40px 64px 80px}
+.dj-tree.is-wide .pk-row>.dj-pc{text-align:right}
+.dj-pop{position:absolute;z-index:8;bottom:${STRIP + LEGEND + 4}px;width:420px}
+.dj-pop-mod{padding:12px 10px 10px}
+.dj-pop-mod .pk-mod-head{margin:0 4px 8px;gap:var(--space-2)}
+.dj-pop-gh{grid-template-columns:minmax(0,1fr) 64px 44px 64px}
+.dj-pop-row{grid-template-columns:12px minmax(0,1fr) 64px 44px 64px}
+.dj-pop-row>.dj-code{text-align:right;color:var(--color-text-2)}
+.dj-pop-row>.dj-pc{color:var(--color-text-3)}
+.dj-pop-row.is-on>.dj-code{color:var(--color-text)}
+.dj-litchip{margin-left:var(--space-4);font-family:var(--font-code);font-weight:400;letter-spacing:0;font-size:11px}
 
 /* bottom strip: what is selected, then the prompt */
 .dj-strip{position:absolute;left:0;top:${H - STRIP}px;width:${W}px;height:${STRIP}px;display:flex;align-items:center;gap:var(--space-6);padding:0 12px 0 var(--space-8);background:var(--color-panel)}
@@ -192,17 +207,22 @@ export function strip({ left = '', ask = {} } = {}) {
  * @param {string} [o.selected]
  * @param {number} [o.max=18]     rows shown
  */
-export function treePanel({ expanded = [], selected = '', max = 18 } = {}) {
+export function treePanel({ expanded = [], selected = '', max = 18, wide = false } = {}) {
   const rows = treeRows(expanded).slice(0, max);
-  return `<div class="dj-float dj-float--tl"><section class="pk-mod dj-tree" aria-label="文件树">
-<p class="pk-mod-head"><span class="pk-mod-label">TREE</span><span class="pk-mod-note"></span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="搜索">${searchIcon()}</button><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="收起文件树"><i class="pk-i pk-i--collapse"></i></button></p>
-<div class="dj-ghead"><span>NAME</span><span class="is-sort">SIZE</span><span>%</span></div>
+  return `<div class="dj-float dj-float--tl"><section class="pk-mod dj-tree${wide ? ' is-wide' : ''}" aria-label="文件树">
+<p class="pk-mod-head"><span class="pk-mod-label">TREE</span><span class="pk-mod-note"></span>${sizeChip()}${wideBtn(wide)}<button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="搜索">${searchIcon()}</button><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="收起文件树"><i class="pk-i pk-i--collapse"></i></button></p>
+<div class="dj-ghead"><span>NAME</span><span class="is-sort">SIZE</span><span>%</span>${wide ? '<span>FILES</span><span>MODIFIED</span>' : ''}</div>
 <div class="pk-tree">${rows.map((r) => {
     const icon = r.hasKids ? (r.open ? 'triD' : 'triR') : 'file';
-    return `<button type="button" class="pk-row${r.hasKids ? ' pk-row--dir' : ''}${r.path === selected ? ' is-on' : ''}" style="padding-left:${6 + r.depth * 12}px"><i class="pk-i pk-i--${icon} pk-i--12"></i><span class="pk-row-name">${esc(r.name)}</span><span class="dj-code">${r.size}</span><span class="dj-code dj-pc">${r.pct}</span></button>`;
+    return `<button type="button" class="pk-row${r.hasKids ? ' pk-row--dir' : ''}${r.path === selected ? ' is-on' : ''}" style="padding-left:${6 + r.depth * 12}px"><i class="pk-i pk-i--${icon} pk-i--12"></i><span class="pk-row-name">${esc(r.name)}</span><span class="dj-code">${r.size}</span><span class="dj-code dj-pc">${r.pct}</span>${wide ? `<span class="dj-code dj-pc">${r.hasKids ? r.files : ''}</span><span class="dj-code dj-pc">${r.modified}</span>` : ''}</button>`;
   }).join('')}</div>
 </section></div>`;
 }
+
+/** ON DISK / LENGTH chip + WIDE toggle of the tree head (the app's 8×8 arrows out / in). */
+export const sizeChip = (mode = 'alloc') => `<button type="button" class="pk-chip pk-chip--sm dj-sizemode" aria-label="大小：${mode === 'alloc' ? '占用空间' : '文件长度'}">${mode === 'alloc' ? 'ON DISK' : 'LENGTH'}</button>`;
+const WIDE = { wide: 'M0 3h1v2H0zM1 2h1v4H1zM2 3h4v2H2zM6 2h1v4H6zM7 3h1v2H7z', narrow: 'M0 3h3v2H0zM3 2h1v4H3zM4 2h1v4H4zM5 3h3v2H5z' };
+export const wideBtn = (on = false) => `<button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="${on ? '收窄' : '加宽：文件数和修改时间'}" aria-pressed="${on}"><svg width="12" height="12" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="${WIDE[on ? 'narrow' : 'wide']}"></path></svg></button>`;
 
 /** A panel put away: one small button in its corner. corner 'tl' (tree) | 'tr' (agent). */
 export function panelTab({ corner = 'tl', label = 'TREE', aria = '展开文件树', pending = 0 } = {}) {

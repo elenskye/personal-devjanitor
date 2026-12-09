@@ -7,7 +7,7 @@
 - **v1.0.0 Phase 8（收尾）做完**，下一步：在 Windows 电脑上照 [`docs/testing.md`](docs/testing.md) 验收、修，然后出 v1.0.0（站主定了验收完再出）。还没有正式版。
 - 有的：外壳、沙盒（假 C:、D:、E:）、SQLite、扫描引擎、磁盘页、清理页、环境页、Agent、设置（含 ABOUT 和自动更新）、发版流程（做法见 `docs/architecture.md` 各节）。
 - 自动更新：真的那种启动后查 GitHub Release、后台下好、顶栏 UPDATE、设置里 INSTALL / LATER。`tauri.conf.json` 里的公钥**还是空的**：这样编出来的版本不查更新（ABOUT 写「这一版没配自动更新」），发版流程也会拦下。
-- Actions 每次推送：编、测、出安装包，再用一次性的密钥把「旧版 0.9.9 点 UPDATE → INSTALL 更新到这一版」整条走一遍（`scripts/ci/update-test.mjs`）。
+- Actions 每次推送：编、测、出安装包，再用一次性的密钥把「旧版 0.9.9 点 UPDATE → INSTALL 更新到这一版」整条走一遍（`scripts/ci/update-test.mjs`）；已经过了：查、下、装、重开约 20 秒。
 - 数据目录换到 `%LOCALAPPDATA%\com.elenskye.devjanitor`（和 WebView2 的同一处）；程序装在 `%LOCALAPPDATA%\DevJanitor`，两处都受保护。之前在沙盒里留下的 `%LOCALAPPDATA%\DevJanitor\sandbox` 没人用了，可以删。
 - 设计画布：[DevJanitor Explore](https://claude.ai/artifact/X7vigj3imVNc5GcXmdyFWg)，源在 `design/`；R1 加了「R1-Set-Update」（ABOUT 有新版本的样子和顶栏 UPDATE）。
 
@@ -27,6 +27,7 @@
 ## 要留意
 
 - **云端会话跑在 Linux 上**，运行不了 Windows 程序：编译和 Windows 上的测试靠 GitHub Actions，界面只能在浏览器里用 `?mock` 看（`pnpm build && pnpm shot`，流畅度 `pnpm perf`；ABOUT 的各状态加 `&update=ready|downloading|error|…`）。本地编 Tauri 那个 crate 要的库见 `docs/architecture.md`「怎么验证」。
+- **CI 连 App 的页面靠 WebView2 的远程调试**：只设环境变量 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 不管用（wry 自己传启动参数），要在窗口配置的 `additionalBrowserArgs` 里加 `--remote-debugging-port`（只给测试用的旧版）。静默安装完安装器会自己把 App 开起来，要先关掉。
 - **本地 `pnpm tauri build` 不出更新包**（不要私钥）；要 `.sig` 时照 CI 那样加 `--config '{"bundle":{"createUpdaterArtifacts":true}}'` 并设 `TAURI_SIGNING_PRIVATE_KEY`。
 - **私钥丢了**，装着的版本就不认新版，只能手动重装一次；所以私钥一定存两处（Secrets 和你的密码管理器）。
 - **普通遍历慢**（真 C 盘 8 分钟，MFT 10 秒）：只在没提权、不是 NTFS 时用。系统压缩（WOF）的文件要对每个 2 KB 以上的文件多问一次大小，这一项占了约五分之一。

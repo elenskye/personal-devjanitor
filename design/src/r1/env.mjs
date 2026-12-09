@@ -35,43 +35,88 @@ export function short(p, max = 21) {
   return `${head}\\…\\${tail}`;
 }
 
-const bar = (b, c) => `<span class="r1v-bar" aria-hidden="true"><i class="r1v-b" style="width:${px(b)}px"></i>${c > 0 ? `<i class="r1v-k" style="width:${px(c)}px"></i>` : ''}</span>`;
+const bar = (b, c, none) => none
+  ? '<span class="r1v-bar" aria-hidden="true"></span>'
+  : `<span class="r1v-bar" aria-hidden="true"><i class="r1v-b" style="width:${px(b)}px"></i>${c > 0 ? `<i class="r1v-k" style="width:${px(c)}px"></i>` : ''}</span>`;
+// sizes on a drive that isn't scanned yet: "—"
+const sz = (gb, none) => (none ? '—' : size(gb));
 
-function tool(t, sel) {
+function tool(t, sel, none) {
   const b = bodyOf(t), c = cacheOf(t);
   return `<div class="r1v-tool">
-<p class="r1v-head"><span class="r1v-name">${esc(t.name)}</span>${t.note ? `<span class="r1v-note"><i class="pk-i pk-i--bang pk-i--12"></i>${esc(t.note)}</span>` : '<span></span>'}${bar(b, c)}<span class="r1v-tot dj-code">${size(b + c)}</span></p>
-<div class="pk-tree">${t.v.map((x) => `<button type="button" class="pk-row r1v-v${x.def ? ' is-def' : ''}${x.path === sel ? ' is-on' : ''}" title="${esc(x.path)}"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">${esc(x.v)}</span>${x.def && t.v.length > 1 ? '<em class="pk-tag r1v-def">DEFAULT</em>' : x.old ? '<em class="pk-tag r1v-old">OLD</em>' : '<span></span>'}<span class="dj-code r1v-path">${esc(short(x.path))}</span><span class="dj-code r1v-sz">${size(x.size)}</span></button>`).join('')}</div>
-${t.c.length ? `<p class="r1v-cs">${t.c.map((x) => `<button type="button" class="r1v-c${x.path === sel ? ' is-on' : ''}" title="${esc(x.path)}"><i class="r1v-sw r1v-sw--k" aria-hidden="true"></i><span>${esc(x.name)}</span><b>${size(x.size)}</b></button>`).join('')}</p>` : ''}
+<p class="r1v-head"><span class="r1v-name">${esc(t.name)}</span>${t.note ? `<span class="r1v-note"><i class="pk-i pk-i--bang pk-i--12"></i>${esc(t.note)}</span>` : '<span></span>'}${bar(b, c, none)}<span class="r1v-tot dj-code">${sz(b + c, none)}</span></p>
+${t.v.length ? `<div class="pk-tree">${t.v.map((x) => `<button type="button" class="pk-row r1v-v${x.def ? ' is-def' : ''}${x.path === sel ? ' is-on' : ''}" title="${esc(x.path)}"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">${esc(x.v)}</span>${x.def && t.v.length > 1 ? '<em class="pk-tag r1v-def">DEFAULT</em>' : x.old ? '<em class="pk-tag r1v-old">OLD</em>' : '<span></span>'}<span class="dj-code r1v-path">${esc(short(x.path))}</span><span class="dj-code r1v-sz">${sz(x.size, none)}</span></button>`).join('')}</div>` : ''}
+${t.c.length ? `<p class="r1v-cs">${t.c.map((x) => `<button type="button" class="r1v-c${x.path === sel ? ' is-on' : ''}" title="${esc(x.path)}"><i class="r1v-sw r1v-sw--k" aria-hidden="true"></i><span>${esc(x.name)}</span><b>${sz(x.size, none)}</b></button>`).join('')}</p>` : ''}
 </div>`;
 }
 
-const mod = (g, sel, extra = '') => `<section class="pk-mod r1v-mod r1v-mod--${g.id}" aria-label="${g.label}">
-<p class="pk-mod-head"><span class="pk-mod-label">${g.label}</span><span class="pk-mod-note"></span><span class="dj-code r1v-mtot">${size(g.tools.reduce((s, t) => s + bodyOf(t) + cacheOf(t), 0))}</span></p>
-${g.split ? `<div class="r1v-split"><div>${g.tools.slice(0, g.split).map((t) => tool(t, sel)).join('')}</div><div>${g.tools.slice(g.split).map((t) => tool(t, sel)).join('')}</div></div>` : g.tools.map((t) => tool(t, sel)).join('')}
-${extra}</section>`;
+const groupSize = (g) => g.tools.reduce((s, t) => s + bodyOf(t) + cacheOf(t), 0);
 
-/** The ENV stage. `sel` = path of the selected row. */
-export function envStage(sel) {
-  const [lang, pkg, build, vm] = GROUPS;
+function mod(g, sel, none) {
+  const half = Math.ceil(g.tools.length / 2);
+  const inner = g.wide
+    ? `<div class="r1v-split"><div>${g.tools.slice(0, half).map((t) => tool(t, sel, none)).join('')}</div><div>${g.tools.slice(half).map((t) => tool(t, sel, none)).join('')}</div></div>`
+    : g.tools.map((t) => tool(t, sel, none)).join('');
+  return `<section class="pk-mod r1v-mod" aria-label="${g.label}">
+<p class="pk-mod-head"><span class="pk-mod-label">${g.label}</span><span class="pk-mod-note"></span><span class="dj-code r1v-mtot">${sz(groupSize(g), none)}</span></p>
+${inner}</section>`;
+}
+
+function unknownMod(sel) {
   const u = UNKNOWN;
-  const unknown = `<section class="pk-mod r1v-mod r1v-mod--unk" aria-label="UNKNOWN">
+  return `<section class="pk-mod r1v-mod" aria-label="UNKNOWN">
 <p class="pk-mod-head"><span class="pk-mod-label">UNKNOWN</span><span class="pk-mod-note"></span><span class="dj-code r1v-mtot">${size(u.size)}</span></p>
 <div class="pk-tree"><div class="pk-row r1v-u${u.path === sel ? ' is-on' : ''}" title="${esc(u.path)}"><i class="pk-i pk-i--folder pk-i--12"></i><span class="pk-row-name">${esc(short(u.path))}</span><span class="dj-code r1v-date">${u.modified}</span><span class="r1v-bar" aria-hidden="true"><i class="r1v-q" style="width:${px(u.size)}px"></i></span><span class="dj-code r1v-sz">${size(u.size)}</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--ask"></i>ASK</button></div></div>
 </section>`;
-  return `<div class="dj-stage r1v-stage">
-<div class="r1v-top">
+}
+
+// ---- layout: three columns; LANG spans the first two (its tools split in two), then every other module goes
+// under the shortest column (leftmost on ties). Heights are estimated from rows, the same way the app does.
+const toolH = (t) => 15 + 24 + t.v.length * 23 + (t.c.length ? 26 : 0) + 1;
+const modH = (tools) => 24 + 30 + tools.reduce((s, t) => s + toolH(t), 0);
+export const ORDER = ['lang', 'build', 'unknown', 'vm', 'pkg', 'ai', 'db', 'tools'];
+
+/** The ENV stage. `sel` = path of the selected row; `scroll` = px scrolled; `none` = C: not scanned yet. */
+export function envStage(sel, { scroll = 0, none = false } = {}) {
+  const u = UNKNOWN;
+  const byId = Object.fromEntries(GROUPS.map((g) => [g.id, g]));
+  const cols = [[], [], []];
+  const h = [0, 0, 0];
+  let wide = '';
+  for (const id of ORDER) {
+    if (id === 'unknown') {
+      if (none) continue; // unknown folders come from a scan
+      const i = h.indexOf(Math.min(...h));
+      cols[i].push(unknownMod(sel));
+      h[i] += 24 + 30 + 30 + 12;
+      continue;
+    }
+    const g = byId[id];
+    if (!g || !g.tools.length) continue;
+    if (id === 'lang') {
+      const half = Math.ceil(g.tools.length / 2);
+      wide = mod({ ...g, wide: true }, sel, none);
+      h[0] = h[1] = Math.max(modH(g.tools.slice(0, half)), modH(g.tools.slice(half))) + 12;
+      continue;
+    }
+    const i = h.indexOf(Math.min(...h));
+    cols[i].push(mod(g, sel, none));
+    h[i] += modH(g.tools) + 12;
+  }
+  const top = none
+    ? `<div class="r1v-top"><span class="r1v-hint"><i class="pk-i pk-i--clock pk-i--12"></i>C: 还没扫过：先扫一遍才有大小和认不出来的文件夹</span><button type="button" class="pk-btn pk-btn--primary pk-btn--sm"><i class="pk-i pk-i--play pk-i--12"></i>SCAN C:</button></div>`
+    : `<div class="r1v-top">
 <span class="dj-size">${size(BODY + CACHE + u.size)}</span>
 <span class="r1v-leg"><i class="r1v-sw r1v-sw--b"></i><span class="dj-name">本体</span><span class="dj-code">${size(BODY)}</span></span>
 <span class="r1v-leg"><i class="r1v-sw r1v-sw--k"></i><span class="dj-name">缓存和数据</span><span class="dj-code">${size(CACHE)}</span></span>
 <span class="r1v-leg"><i class="r1v-sw r1v-sw--q"></i><span class="dj-name">认不出</span><span class="dj-code">${size(u.size)}</span></span>
-</div>
-<div class="r1v-grid">
-${mod(lang, sel)}
-${mod(pkg, sel)}
-${unknown}
-<div class="r1v-col3">${mod(build, sel)}${mod(vm, sel)}</div>
-</div>
+</div>`;
+  return `<div class="dj-stage r1v-stage">
+${top}
+<div class="r1v-scroll"><div class="r1v-grid" style="transform:translateY(-${scroll}px)">
+${wide ? `<div class="r1v-wide">${wide}</div>` : ''}
+${cols.map((c, i) => `<div class="r1v-col r1v-col--${i + 1}${wide && i < 2 ? '' : ' r1v-col--full'}">${c.join('')}</div>`).join('')}
+</div></div>
 </div>`;
 }
 
@@ -98,12 +143,17 @@ export const ENV_CSS = SHELL_CSS + `
 .r1v-sw--b{background:var(--dj-cat-dev)}
 .r1v-sw--k{background:var(--dj-cat-cache)}
 .r1v-sw--q{background:repeating-linear-gradient(135deg,var(--dj-hatch) 0 1px,transparent 1px 4px),var(--dj-cat-other);box-shadow:inset 0 0 0 1px var(--color-line-strong)}
-.r1v-grid{flex:1;min-height:0;display:grid;align-items:start;grid-template-columns:1fr 1fr 1fr;grid-template-rows:auto 1fr;gap:12px}
-.r1v-mod--lang{grid-column:1 / 3;grid-row:1}
-.r1v-mod--pkg{grid-column:1;grid-row:2}
-.r1v-mod--unk{grid-column:2;grid-row:2}
-.r1v-col3{grid-column:3;grid-row:1 / 3;display:flex;flex-direction:column;gap:12px;min-width:0}
-.r1v-col3 .r1v-mod--build{flex:none}
+.r1v-scroll{flex:1;min-height:0;overflow:hidden}
+.r1v-grid{display:grid;align-items:start;grid-template-columns:1fr 1fr 1fr;grid-template-rows:auto auto;gap:12px}
+.r1v-wide{grid-column:1 / 3;grid-row:1;min-width:0}
+.r1v-col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.r1v-col--1{grid-column:1;grid-row:2}
+.r1v-col--2{grid-column:2;grid-row:2}
+.r1v-col--3{grid-column:3;grid-row:1 / 3}
+.r1v-col--1.r1v-col--full{grid-row:1 / 3}
+.r1v-col--2.r1v-col--full{grid-row:1 / 3}
+.r1v-hint{display:flex;align-items:center;gap:var(--space-3);color:var(--color-text-2)}
+.r1v-hint .pk-i{color:var(--color-text-3)}
 .r1v-mod{padding:12px 16px 12px}
 .r1v-mod .pk-mod-head{margin-bottom:6px}
 .r1v-mtot{color:var(--color-text-3)}

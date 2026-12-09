@@ -168,6 +168,19 @@ impl Raw {
     }
 }
 
+fn mb(n: f64) -> f64 {
+    n / 1024.0
+}
+
+/// What the ENV page's demo (`design/src/r1/env-data.mjs`) adds to the user folder and to Program Files,
+/// taken out of the media folders, Downloads' 其他, Program Files' 其他 and Games (C: stays 397.9 GB).
+fn env_user() -> f64 {
+    4.2 + 2.6 + 0.9 + 1.5 + 6.3 + 2.8 + mb(752.0 + 374.0 + 214.0 + 306.0 + 712.0)
+}
+fn env_pf() -> f64 {
+    mb(338.0 + 301.0 + 276.0 + 236.0 + 418.0 + 262.0 + 358.0 + 47.0 + 34.0)
+}
+
 #[rustfmt::skip]
 fn raw() -> Raw {
     use Cat::*;
@@ -193,7 +206,12 @@ fn raw() -> Raw {
                             g("GrShaderCache", 0.2, 2).clean(Auto),
                             g("ShaderCache", 0.2, 2).clean(Auto),
                         ])])]).cat(Cache),
-                        g("Programs", 3.1, 16).cat(App),
+                        d("Programs", vec![
+                            d("Python", vec![g("Python313", mb(212.0), 10)]),
+                            g("Microsoft VS Code", mb(412.0), 10),
+                            g("Ollama", 1.4, 6),
+                            g("其他", 3.1 - mb(212.0) - mb(412.0) - 1.4, 10),
+                        ]).cat(App),
                         d("JetBrains", vec![d("IntelliJIdea2025.3", vec![g("caches", 2.9, 14).clean(Auto), f("port", 0.0)])]).cat(Cache),
                         d("Microsoft", vec![d("Edge", vec![d("User Data", vec![
                             d("Default", vec![
@@ -205,8 +223,14 @@ fn raw() -> Raw {
                             g("GrShaderCache", 0.1, 2).clean(Auto),
                         ])])]).cat(Cache),
                         d("pip", vec![g("cache", 1.4, 12).clean(Auto)]).cat(Cache),
+                        d("Android", vec![d("Sdk", vec![d("platforms", vec![g("android-36", 1.2, 8)]), g("system-images", 3.0, 6)])]).cat(Dev),
                     ]),
-                    d("Roaming", vec![g("Code", 2.2, 12), g("Slack", 1.3, 8), g("discord", 1.1, 8), g("npm", 0.6, 6), g("其他", 4.4, 30)]).cat(App),
+                    d("Roaming", vec![
+                        g("Code", 2.2, 12), g("Slack", 1.3, 8), g("discord", 1.1, 8), g("npm", 0.6, 6),
+                        d("nvm", vec![g("v24.12.0", mb(96.0), 8), g("v22.21.1", mb(91.0), 8), g("v18.20.8", mb(81.0), 8)]).cat(Dev),
+                        g("DBeaverData", mb(138.0), 6), g("GitHub CLI", mb(1.0), 1),
+                        g("其他", 4.4 - mb(96.0 + 91.0 + 81.0) - mb(138.0) - mb(1.0), 30),
+                    ]).cat(App),
                     g("LocalLow", 2.1, 12).cat(App),
                 ]),
                 d("Projects", vec![
@@ -248,14 +272,14 @@ fn raw() -> Raw {
                     g("安装包", 8.3, 14).cat(Pack).clean(Ask)
                         .with(vec![dup("node-v24.11.0-x64.msi", 31.0, Pack, "2026-11-02")]),
                     f("ubuntu-26.04-desktop-amd64.iso", 6.1).cat(Pack).clean(Ask).modified("2026-05-08"),
-                    g("其他", 5.1 - (48.0 + 31.0) / 1024.0, 30).cat(Doc),
+                    g("其他", 5.1 - (env_user() - 18.0) - (48.0 + 31.0) / 1024.0, 30).cat(Doc),
                     dup("论文终稿.pdf", 48.0, Doc, "2026-05-22"),
                     dup("node-v24.11.0-x64.msi", 31.0, Pack, "2026-11-02"),
                 ]),
-                g("Videos", 17.9, 16).cat(Media)
+                g("Videos", 17.9 - 7.0, 16).cat(Media)
                     .with(vec![d("2026-08 海边", vec![dup("GX010231.MP4", 3686.4, Media, "2026-08-14")])]),
-                g("Pictures", 18.4, 60).cat(Media).with(vec![dup("2026 相册导出.zip", 1228.8, Pack, "2026-10-03")]),
-                g("Documents", 12.9, 50).cat(Doc).with(vec![
+                g("Pictures", 18.4 - 7.0, 60).cat(Media).with(vec![dup("2026 相册导出.zip", 1228.8, Pack, "2026-10-03")]),
+                g("Documents", 12.9 - 4.0, 50).cat(Doc).with(vec![
                     d("备份", vec![
                         dup("ml-dataset-v3.zip", 2457.6, Pack, "2026-04-19"),
                         // same size, other bytes: never a duplicate
@@ -266,7 +290,23 @@ fn raw() -> Raw {
                 ]),
                 d(".gradle", vec![g("caches", 5.2, 30).clean(Auto), g("其他", 0.7, 6)]).cat(Cache),
                 d(".cargo", vec![g("registry", 4.1, 30).clean(Auto), g("bin", 0.7, 6)]).cat(Cache),
-                g(".rustup", 3.6, 14).cat(Dev),
+                d(".rustup", vec![d("toolchains", vec![
+                    g("stable-x86_64-pc-windows-msvc", 1.7, 8),
+                    g("nightly-2026-08-02-x86_64-pc-windows-msvc", 1.9, 8),
+                ])]).cat(Dev),
+                d(".ollama", vec![g("models", 6.3, 12)]).cat(Other),
+                d(".cache", vec![d("huggingface", vec![g("hub", 2.8, 10).cat(Other)])]).cat(Cache),
+                d(".android", vec![g("avd", 2.6, 6)]).cat(Other),
+                d("scoop", vec![
+                    d("apps", vec![d("nodejs-lts", vec![g("20.19.5", mb(88.0), 6)]), g("其他", 1.1 - mb(88.0), 12).cat(Other)]),
+                    g("cache", 0.4, 8).cat(Other),
+                ]).cat(App),
+                d("go", vec![d("pkg", vec![g("mod", 0.9, 20).clean(Auto)])]).cat(Cache),
+                d(".bun", vec![g("bin", mb(112.0), 4), d("install", vec![g("cache", mb(640.0), 20).cat(Cache).clean(Auto)])]).cat(Dev),
+                g(".wdm", mb(712.0), 23).cat(Other).modified("2026-03-11"),
+                d(".pyenv", vec![d("pyenv-win", vec![d("versions", vec![g("3.12.10", mb(198.0), 10), g("3.10.11", mb(176.0), 10)])])]).cat(Dev),
+                g(".claude", mb(306.0), 12).cat(Other),
+                d(".local", vec![d("share", vec![d("claude", vec![d("versions", vec![f("2.3.1", mb(214.0))])])])]).cat(Other),
                 d(".nuget", vec![g("packages", 3.2, 20).clean(Auto)]).cat(Cache),
                 g(".vscode", 1.1, 10).cat(App),
                 g("Desktop", 0.9, 10).cat(Doc).with(vec![
@@ -277,13 +317,21 @@ fn raw() -> Raw {
             g("Public", 1.2, 8).cat(Doc),
         ]),
         d("Program Files", vec![
-            g("Microsoft Visual Studio", 14.9, 40),
-            g("JetBrains", 6.8, 24),
-            g("Games", 5.2, 10),
+            d("Microsoft Visual Studio", vec![d("18", vec![g("Community", 10.6, 30)]), d("2022", vec![g("BuildTools", 14.9 - 10.6, 12)])]),
+            d("JetBrains", vec![g("IntelliJ IDEA 2026.3", 4.1, 14), g("PyCharm 2025.2", 6.8 - 4.1, 10)]),
+            g("Games", 5.2 - (env_pf() - 1.6), 10),
             g("Microsoft Office", 4.1, 20),
             g("Docker", 3.2, 12),
-            g("dotnet", 2.3, 14),
-            g("其他", 2.1, 20),
+            d("dotnet", vec![d("sdk", vec![g("10.0.100", 1.2, 8), g("8.0.416", 2.3 - 1.2, 6)])]),
+            d("Eclipse Adoptium", vec![g("jdk-25.0.1.8-hotspot", mb(338.0), 8), g("jdk-17.0.17.10-hotspot", mb(301.0), 8)]),
+            d("PostgreSQL", vec![g("17", mb(418.0), 8)]),
+            g("Git", mb(358.0), 10),
+            g("Go", mb(276.0), 8),
+            g("DBeaver", mb(262.0), 6),
+            g("WSL", mb(236.0), 4),
+            g("GitHub CLI", mb(47.0), 2),
+            d("WindowsApps", vec![g("Microsoft.DesktopAppInstaller_1.27.350.0_x64", mb(34.0), 4)]),
+            g("其他", 2.1 - 1.6, 20),
         ]).cat(App).clean(Lock),
         d("Windows", vec![
             g("WinSxS", 11.8, 80).clean(Ask),
@@ -299,7 +347,7 @@ fn raw() -> Raw {
         f("pagefile.sys", 16.0).cat(Sys).clean(Lock),
         f("hiberfil.sys", 12.7).cat(Sys).clean(Ask),
         d("ProgramData", vec![g("Microsoft", 5.6, 30), g("Package Cache", 4.4, 20).cat(Cache).clean(Ask), g("Docker", 1.1, 6), g("其他", 1.2, 12)]).cat(App).clean(Lock),
-        d("Program Files (x86)", vec![g("Windows Kits", 4.9, 24), g("Microsoft", 3.1, 16), g("其他", 1.7, 14)]).cat(App).clean(Lock),
+        d("Program Files (x86)", vec![d("Windows Kits", vec![g("10", 4.9, 24)]), g("Microsoft", 3.1, 16), g("其他", 1.7, 14)]).cat(App).clean(Lock),
         g("System Volume Information", 9.4, 5).cat(Sys).clean(Ask),
         g("$Recycle.Bin", 3.1, 12).cat(Cache).clean(Auto),
         g("NTFS 元数据", 1.9, 3).cat(Sys).clean(Lock),
@@ -346,6 +394,77 @@ fn raw_e() -> Raw {
         g("Movies", 5.2, 4).cat(Media),
         g("Documents", 2.3, 40).cat(Doc),
     ])
+}
+
+/// A Rust-only file of a fake drive (not in data.mjs): what ENV detection reads.
+pub enum Literal {
+    Text(&'static str),
+    /// A program carrying a version resource: (ProductVersion, fixed version).
+    Exe(&'static str, [u16; 4]),
+}
+
+/// The small files and fake programs on drive `letter` that ENV detection reads (release files, version
+/// files, settings, manifests, `node.exe` …). Rust-only: they count 0 logical bytes, so no size of the
+/// design moves; folders they need that the tree lacks are made (also at 0 bytes).
+#[rustfmt::skip]
+pub fn literals(letter: &str) -> Vec<(&'static str, Literal)> {
+    use Literal::{Exe, Text};
+    if !letter.starts_with('C') {
+        return Vec::new();
+    }
+    vec![
+        // Node: nvm (its link C:\Program Files\nodejs → v24.12.0 is the sandbox system view's)
+        (r"Users\me\AppData\Roaming\nvm\settings.txt", Text("root: C:\\Users\\me\\AppData\\Roaming\\nvm\r\npath: C:\\Program Files\\nodejs\r\n")),
+        (r"Users\me\AppData\Roaming\nvm\v24.12.0\node.exe", Exe("24.12.0", [24, 12, 0, 0])),
+        (r"Users\me\AppData\Roaming\nvm\v22.21.1\node.exe", Exe("22.21.1", [22, 21, 1, 0])),
+        (r"Users\me\AppData\Roaming\nvm\v18.20.8\node.exe", Exe("18.20.8", [18, 20, 8, 0])),
+        (r"Users\me\scoop\apps\nodejs-lts\20.19.5\node.exe", Exe("20.19.5", [20, 19, 5, 0])),
+        (r"Users\me\scoop\apps\nodejs-lts\20.19.5\manifest.json", Text("{\n    \"version\": \"20.19.5\"\n}\n")),
+        (r"Users\me\scoop\apps\scoop\current\CHANGELOG.md", Text("## [v0.5.3](https://github.com/ScoopInstaller/Scoop/compare/v0.5.2...v0.5.3) - 2025-08-12\n")),
+        // Python: python.org, pyenv-win (global 3.12.10, but PATH has Python313 first), the Store alias
+        (r"Users\me\AppData\Local\Programs\Python\Python313\python.exe", Exe("3.13.9", [3, 13, 9150, 1013])),
+        (r"Users\me\.pyenv\pyenv-win\version", Text("3.12.10\n")),
+        (r"Users\me\.pyenv\pyenv-win\shims\python.bat", Text("@echo off\r\n")),
+        (r"Users\me\AppData\Local\Microsoft\WindowsApps\python.exe", Exe("0.0.0", [0, 0, 0, 0])),
+        (r"Users\me\AppData\Local\Microsoft\WindowsApps\winget.exe", Exe("1.12.350", [1, 12, 350, 0])),
+        // Rust
+        (r"Users\me\.rustup\settings.toml", Text("version = \"12\"\ndefault_toolchain = \"stable-x86_64-pc-windows-msvc\"\nprofile = \"default\"\n")),
+        (r"Users\me\.rustup\toolchains\stable-x86_64-pc-windows-msvc\lib\rustlib\multirust-channel-manifest.toml",
+            Text("manifest-version = \"2\"\ndate = \"2025-12-11\"\n\n[pkg.cargo]\nversion = \"0.93.0 (083ac5135 2025-12-05)\"\n\n[pkg.rust]\nversion = \"1.92.0 (ded5c06cf 2025-12-08)\"\n")),
+        (r"Users\me\.rustup\toolchains\nightly-2026-08-02-x86_64-pc-windows-msvc\lib\rustlib\multirust-channel-manifest.toml",
+            Text("manifest-version = \"2\"\ndate = \"2026-08-02\"\n\n[pkg.rust]\nversion = \"1.94.0-nightly (3f1d2b7a1 2026-08-01)\"\n")),
+        (r"Users\me\.cargo\bin\rustc.exe", Exe("1.28.2", [1, 28, 2, 0])),
+        (r"Users\me\.cargo\bin\cargo.exe", Exe("1.28.2", [1, 28, 2, 0])),
+        // Java
+        (r"Program Files\Eclipse Adoptium\jdk-25.0.1.8-hotspot\release", Text("IMPLEMENTOR=\"Eclipse Adoptium\"\nJAVA_RUNTIME_VERSION=\"25.0.1+8-LTS\"\nJAVA_VERSION=\"25.0.1\"\n")),
+        (r"Program Files\Eclipse Adoptium\jdk-25.0.1.8-hotspot\bin\java.exe", Exe("25.0.1", [25, 0, 1, 8])),
+        (r"Program Files\Eclipse Adoptium\jdk-17.0.17.10-hotspot\release", Text("IMPLEMENTOR=\"Eclipse Adoptium\"\nJAVA_VERSION=\"17.0.17\"\n")),
+        (r"Program Files\Eclipse Adoptium\jdk-17.0.17.10-hotspot\bin\java.exe", Exe("17.0.17", [17, 0, 17, 10])),
+        // .NET, Go, Bun
+        (r"Program Files\dotnet\dotnet.exe", Exe("10.0.0", [10, 0, 0, 0])),
+        (r"Program Files\Go\VERSION", Text("go1.27.3\ntime 2026-11-04T17:30:00Z\n")),
+        (r"Program Files\Go\bin\go.exe", Exe("1.27.3", [1, 27, 3, 0])),
+        (r"Users\me\.bun\bin\bun.exe", Exe("1.3.4", [1, 3, 4, 0])),
+        // Visual Studio: the installer's records, the SDK's headers
+        (r"ProgramData\Microsoft\VisualStudio\Packages\_Instances\8f3e2c1a\state.json", Text(r#"{"installationName":"VisualStudio/18.0.1+11205.157","installationPath":"C:\\Program Files\\Microsoft Visual Studio\\18\\Community","installationVersion":"18.0.11205.157","catalogInfo":{"productLineVersion":"2026","productDisplayVersion":"18.0.1"},"product":{"id":"Microsoft.VisualStudio.Product.Community"}}"#)),
+        (r"ProgramData\Microsoft\VisualStudio\Packages\_Instances\4b7d9e02\state.json", Text(r#"{"installationName":"VisualStudio/17.14.21+36717.8","installationPath":"C:\\Program Files\\Microsoft Visual Studio\\2022\\BuildTools","installationVersion":"17.14.36717.8","catalogInfo":{"productLineVersion":"2022","productDisplayVersion":"17.14.21"},"product":{"id":"Microsoft.VisualStudio.Product.BuildTools"}}"#)),
+        (r"Program Files (x86)\Windows Kits\10\Include\10.0.26100.0\um\winver.h", Text("/* fake */\n")),
+        (r"Program Files (x86)\Windows Kits\10\Include\10.0.22621.0\um\winver.h", Text("/* fake */\n")),
+        // JetBrains, VS Code
+        (r"Program Files\JetBrains\IntelliJ IDEA 2026.3\product-info.json", Text(r#"{"name": "IntelliJ IDEA", "version": "2026.3", "buildNumber": "263.4204.11", "productCode": "IU"}"#)),
+        (r"Program Files\JetBrains\PyCharm 2025.2\product-info.json", Text(r#"{"name": "PyCharm", "version": "2025.2", "buildNumber": "252.23892.515", "productCode": "PY"}"#)),
+        (r"Users\me\AppData\Local\Programs\Microsoft VS Code\resources\app\package.json", Text(r#"{"name": "code-oss-dev", "version": "1.107.1"}"#)),
+        // Docker, WSL, Ollama, Claude Code
+        (r"Program Files\Docker\Docker\Docker Desktop.exe", Exe("4.53.0", [4, 53, 0, 0])),
+        (r"Program Files\WSL\wsl.exe", Exe("2.6.1", [2, 6, 1, 0])),
+        (r"Users\me\AppData\Local\Programs\Ollama\ollama.exe", Exe("0.13.2", [0, 13, 2, 0])),
+        (r"Users\me\.local\bin\claude.exe", Exe("2.3.1", [2, 3, 1, 0])),
+        // databases and tools
+        (r"Program Files\PostgreSQL\17\bin\postgres.exe", Exe("17.6", [17, 0, 6, 0])),
+        (r"Program Files\DBeaver\.eclipseproduct", Text("name=DBeaver\nid=org.jkiss.dbeaver.core.product\nversion=25.3.0\n")),
+        (r"Program Files\Git\cmd\git.exe", Exe("2.52.0.windows.1", [2, 52, 0, 1])),
+        (r"Program Files\GitHub CLI\gh.exe", Exe("2.83.1", [2, 83, 1, 0])),
+    ]
 }
 
 /// The extension of pseudo file `i` of a grain folder of category `cat`.
@@ -566,7 +685,7 @@ mod tests {
             Kind::Dir if !n.grain => dirs += 1,
             Kind::Dir => {}
         });
-        assert_eq!((files, dirs), (1517, 42));
+        assert_eq!((files, dirs), (1798, 78));
     }
 
     #[test]

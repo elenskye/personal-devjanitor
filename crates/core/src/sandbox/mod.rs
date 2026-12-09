@@ -20,7 +20,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 /// Bump whenever `spec` or the on-disk layout changes: existing sandboxes are then rebuilt.
-pub const SPEC_VERSION: u32 = 3;
+pub const SPEC_VERSION: u32 = 4;
 
 /// Logical bytes per on-disk byte.
 pub const DEFAULT_SCALE: u64 = 1 << 20;
@@ -60,6 +60,10 @@ pub struct Entry {
     /// The folder's children are pseudo files standing for many files.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub grain: bool,
+    /// A Rust-only file with real content for ENV detection (`spec::literals`): logical 0, and a sandbox
+    /// scan counts it 0 (its few bytes would otherwise be scaled up to MiBs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub literal: bool,
 }
 
 impl Manifest {
@@ -154,6 +158,7 @@ pub fn materialise(paths: &Paths, root: &Path, scale: u64) -> Result<Manifest> {
     for child in &tree.children {
         build(root, Path::new(""), child, scale, &mut entries)?;
     }
+    add_literals(root, letter, &mut entries)?;
     let manifest = Manifest {
         spec_version: SPEC_VERSION,
         scale,
@@ -185,6 +190,7 @@ fn build(root: &Path, rel: &Path, node: &Node, scale: u64, out: &mut Vec<Entry>)
         clean: node.clean,
         modified: node.modified.clone(),
         grain: node.grain,
+        literal: false,
     });
     let disk = match node.kind {
         Kind::Dir => {
@@ -205,6 +211,88 @@ fn build(root: &Path, rel: &Path, node: &Node, scale: u64, out: &mut Vec<Entry>)
     };
     out[idx].disk_bytes = disk;
     Ok(disk)
+}
+
+/// Writes `spec::literals(letter)` and pushes their entries (and those of folders they need that the tree
+/// lacks, which take their parent's category, cleanability and date). Their disk bytes are added up the
+/// chain; logical bytes stay 0.
+fn add_literals(root: &Path, letter: &str, out: &mut Vec<Entry>) -> Result<()> {
+    let mut at: std::collections::HashMap<String, usize> =
+        out.iter().enumerate().map(|(i, e)| (e.path.clone(), i)).collect();
+    for (rel, lit) in spec::literals(letter) {
+        let bytes = match lit {
+            spec::Literal::Text(t) => t.as_bytes().to_vec(),
+            spec::Literal::Exe(product, fixed) => crate::env::pe::build(product, fixed),
+        };
+        let parts: Vec<&str> = rel.split('\\').collect();
+        let mut chain = Vec::new(); // entry indexes of the ancestors
+        for i in 1..parts.len() {
+            let k = parts[..i].join("\\");
+            let idx = match at.get(&k) {
+                Some(&idx) if out[idx].kind == Kind::Dir => idx,
+                Some(_) => return Err(Error::Refused(format!("sandbox literal below a file: {rel}"))),
+                None => {
+                    let abs = root.join(k.replace('\\', std::path::MAIN_SEPARATOR_STR));
+                    fs::create_dir(&abs).map_err(|e| Error::io(&abs, e))?;
+                    let like = chain.last().map(|&p: &usize| out[p].clone());
+                    out.push(Entry {
+                        path: k.clone(),
+                        kind: Kind::Dir,
+                        logical_bytes: 0,
+                        disk_bytes: 0,
+                        files: 0,
+                        cat: like.as_ref().map_or(Cat::Sys, |e| e.cat),
+                        clean: like.as_ref().and_then(|e| e.clean),
+                        modified: like.map_or_else(|| "2026-01-01".into(), |e| e.modified),
+                        grain: false,
+                        literal: false,
+                    });
+                    at.insert(k, out.len() - 1);
+                    out.len() - 1
+                }
+            };
+            chain.push(idx);
+        }
+        if at.contains_key(rel) {
+            return Err(Error::Refused(format!("sandbox literal already in the tree: {rel}")));
+        }
+        let parent = chain.last().map(|&p| out[p].clone());
+        let abs = root.join(rel.replace('\\', std::path::MAIN_SEPARATOR_STR));
+        let modified = parent.as_ref().map_or_else(|| "2026-01-01".into(), |e| e.modified.clone());
+        fs::write(&abs, &bytes).map_err(|e| Error::io(&abs, e))?;
+        set_modified(&abs, &modified)?;
+        for &p in &chain {
+            out[p].disk_bytes += bytes.len() as u64;
+        }
+        out.push(Entry {
+            path: rel.into(),
+            kind: Kind::File,
+            logical_bytes: 0,
+            disk_bytes: bytes.len() as u64,
+            files: 1,
+            cat: parent.as_ref().map_or(Cat::Sys, |e| e.cat),
+            clean: parent.and_then(|e| e.clean),
+            modified,
+            grain: false,
+            literal: true,
+        });
+        at.insert(rel.into(), out.len() - 1);
+    }
+    Ok(())
+}
+
+fn set_modified(path: &Path, modified: &str) -> Result<()> {
+    if let Some(days) = spec::parse_date(modified) {
+        let t = SystemTime::UNIX_EPOCH + Duration::from_secs(days.max(0) as u64 * 86_400 + 12 * 3600);
+        let f = File::options().write(true).open(path).map_err(|e| Error::io(path, e))?;
+        f.set_times(FileTimes::new().set_modified(t).set_accessed(t)).map_err(|e| Error::io(path, e))?;
+    }
+    Ok(())
+}
+
+/// Manifest keys (lowercase) of the literal files: a sandbox scan counts them 0.
+pub fn literal_keys(m: &Manifest) -> std::collections::HashSet<String> {
+    m.entries.iter().filter(|e| e.literal).map(|e| e.path.to_lowercase()).collect()
 }
 
 fn write_file(path: &Path, len: u64, modified: &str, content_key: &str) -> Result<()> {
@@ -351,7 +439,7 @@ mod tests {
         assert!(took < Duration::from_secs(5), "took {took:?}");
 
         let (files, dirs, bytes) = du(&root);
-        assert_eq!(files, 1517);
+        assert_eq!(files, 1838);
         assert_eq!(files + dirs, m.entries.len() as u64);
         assert!(bytes < 1 << 20, "{bytes} bytes on disk"); // ~400 KiB
         let top_disk: u64 = m.entries.iter().filter(|e| !e.path.contains('\\')).map(|e| e.disk_bytes).sum();

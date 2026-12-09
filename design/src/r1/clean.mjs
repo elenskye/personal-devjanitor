@@ -26,6 +26,8 @@ export const GROUPS = [
     C('cargo', me('.cargo', 'registry'), { on: true }),
     C('NuGet', me('.nuget'), { on: true }),
     C('pip', me('AppData', 'Local', 'pip', 'cache'), { on: true }),
+    C('Go', me('go', 'pkg', 'mod'), { on: true }),
+    C('Bun', me('.bun', 'install', 'cache'), { on: true }),
   ] },
   { id: 'app', label: 'APP CACHE', name: 'App 缓存', items: [
     C('Chrome', me('AppData', 'Local', 'Google', 'Chrome', 'User Data'), { use: 'chrome.exe' }),

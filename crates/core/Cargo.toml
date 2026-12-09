@@ -37,3 +37,8 @@ windows = { version = "0.62", features = [
 [[example]]
 name = "scancheck"
 test = true
+
+# CI's ENV detection check on the runner (see the file).
+[[example]]
+name = "envcheck"
+test = true

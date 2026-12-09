@@ -355,6 +355,15 @@ fn detects_a_runner_like_layout() {
     }
 }
 
+/// A full version in a folder's name beats the exe's resource (the runner's R.exe in `R-4.6.2` says 3.0.0).
+#[test]
+fn folder_name_version_beats_the_exe() {
+    let l = Layout::new("env-rname");
+    l.exe(r"Program Files\R\R-4.6.2\bin\R.exe", "3.0.0");
+    let t = tools_of(&l.sys(&[], &[]));
+    assert_eq!(rows(tool(&t, "r")), vec![("4.6.2", true, false)]);
+}
+
 /// Defaults: the first PATH hit wins (WindowsApps aliases skipped), else the tool's setting, else newest.
 #[test]
 fn default_follows_path_then_setting_then_newest() {

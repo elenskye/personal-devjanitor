@@ -331,6 +331,11 @@ fn version_of(c: &Ctx, dir: &str, it: &V) -> Option<String> {
             return Some(v);
         }
     }
+    // a full version in the folder's name (`R-4.6.2`) beats the exe's resource (R.exe says 3.0.0)
+    let named = it.from_name.then(|| digits_from(file_name(dir)).and_then(|d| leading_version(&d))).flatten();
+    if let Some(v) = named.filter(|v| v.contains('.')) {
+        return Some(v);
+    }
     if let Some(v) = c.exes_version(dir, it.exe) {
         return Some(v);
     }

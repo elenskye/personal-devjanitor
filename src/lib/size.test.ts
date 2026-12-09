@@ -54,5 +54,10 @@ describe('counts, shares, ages, durations', () => {
     expect(formatTook(3_723_000)).toBe('1:02:03');
     expect(formatDate(0)).toBe('–');
     expect(formatDate(new Date(2026, 4, 8, 10).getTime())).toBe('2026-05-08');
+    const { formatWhen } = await import('./size');
+    const at = new Date(2026, 4, 8, 9, 12).getTime();
+    expect(formatWhen(at, new Date(2026, 4, 8, 20).getTime())).toBe('今天 09:12');
+    expect(formatWhen(at, new Date(2026, 4, 9, 20).getTime())).toBe('2026-05-08 09:12');
+    expect(formatWhen(0)).toBe('–');
   });
 });

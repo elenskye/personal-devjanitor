@@ -7,7 +7,7 @@
 // pointer-events:none), the spacer. Buttons, chips and tabs carry no attribute and stay clickable.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api } from '../api';
-import type { Drive } from '../api/types';
+import type { Drive, UpdateInfo } from '../api/types';
 import { PAGES, type Page } from '../lib/nav';
 import { formatSize, litBlocks } from '../lib/size';
 import { Mark, WinIcon } from './icons';
@@ -89,9 +89,12 @@ export interface TopBarProps {
   pending?: number;
   /** Receives the element pages portal their right-end content into. */
   rightRef: (el: HTMLElement | null) => void;
+  /** A downloaded update waits (ready, not dismissed with LATER): the UPDATE mark leads to SET → ABOUT. */
+  update?: UpdateInfo | null;
 }
 
-export function TopBar({ page, go, drives, drive, pickDrive, rightRef, pending = 0 }: TopBarProps) {
+export function TopBar({ page, go, drives, drive, pickDrive, rightRef, pending = 0, update = null }: TopBarProps) {
+  const ready = update && !update.dismissed && update.status.state === 'ready' ? update.status.version : null;
   return (
     <header className="dj-top" {...DRAG}>
       <span className="dj-brand" {...DRAG}><Mark /><b>DEVJANITOR</b></span>
@@ -99,6 +102,11 @@ export function TopBar({ page, go, drives, drive, pickDrive, rightRef, pending =
       <Tabs page={page} go={go} pending={pending} />
       <span className="dj-sp" {...DRAG} />
       <span className="dj-slot" ref={rightRef} />
+      {ready && (
+        <button type="button" className="pk-chip pk-chip--sm is-on dj-update" data-update="mark" aria-label={`有新版本 ${ready}，去设置`} onClick={() => go('set')}>
+          UPDATE <span className="dj-code">{ready}</span>
+        </button>
+      )}
       <WinControls />
     </header>
   );

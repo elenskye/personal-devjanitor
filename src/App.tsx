@@ -1,7 +1,7 @@
 // The window: top bar · stage · strip (direction A, see docs/architecture.md「视觉」). Pages fill the stage and the two slots.
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api as defaultApi } from './api';
-import type { Api, AppInfo, Settings, ThemePref } from './api/types';
+import type { Api, AppInfo, Settings, ThemePref, UpdateInfo } from './api/types';
 import { useHashPage, type Page } from './lib/nav';
 import { cachePref, cachedPref, useTheme } from './lib/theme';
 import { SlotContext, type SlotTargets } from './shell/Slots';
@@ -32,6 +32,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
   const pending = useAgent(agent, selectPending);
   const model = useAgent(agent, (s) => s.model);
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const drives = useDisk(disk, (s) => s.drives);
   const current = useDisk(disk, (s) => s.current);
   // The top bar's chips switch drives; none before anything is scanned or scanning (R1-Disk-First)
@@ -46,7 +47,12 @@ export function App({ api = defaultApi }: { api?: Api }) {
     void agent.start();
     api.settingsGet().then((s) => { if (live) { setSettings(s); setPrefState(s.theme); cachePref(s.theme); } }, (e) => console.warn('settings_get', e));
     api.appInfo().then((i) => { if (live) setInfo(i); }, (e) => console.warn('app_info', e));
-    return () => { live = false; };
+    // The self-update: the state once, then every change; an event that beats the first answer wins.
+    let off: (() => void) | undefined;
+    let got = false;
+    api.update.onStatus((u) => { got = true; if (live) setUpdate(u); }).then((u) => { if (live) off = u; else u(); }, (e) => console.warn('update://status', e));
+    api.update.status().then((u) => { if (live && !got) setUpdate(u); }, (e) => console.warn('update_status', e));
+    return () => { live = false; off?.(); };
   }, [api, disk, agent]);
 
   const setPref = useCallback((p: ThemePref) => {
@@ -67,14 +73,14 @@ export function App({ api = defaultApi }: { api?: Api }) {
     clean: <CleanPage store={clean} disk={disk} settings={settings} toDisk={() => go('disk')} />,
     env: <EnvPage store={env} disk={disk} agent={agent} go={go} />,
     agent: <AgentPage agent={agent} disk={disk} theme={theme} go={go} />,
-    set: <SetPage pref={pref} setPref={setPref} info={info} settings={settings} save={saveSettings} api={api} agent={agent} />,
+    set: <SetPage pref={pref} setPref={setPref} info={info} settings={settings} save={saveSettings} api={api} agent={agent} update={update} />,
   };
 
   return (
     <div className="pk pk-dots dj" data-theme={theme}>
       <ModelContext.Provider value={model}>
       <SlotContext.Provider value={slots}>
-        <TopBar page={page} go={go} drives={anyScan ? drives : []} drive={current} pickDrive={(id) => { disk.pickDrive(id); if (page !== 'clean') go('disk'); }} rightRef={topRight} pending={pending} />
+        <TopBar page={page} go={go} drives={anyScan ? drives : []} drive={current} pickDrive={(id) => { disk.pickDrive(id); if (page !== 'clean') go('disk'); }} rightRef={topRight} pending={pending} update={update} />
         <main className="dj-stage" id={STAGE_ID} role="tabpanel" aria-labelledby={tabId(page)}>{stage[page]}{page !== 'agent' && page !== 'set' && <AgentPanel agent={agent} go={go} />}</main>
         <Strip leftRef={stripLeft} agent={agent} page={page} go={go} />
       </SlotContext.Provider>

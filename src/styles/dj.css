@@ -113,3 +113,4 @@ html,body{background:var(--color-page);overflow:hidden}
 /* app only: the prompt is a real <input>; the cyan edge is focus, not a class */
 .dj-strip .pk-field:not(:focus-within){background:var(--color-line-strong)}
 .dj-strip .pk-field input{font-size:13px;height:20px;line-height:20px;caret-color:var(--color-cyan-block)}
+.dj-update{flex:none}

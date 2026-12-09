@@ -2,7 +2,7 @@
 import { board, esc } from '../lib/board.mjs';
 import { W, H, SHELL_CSS, topBar, strip } from '../lib/shell.mjs';
 
-const css = SHELL_CSS + `
+export const css = SHELL_CSS + `
 .r1t .dj-stage{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr);gap:16px;padding:16px;align-items:start}
 .r1t-col{display:flex;flex-direction:column;gap:16px;min-width:0}
 .r1t .pk-mod-head{margin-bottom:4px}
@@ -46,7 +46,7 @@ const row = (name, ctl) => `<div class="r1t-row"><span class="dj-name">${name}</
 const x = (what) => `<button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="移除 ${esc(what)}"><i class="pk-i pk-i--x pk-i--12"></i></button>`;
 const sw = (on, name) => `<button type="button" class="pk-switch" role="switch" aria-checked="${on}"><span class="pk-switch-track"><i></i></span>${name}</button>`;
 
-const agent = `<section class="pk-mod" aria-label="Agent">
+export const agent = `<section class="pk-mod" aria-label="Agent">
 <p class="pk-mod-head"><span class="pk-mod-label">AGENT</span><span class="pk-mod-note">DeepSeek</span></p>
 ${row('DeepSeek Key', `<div class="r1t-line"><span class="r1t-ok t-small"><i class="pk-i pk-i--check pk-i--12"></i>已配</span><span class="dj-code">sk-••••••••</span><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--x pk-i--12"></i>CLEAR</button></div>
 <p class="r1t-hint t-small"><i class="pk-i pk-i--lock pk-i--12"></i>存进 Windows 凭据管理器，不进数据库和日志</p>`)}
@@ -58,7 +58,7 @@ ${row('说明', `<div class="r1t-line"><i class="pk-i pk-i--pen pk-i--12"></i><s
 <p class="r1t-hint t-small"><i class="pk-i pk-i--shield pk-i--12"></i>发给 Agent 的说明，能改；受保护的地方、隐私文件夹这些固定的改不了</p>`)}
 </section>`;
 
-const look = `<section class="pk-mod" aria-label="外观">
+export const look = `<section class="pk-mod" aria-label="外观">
 <p class="pk-mod-head"><span class="pk-mod-label">LOOK</span></p>
 <div class="r1t-opts" role="radiogroup" aria-label="深色、浅色">
 <button type="button" class="pk-opt" role="radio" aria-checked="true"><span class="pk-radio"></span><span><b class="pk-opt-name">跟随系统 <em class="pk-tag pk-tag--rec">DEFAULT</em></b></span><span class="pk-opt-key"></span></button>
@@ -78,7 +78,7 @@ const CATS = [
   ['系统', '用户 Temp · 崩溃转储 · 缩略图缓存 · 回收站 · 系统 Temp · Windows 更新缓存'],
 ];
 const more = '<button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1t-more" aria-expanded="false" aria-label="逐项开关" title="逐项开关"><i class="pk-i pk-i--triR pk-i--12"></i></button>';
-const clean = `<section class="pk-mod" aria-label="一键清理">
+export const clean = `<section class="pk-mod" aria-label="一键清理">
 <p class="pk-mod-head"><span class="pk-mod-label">CLEAN</span><span class="pk-mod-note">一键清理</span></p>
 ${row('清哪几类', `<div class="r1t-sw">
 ${CATS.map(([n, ex]) => `<div class="r1t-cat"><div class="r1t-cath">${sw(true, n)}${more}</div><span class="dj-code">${esc(ex)}</span></div>`).join('\n')}
@@ -92,14 +92,14 @@ ${row('大文件', `<div class="r1t-days"><span class="dj-name">≥</span><label
 </section>`;
 
 const PRIV = ['C:\\Users\\me\\Documents\\', '私人', 'C:\\Users\\me\\Pictures\\', '家里', 'D:\\', '报税'];
-const privacy = `<section class="pk-mod" aria-label="隐私文件夹">
+export const privacy = `<section class="pk-mod" aria-label="隐私文件夹">
 <p class="pk-mod-head"><span class="pk-mod-label">PRIVACY</span><span class="pk-mod-note">3 个文件夹</span></p>
 <div class="r1t-list">${[0, 2, 4].map((i) => `<div class="r1t-item"><i class="pk-i pk-i--lock pk-i--12"></i><span class="dj-code"><em>${esc(PRIV[i])}</em>${esc(PRIV[i + 1])}</span><span></span>${x(PRIV[i] + PRIV[i + 1])}</div>`).join('')}</div>
 <div class="r1t-line r1t-add"><button type="button" class="pk-btn pk-btn--sm"><i class="pk-i pk-i--plus pk-i--12"></i>ADD</button><span class="dj-sp"></span></div>
 <p class="r1t-hint t-small" style="margin-top:10px"><i class="pk-i pk-i--shield pk-i--12"></i>不进去看、不清理，名字也不发给模型</p>
 </section>`;
 
-const rules = `<section class="pk-mod" aria-label="Agent 加的规则">
+export const rules = `<section class="pk-mod" aria-label="Agent 加的规则">
 <p class="pk-mod-head"><span class="pk-mod-label">RULES</span><span class="pk-mod-note">Agent 加的 ${RULES.length} 条</span></p>
 <div class="r1t-list">${RULES.map(([n, pre, p, d]) => `<div class="r1t-item"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1t-two"><span class="dj-name">${esc(n)}</span><span class="dj-code"><em>${esc(pre)}</em>${esc(p)}</span></span><span class="dj-code r1t-date">${d}</span>${x(n)}</div>`).join('')}</div>
 <p class="r1t-hint t-small" style="margin-top:10px"><i class="pk-i pk-i--shield pk-i--12"></i>在一键清理里单独一类，查的是同一份受保护名单</p>

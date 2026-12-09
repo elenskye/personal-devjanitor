@@ -213,6 +213,11 @@
         "mod": "parts.mjs",
         "x": 1840,
         "y": 6940
+      },
+      {
+        "mod": "set-update.mjs",
+        "x": 9120,
+        "y": 3420
       }
     ],
     "notes": {
@@ -299,6 +304,13 @@
         "w": 440,
         "fill": "gray",
         "text": "设置页现在没有 AGENT 块和「Agent 加的」\n\nApp 的设置页 Phase 5 先做了 CLEAN 和 PRIVACY（CLEAN 里：每类一个开关，▸ 展开逐项开关；大文件 ≥ N MB、N 天没改过的标出来）。AGENT 块（Key、模型、说明）和「Agent 加的」规则列表，Phase 7 做 Agent 时再加；这张板先照 App 现状画。"
+      },
+      "r1-set-update": {
+        "x": 9120,
+        "y": 4360,
+        "w": 440,
+        "fill": "gray",
+        "text": "设置 · 更新\n\n这张是更新下好了的样子：顶栏右上出现 UPDATE 1.0.1，点它回到这里。\nABOUT 里其他的状态：正在查… · 已是最新 · 正在下载 37% · 没查到更新 · 正在安装 · 这一版没配自动更新。"
       }
     }
   }

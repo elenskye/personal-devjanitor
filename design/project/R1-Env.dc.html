@@ -103,6 +103,21 @@ body{margin:0}
 .dj-tree .pk-row--dir .pk-row-name{color:var(--color-text-2)}
 .dj-tree .pk-row.is-on .pk-row-name{color:var(--color-text)}
 .dj-agent{width:384px}
+.dj-tree .pk-mod-head{gap:var(--space-2)}
+.dj-sizemode{height:22px;padding:0 6px;font-size:12px}
+.dj-tree.is-wide{width:600px}
+.dj-tree.is-wide .dj-ghead{grid-template-columns:minmax(0,1fr) 58px 40px 64px 80px}
+.dj-tree.is-wide .pk-row{grid-template-columns:12px minmax(0,1fr) 58px 40px 64px 80px}
+.dj-tree.is-wide .pk-row>.dj-pc{text-align:right}
+.dj-pop{position:absolute;z-index:8;bottom:86px;width:420px}
+.dj-pop-mod{padding:12px 10px 10px}
+.dj-pop-mod .pk-mod-head{margin:0 4px 8px;gap:var(--space-2)}
+.dj-pop-gh{grid-template-columns:minmax(0,1fr) 64px 44px 64px}
+.dj-pop-row{grid-template-columns:12px minmax(0,1fr) 64px 44px 64px}
+.dj-pop-row>.dj-code{text-align:right;color:var(--color-text-2)}
+.dj-pop-row>.dj-pc{color:var(--color-text-3)}
+.dj-pop-row.is-on>.dj-code{color:var(--color-text)}
+.dj-litchip{margin-left:var(--space-4);font-family:var(--font-code);font-weight:400;letter-spacing:0;font-size:11px}
 
 /* bottom strip: what is selected, then the prompt */
 .dj-strip{position:absolute;left:0;top:848px;width:1440px;height:52px;display:flex;align-items:center;gap:var(--space-6);padding:0 12px 0 var(--space-8);background:var(--color-panel)}
@@ -185,17 +200,17 @@ body{margin:0}
 </header>
 <div class="dj-stage r1v-stage">
 <div class="r1v-top">
-<span class="dj-size">139 GB</span>
-<span class="r1v-leg"><i class="r1v-sw r1v-sw--b"></i><span class="dj-name">本体</span><span class="dj-code">43.5 GB</span></span>
-<span class="r1v-leg"><i class="r1v-sw r1v-sw--k"></i><span class="dj-name">缓存和数据</span><span class="dj-code">94.8 GB</span></span>
+<span class="dj-size">152 GB</span>
+<span class="r1v-leg"><i class="r1v-sw r1v-sw--b"></i><span class="dj-name">本体</span><span class="dj-code">46.3 GB</span></span>
+<span class="r1v-leg"><i class="r1v-sw r1v-sw--k"></i><span class="dj-name">缓存和数据</span><span class="dj-code">105 GB</span></span>
 <span class="r1v-leg"><i class="r1v-sw r1v-sw--q"></i><span class="dj-name">认不出</span><span class="dj-code">712 MB</span></span>
 </div>
 <div class="r1v-grid">
 <section class="pk-mod r1v-mod r1v-mod--lang" aria-label="LANG">
-<p class="pk-mod-head"><span class="pk-mod-label">LANG</span><span class="pk-mod-note"></span><span class="dj-code r1v-mtot">42.1 GB</span></p>
+<p class="pk-mod-head"><span class="pk-mod-label">LANG</span><span class="pk-mod-note"></span><span class="dj-code r1v-mtot">42.8 GB</span></p>
 <div class="r1v-split"><div><div class="r1v-tool">
 <p class="r1v-head"><span class="r1v-name">Node.js</span><span class="r1v-note"><i class="pk-i pk-i--bang pk-i--12"></i>两个管理器</span><span class="r1v-bar" aria-hidden="true"><i class="r1v-b" style="width:1px"></i><i class="r1v-k" style="width:56px"></i></span><span class="r1v-tot dj-code">18.5 GB</span></p>
-<div class="pk-tree"><button type="button" class="pk-row r1v-v is-def" title="C:\Users\me\AppData\Roaming\nvm\v24.12.0"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">24.12.0</span><em class="pk-tag r1v-def">DEFAULT</em><span class="dj-code r1v-path">~\…\nvm\v24.12.0</span><span class="dj-code r1v-sz">96 MB</span></button><button type="button" class="pk-row r1v-v" title="C:\Users\me\AppData\Roaming\nvm\v22.21.1"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">22.21.1</span><span></span><span class="dj-code r1v-path">~\…\nvm\v22.21.1</span><span class="dj-code r1v-sz">91 MB</span></button><button type="button" class="pk-row r1v-v is-on" title="C:\Users\me\AppData\Roaming\nvm\v18.20.8"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">18.20.8</span><em class="pk-tag r1v-old">OLD</em><span class="dj-code r1v-path">~\…\nvm\v18.20.8</span><span class="dj-code r1v-sz">81 MB</span></button><button type="button" class="pk-row r1v-v" title="C:\Users\me\scoop\apps\nodejs-lts\20.19.5"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">20.19.5</span><span></span><span class="dj-code r1v-path">~\…\nodejs-lts\20.19.5</span><span class="dj-code r1v-sz">88 MB</span></button></div>
+<div class="pk-tree"><button type="button" class="pk-row r1v-v is-def" title="C:\Users\me\AppData\Roaming\nvm\v24.12.0"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">24.12.0</span><em class="pk-tag r1v-def">DEFAULT</em><span class="dj-code r1v-path">~\…\nvm\v24.12.0</span><span class="dj-code r1v-sz">96 MB</span></button><button type="button" class="pk-row r1v-v" title="C:\Users\me\AppData\Roaming\nvm\v22.21.1"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">22.21.1</span><span></span><span class="dj-code r1v-path">~\…\nvm\v22.21.1</span><span class="dj-code r1v-sz">91 MB</span></button><button type="button" class="pk-row r1v-v" title="C:\Users\me\scoop\apps\nodejs-lts\20.19.5"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">20.19.5</span><em class="pk-tag r1v-old">OLD</em><span class="dj-code r1v-path">~\…\nodejs-lts\20.19.5</span><span class="dj-code r1v-sz">88 MB</span></button><button type="button" class="pk-row r1v-v is-on" title="C:\Users\me\AppData\Roaming\nvm\v18.20.8"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">18.20.8</span><em class="pk-tag r1v-old">OLD</em><span class="dj-code r1v-path">~\…\nvm\v18.20.8</span><span class="dj-code r1v-sz">81 MB</span></button></div>
 <p class="r1v-cs"><button type="button" class="r1v-c" title="C:\Users\me\AppData\Local\pnpm\store"><i class="r1v-sw r1v-sw--k" aria-hidden="true"></i><span>pnpm store</span><b>11.2 GB</b></button><button type="button" class="r1v-c" title="C:\Users\me\AppData\Local\npm-cache"><i class="r1v-sw r1v-sw--k" aria-hidden="true"></i><span>npm-cache</span><b>6.4 GB</b></button><button type="button" class="r1v-c" title="C:\Users\me\AppData\Roaming\npm"><i class="r1v-sw r1v-sw--k" aria-hidden="true"></i><span>npm 全局</span><b>614 MB</b></button></p>
 </div><div class="r1v-tool">
 <p class="r1v-head"><span class="r1v-name">Python</span><span class="r1v-note"><i class="pk-i pk-i--bang pk-i--12"></i>两个管理器</span><span class="r1v-bar" aria-hidden="true"><i class="r1v-b" style="width:2px"></i><i class="r1v-k" style="width:4px"></i></span><span class="r1v-tot dj-code">2.0 GB</span></p>
@@ -203,20 +218,24 @@ body{margin:0}
 <p class="r1v-cs"><button type="button" class="r1v-c" title="C:\Users\me\AppData\Local\pip\cache"><i class="r1v-sw r1v-sw--k" aria-hidden="true"></i><span>pip cache</span><b>1.4 GB</b></button></p>
 </div><div class="r1v-tool">
 <p class="r1v-head"><span class="r1v-name">Rust</span><span></span><span class="r1v-bar" aria-hidden="true"><i class="r1v-b" style="width:11px"></i><i class="r1v-k" style="width:15px"></i></span><span class="r1v-tot dj-code">8.4 GB</span></p>
-<div class="pk-tree"><button type="button" class="pk-row r1v-v is-def" title="C:\Users\me\.rustup\toolchains\stable-x86_64-pc-windows-msvc"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">stable 1.92.0</span><em class="pk-tag r1v-def">DEFAULT</em><span class="dj-code r1v-path">~\…\stable-x86_64-pc-windows-msvc</span><span class="dj-code r1v-sz">1.7 GB</span></button><button type="button" class="pk-row r1v-v" title="C:\Users\me\.rustup\toolchains\nightly-2026-08-02-x86_64-pc-windows-msvc"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">nightly 1.94</span><em class="pk-tag r1v-old">OLD</em><span class="dj-code r1v-path">~\…\nightly-2026-08-02-x86_64-pc-windows-msvc</span><span class="dj-code r1v-sz">1.9 GB</span></button></div>
+<div class="pk-tree"><button type="button" class="pk-row r1v-v is-def" title="C:\Users\me\.rustup\toolchains\stable-x86_64-pc-windows-msvc"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">stable 1.92.0</span><em class="pk-tag r1v-def">DEFAULT</em><span class="dj-code r1v-path">~\…\stable-x86_64-pc-windows-msvc</span><span class="dj-code r1v-sz">1.7 GB</span></button><button type="button" class="pk-row r1v-v" title="C:\Users\me\.rustup\toolchains\nightly-2026-08-02-x86_64-pc-windows-msvc"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">nightly 1.94</span><span></span><span class="dj-code r1v-path">~\…\nightly-2026-08-02-x86_64-pc-windows-msvc</span><span class="dj-code r1v-sz">1.9 GB</span></button></div>
 <p class="r1v-cs"><button type="button" class="r1v-c" title="C:\Users\me\.cargo\registry"><i class="r1v-sw r1v-sw--k" aria-hidden="true"></i><span>.cargo\registry</span><b>4.1 GB</b></button><button type="button" class="r1v-c" title="C:\Users\me\.cargo\bin"><i class="r1v-sw r1v-sw--k" aria-hidden="true"></i><span>.cargo\bin</span><b>717 MB</b></button></p>
-</div></div><div><div class="r1v-tool">
+</div><div class="r1v-tool">
 <p class="r1v-head"><span class="r1v-name">Java</span><span></span><span class="r1v-bar" aria-hidden="true"><i class="r1v-b" style="width:2px"></i><i class="r1v-k" style="width:18px"></i></span><span class="r1v-tot dj-code">6.5 GB</span></p>
 <div class="pk-tree"><button type="button" class="pk-row r1v-v is-def" title="C:\Program Files\Eclipse Adoptium\jdk-25.0.1.8-hotspot"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">25.0.1</span><em class="pk-tag r1v-def">DEFAULT</em><span class="dj-code r1v-path">C:\…\jdk-25.0.1.8-hotspot</span><span class="dj-code r1v-sz">338 MB</span></button><button type="button" class="pk-row r1v-v" title="C:\Program Files\Eclipse Adoptium\jdk-17.0.17.10-hotspot"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">17.0.17</span><span></span><span class="dj-code r1v-path">C:\…\jdk-17.0.17.10-hotspot</span><span class="dj-code r1v-sz">301 MB</span></button></div>
 <p class="r1v-cs"><button type="button" class="r1v-c" title="C:\Users\me\.gradle"><i class="r1v-sw r1v-sw--k" aria-hidden="true"></i><span>.gradle</span><b>5.9 GB</b></button></p>
-</div><div class="r1v-tool">
+</div></div><div><div class="r1v-tool">
 <p class="r1v-head"><span class="r1v-name">.NET</span><span></span><span class="r1v-bar" aria-hidden="true"><i class="r1v-b" style="width:7px"></i><i class="r1v-k" style="width:10px"></i></span><span class="r1v-tot dj-code">5.5 GB</span></p>
-<div class="pk-tree"><button type="button" class="pk-row r1v-v is-def" title="C:\Program Files\dotnet\sdk\10.0.100"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">10.0.100</span><em class="pk-tag r1v-def">DEFAULT</em><span class="dj-code r1v-path">C:\…\sdk\10.0.100</span><span class="dj-code r1v-sz">1.2 GB</span></button><button type="button" class="pk-row r1v-v" title="C:\Program Files\dotnet\sdk\8.0.416"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">8.0.416</span><span></span><span class="dj-code r1v-path">C:\…\sdk\8.0.416</span><span class="dj-code r1v-sz">1.1 GB</span></button></div>
+<div class="pk-tree"><button type="button" class="pk-row r1v-v is-def" title="C:\Program Files\dotnet\sdk\10.0.100"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">10.0.100</span><em class="pk-tag r1v-def">DEFAULT</em><span class="dj-code r1v-path">C:\…\sdk\10.0.100</span><span class="dj-code r1v-sz">1.2 GB</span></button><button type="button" class="pk-row r1v-v" title="C:\Program Files\dotnet\sdk\8.0.416"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">8.0.416</span><em class="pk-tag r1v-old">OLD</em><span class="dj-code r1v-path">C:\…\sdk\8.0.416</span><span class="dj-code r1v-sz">1.1 GB</span></button></div>
 <p class="r1v-cs"><button type="button" class="r1v-c" title="C:\Users\me\.nuget"><i class="r1v-sw r1v-sw--k" aria-hidden="true"></i><span>.nuget</span><b>3.2 GB</b></button></p>
 </div><div class="r1v-tool">
 <p class="r1v-head"><span class="r1v-name">Go</span><span></span><span class="r1v-bar" aria-hidden="true"><i class="r1v-b" style="width:1px"></i><i class="r1v-k" style="width:3px"></i></span><span class="r1v-tot dj-code">1.2 GB</span></p>
 <div class="pk-tree"><button type="button" class="pk-row r1v-v is-def" title="C:\Program Files\Go"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">1.27.3</span><span></span><span class="dj-code r1v-path">C:\Program Files\Go</span><span class="dj-code r1v-sz">276 MB</span></button></div>
 <p class="r1v-cs"><button type="button" class="r1v-c" title="C:\Users\me\go\pkg\mod"><i class="r1v-sw r1v-sw--k" aria-hidden="true"></i><span>go\pkg\mod</span><b>922 MB</b></button></p>
+</div><div class="r1v-tool">
+<p class="r1v-head"><span class="r1v-name">Bun</span><span></span><span class="r1v-bar" aria-hidden="true"><i class="r1v-b" style="width:1px"></i><i class="r1v-k" style="width:2px"></i></span><span class="r1v-tot dj-code">752 MB</span></p>
+<div class="pk-tree"><button type="button" class="pk-row r1v-v is-def" title="C:\Users\me\.bun\bin"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">1.3.4</span><span></span><span class="dj-code r1v-path">~\.bun\bin</span><span class="dj-code r1v-sz">112 MB</span></button></div>
+<p class="r1v-cs"><button type="button" class="r1v-c" title="C:\Users\me\.bun\install\cache"><i class="r1v-sw r1v-sw--k" aria-hidden="true"></i><span>install\cache</span><b>640 MB</b></button></p>
 </div></div></div>
 </section>
 <section class="pk-mod r1v-mod r1v-mod--pkg" aria-label="PKG">
@@ -247,7 +266,7 @@ body{margin:0}
 <p class="r1v-cs"><button type="button" class="r1v-c" title="C:\Users\me\.android\avd"><i class="r1v-sw r1v-sw--k" aria-hidden="true"></i><span>.android\avd</span><b>2.6 GB</b></button></p>
 </div><div class="r1v-tool">
 <p class="r1v-head"><span class="r1v-name">JetBrains</span><span></span><span class="r1v-bar" aria-hidden="true"><i class="r1v-b" style="width:21px"></i><i class="r1v-k" style="width:9px"></i></span><span class="r1v-tot dj-code">9.7 GB</span></p>
-<div class="pk-tree"><button type="button" class="pk-row r1v-v is-def" title="C:\Program Files\JetBrains\IntelliJ IDEA 2026.3"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">IDEA 2026.3</span><em class="pk-tag r1v-def">DEFAULT</em><span class="dj-code r1v-path">C:\…\IntelliJ IDEA 2026.3</span><span class="dj-code r1v-sz">4.1 GB</span></button><button type="button" class="pk-row r1v-v" title="C:\Program Files\JetBrains\PyCharm 2025.2"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">PyCharm 2025.2</span><em class="pk-tag r1v-old">OLD</em><span class="dj-code r1v-path">C:\…\PyCharm 2025.2</span><span class="dj-code r1v-sz">2.7 GB</span></button></div>
+<div class="pk-tree"><button type="button" class="pk-row r1v-v is-def" title="C:\Program Files\JetBrains\IntelliJ IDEA 2026.3"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">IDEA 2026.3</span><em class="pk-tag r1v-def">DEFAULT</em><span class="dj-code r1v-path">C:\…\IntelliJ IDEA 2026.3</span><span class="dj-code r1v-sz">4.1 GB</span></button><button type="button" class="pk-row r1v-v" title="C:\Program Files\JetBrains\PyCharm 2025.2"><i class="r1v-sw r1v-sw--b" aria-hidden="true"></i><span class="pk-row-name">PyCharm 2025.2</span><span></span><span class="dj-code r1v-path">C:\…\PyCharm 2025.2</span><span class="dj-code r1v-sz">2.7 GB</span></button></div>
 <p class="r1v-cs"><button type="button" class="r1v-c" title="C:\Users\me\AppData\Local\JetBrains"><i class="r1v-sw r1v-sw--k" aria-hidden="true"></i><span>Local\JetBrains</span><b>2.9 GB</b></button></p>
 </div><div class="r1v-tool">
 <p class="r1v-head"><span class="r1v-name">VS Code</span><span></span><span class="r1v-bar" aria-hidden="true"><i class="r1v-b" style="width:1px"></i><i class="r1v-k" style="width:10px"></i></span><span class="r1v-tot dj-code">3.7 GB</span></p>

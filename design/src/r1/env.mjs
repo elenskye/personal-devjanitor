@@ -7,6 +7,8 @@ import { size } from '../lib/data.mjs';
 
 import { GROUPS, UNKNOWN, ME } from './env-data.mjs';
 
+export { GROUPS, UNKNOWN };
+
 const ALL = GROUPS.flatMap((g) => g.tools);
 const bodyOf = (t) => t.v.reduce((s, x) => s + x.size, 0);
 const cacheOf = (t) => t.c.reduce((s, x) => s + x.size, 0);
@@ -145,6 +147,6 @@ const SEL = `${ME}\\AppData\\Roaming\\nvm\\v18.20.8`;
 const title = '环境';
 const body = `${topBar({ tab: 'ENV', pending: 1 })}
 ${envStage(SEL)}
-${strip({ left: envSel(SEL, MB(81), { tag: '<em class="pk-tag r1v-old">OLD</em>' }), ask: { ctx: 'NODE 18', focus: false } })}`;
+${strip({ left: envSel(SEL, ALL.flatMap((t) => t.v).find((x) => x.path === SEL).size, { tag: '<em class="pk-tag r1v-old">OLD</em>' }), ask: { ctx: 'NODE 18', focus: false } })}`;
 
 export default { file: 'R1-Env.dc.html', title, w: W, h: H, html: board({ title, w: W, h: H, css: ENV_CSS, body, rootClass: 'r1v' }) };

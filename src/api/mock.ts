@@ -101,7 +101,7 @@ const agent: AgentApi = {
 const update = createMockUpdate(typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('update'));
 
 export const mockApi: Api = {
-  appInfo: async (): Promise<AppInfo> => ({ version: __APP_VERSION__, mode: 'mock', dataDir: 'C:\\Users\\me\\AppData\\Local\\DevJanitor' }),
+  appInfo: async (): Promise<AppInfo> => ({ version: __APP_VERSION__, mode: 'mock', dataDir: 'C:\\Users\\me\\AppData\\Local\\com.elenskye.devjanitor' }),
   settingsGet: async () => load(),
   settingsSet: async (patch) => {
     const next = { ...load(), ...patch };

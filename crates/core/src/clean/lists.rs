@@ -199,7 +199,11 @@ fn result(
 /// BIG: files of at least `bigMinBytes`, largest first (the system items are listed apart).
 pub fn big(tree: &Tree, labels: &Labels, scope: &Scope, drive_id: &str, limit: usize) -> ListResult {
     let sys: HashSet<NodeId> = system_nodes(tree, labels, scope).into_iter().map(|(_, n)| n).collect();
-    let ids = big_files(tree, labels, scope.settings.big_min_bytes).into_iter().filter(|i| !sys.contains(i)).collect();
+    // One-click items are cleaned anyway: their files would show the same bytes twice.
+    let ids = big_files(tree, labels, scope.settings.big_min_bytes)
+        .into_iter()
+        .filter(|i| !sys.contains(i) && labels.clean(*i) != Some(crate::scan::labels::CleanMark::Auto))
+        .collect();
     result(tree, labels, scope, drive_id, ids, limit)
 }
 

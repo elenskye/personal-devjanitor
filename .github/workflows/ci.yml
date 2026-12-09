@@ -136,8 +136,12 @@ jobs:
           pnpm tauri signer generate --ci -w "$RUNNER_TEMP/ci-updater.key" -p ""
           pnpm tauri signer sign -f "$RUNNER_TEMP/ci-updater.key" -p "" "$NEW"
           test -s "$NEW.sig"
+          # The window gets wry's default browser args plus the debugging port (the env var alone may not reach it).
           PUB="$(cat "$RUNNER_TEMP/ci-updater.key.pub")" node -e '
-            const c = { version: "0.9.9",
+            const conf = require("./src-tauri/tauri.conf.json");
+            const windows = conf.app.windows.map((w) => ({ ...w, additionalBrowserArgs:
+              "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222" }));
+            const c = { version: "0.9.9", app: { windows },
               plugins: { updater: { endpoints: ["http://127.0.0.1:8765/latest.json"], pubkey: process.env.PUB,
                 dangerousInsecureTransportProtocol: true } } };
             process.stdout.write(JSON.stringify(c));' > "$RUNNER_TEMP/update-old.json"

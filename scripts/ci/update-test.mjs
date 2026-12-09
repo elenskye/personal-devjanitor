@@ -66,6 +66,16 @@ function mainExe(dir) {
 
 const running = (exe) => ps(`@(Get-Process | Where-Object { $_.Path -eq '${exe}' }).Count`) !== '0';
 
+/** What runs and listens, for a failed CDP connection. */
+function diagnose() {
+  try {
+    log(ps(`Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'devjanitor.exe','msedgewebview2.exe' } | ForEach-Object { "$($_.ProcessId) $($_.Name) $($_.SessionId) " + "$($_.CommandLine)".Substring(0, [Math]::Min(300, "$($_.CommandLine)".Length)) } | Out-String -Width 400`));
+    log(ps(`Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -ge 1024 } | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort) $((Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).Name)" } | Out-String -Width 200; exit 0`));
+  } catch (e) {
+    log('diagnose failed', e.message);
+  }
+}
+
 // ---------------------------------------------------------------- CDP (Node 22's global WebSocket)
 
 async function cdpPage() {
@@ -142,7 +152,7 @@ try {
 
   const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}` };
   spawn(exe, [], { env, detached: true, stdio: 'ignore' }).unref();
-  const page = await until('the app window (CDP)', 90_000, cdpPage);
+  const page = await until('the app window (CDP)', 90_000, cdpPage).catch((e) => { diagnose(); throw e; });
   const cdp = await cdpConnect(page);
   const info = await until('app_info', 30_000, () => cdp.evaluate(invoke('app_info')));
   note(`old app running: version ${info.version}, mode ${info.mode}`);

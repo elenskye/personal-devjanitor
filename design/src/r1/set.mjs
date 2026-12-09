@@ -68,7 +68,7 @@ const look = `<section class="pk-mod" aria-label="外观">
 </section>`;
 
 const RULES = [
-  ['Turborepo 缓存', 'C:\\Users\\me\\Projects\\', '*\\.turbo', '12-03'],
+  ['WebDriverManager 下的驱动', 'C:\\Users\\me\\', '.wdm\\*', '12-03'],
   ['测试缓存', 'C:\\Users\\me\\Projects\\', '*\\.pytest_cache', '12-05'],
 ];
 const CATS = [

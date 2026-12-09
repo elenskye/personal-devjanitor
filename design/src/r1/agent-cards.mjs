@@ -195,12 +195,12 @@ const cmd = [
   })),
 ];
 
-const RULE_KV = `<p class="r1g-rule">Turborepo 的缓存</p>
-<dl class="r1g-kv"><dt>匹配</dt><dd><code>Projects\\*\\.turbo</code></dd><dt>重建</dt><dd>下次 turbo build 自己生成</dd><dt>默认</dt><dd>不勾</dd>`;
+const RULE_KV = `<p class="r1g-rule">WebDriverManager 下的驱动</p>
+<dl class="r1g-kv"><dt>匹配</dt><dd><code>.wdm\\*</code></dd><dt>重建</dt><dd>下次跑浏览器测试自己再下</dd><dt>默认</dt><dd>不勾</dd>`;
 const rule = [
   spec('RULE · WAITING', card({
-    state: 'wait', icon: 'plus', title: '加进一键清理', right: '<span class="r1g-sum">1.2 GB</span>',
-    body: `${RULE_KV}<dt>今天</dt><dd>3 处 · <b>1.2 GB</b></dd></dl>`,
+    state: 'wait', icon: 'plus', title: '加进一键清理', right: '<span class="r1g-sum">712 MB</span>',
+    body: `${RULE_KV}<dt>今天</dt><dd>23 处 · <b>712 MB</b></dd></dl>`,
     foot: `${SP}${btn('SKIP', { kind: 'ghost' })}${btn('ADD', { kind: 'primary', icon: 'plus' })}`,
   })),
   spec('RULE · ADDED', card({

@@ -111,6 +111,24 @@ pub fn materialise_all(paths: &Paths, scale: u64) -> Result<Vec<Manifest>> {
         .collect()
 }
 
+/// The fake drive's used bytes now: the manifest's, less the logical bytes of its files no longer on disk
+/// (cleaned or recycled). `None` if the drive isn't built.
+pub fn used_now(root: &Path) -> Result<Option<u64>> {
+    let Some(m) = load_manifest(root)? else { return Ok(None) };
+    let gone: u64 = m
+        .entries
+        .iter()
+        .filter(|e| e.kind == Kind::File)
+        .filter(|e| {
+            let mut p = root.to_path_buf();
+            p.extend(e.path.split('\\'));
+            matches!(fs::symlink_metadata(&p), Err(err) if err.kind() == std::io::ErrorKind::NotFound)
+        })
+        .map(|e| e.logical_bytes)
+        .sum();
+    Ok(Some(m.used_bytes.saturating_sub(gone)))
+}
+
 /// Builds the fake drive at `root` (must be `paths.sandbox_drive_root(<letter>)`), or does nothing if an
 /// up-to-date one is already there (same `SPEC_VERSION` and `scale`). Returns its manifest.
 pub fn materialise(paths: &Paths, root: &Path, scale: u64) -> Result<Manifest> {

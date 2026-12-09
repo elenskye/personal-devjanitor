@@ -333,9 +333,30 @@ pub fn prune(tree: &mut Tree, place: &Place, job: &Job) -> Pruned {
                 }
             }
         }
-        out.stayed += tree.children(*t).iter().map(|&c| tree.node(c).alloc).sum::<u64>();
+        out.stayed += if job.rule.id == "recycle-bin" {
+            // Emptying the Recycle Bin keeps each user's folder and its desktop.ini: not a failure.
+            bin_leftovers(tree, *t)
+        } else {
+            tree.children(*t).iter().map(|&c| tree.node(c).alloc).sum()
+        };
     }
     out
+}
+
+/// Allocated bytes of the files below `id` but the `desktop.ini`s.
+fn bin_leftovers(tree: &Tree, id: NodeId) -> u64 {
+    let mut sum = 0;
+    let mut stack = vec![id];
+    while let Some(d) = stack.pop() {
+        for &c in tree.children(d) {
+            if tree.node(c).is_dir {
+                stack.push(c);
+            } else if !tree.name(c).eq_ignore_ascii_case("desktop.ini") {
+                sum += tree.node(c).alloc;
+            }
+        }
+    }
+    sum
 }
 
 /// The report lines of one job.

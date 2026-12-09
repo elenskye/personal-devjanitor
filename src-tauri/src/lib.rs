@@ -165,8 +165,26 @@ async fn settings_set(state: State<'_, AppState>, patch: settings::SettingsPatch
 #[tauri::command]
 async fn drives_list(state: State<'_, AppState>) -> CmdResult<Vec<drives::Drive>> {
     let mode = state.mode;
+    let paths = state.paths.clone();
     // Win32 volume queries can stall on a sleeping USB drive: keep them off the async workers.
-    tauri::async_runtime::spawn_blocking(move || drives::list(mode)).await.map_err(join_err)
+    tauri::async_runtime::spawn_blocking(move || match (mode, paths) {
+        (Mode::Sandbox, Some(p)) => sandbox_drives(&p),
+        _ => drives::list(mode),
+    })
+    .await
+    .map_err(join_err)
+}
+
+/// The sandbox's drives with their used bytes now (what cleaning and recycling took off the fake drives).
+fn sandbox_drives(paths: &Paths) -> Vec<drives::Drive> {
+    let mut list = drives::sandbox();
+    for d in &mut list {
+        let root = paths.sandbox_drive_root(&d.letter);
+        if let Some(used) = root.and_then(|r| sandbox::used_now(&r).ok().flatten()) {
+            d.used_bytes = used;
+        }
+    }
+    list
 }
 
 // ---- scan state ----
@@ -738,7 +756,7 @@ async fn clean_check(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<
     .await
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CleanReport {
     freed_bytes: u64,
@@ -750,13 +768,10 @@ struct CleanReport {
 }
 
 /// The drive's free bytes: Windows' (real), else its total minus what the tree holds (sandbox).
-fn free_now(mode: Mode, drive_id: &str, letter: char, tree_alloc: u64) -> u64 {
+fn free_now(mode: Mode, paths: &Paths, drive_id: &str, letter: char) -> Option<u64> {
     match mode {
-        Mode::Real => run::free_bytes(letter).unwrap_or(0),
-        _ => drives::sandbox()
-            .into_iter()
-            .find(|d| d.id == drive_id)
-            .map_or(0, |d| d.total_bytes.saturating_sub(tree_alloc)),
+        Mode::Real => run::free_bytes(letter),
+        _ => sandbox_drives(paths).into_iter().find(|d| d.id == drive_id).map(|d| d.total_bytes - d.used_bytes),
     }
 }
 
@@ -788,14 +803,15 @@ fn clean_drive(
 ) -> CmdResult<CleanReport> {
     let d = scan.need(paths, drive_id)?;
     let ctx = scan.ctx();
-    let (jobs, mut skipped, place, letter, free_before) = {
+    let (jobs, mut skipped, place, letter) = {
         let s = read(&d);
         let scope = ctx.scope(s.letter);
         let found = clean::find(&s.tree, &s.labels, &scope);
         let (jobs, skipped) = run::plan(&s.tree, &s.labels, &s.protect, &scope, &found, ids);
         let place = Place::new(paths, s.letter)?;
-        (jobs, skipped, place, s.letter, free_now(ctx.mode, drive_id, s.letter, s.tree.root_alloc()))
+        (jobs, skipped, place, s.letter)
     };
+    let free_before = free_now(ctx.mode, paths, drive_id, letter).unwrap_or(0);
     let snap = Snapshot::take(ctx.mode);
     let total = jobs.len() as u64;
     let (mut freed, mut done, mut removed) = (0u64, Vec::new(), Vec::new());
@@ -816,10 +832,7 @@ fn clean_drive(
     };
     scan.persist_removed(paths, meta, removed);
     lock(&scan.found).remove(drive_id);
-    let free_after = match ctx.mode {
-        Mode::Real => run::free_bytes(letter).unwrap_or(free_before + freed),
-        _ => free_before + freed,
-    };
+    let free_after = free_now(ctx.mode, paths, drive_id, letter).unwrap_or(free_before + freed);
     Ok(CleanReport { freed_bytes: freed, done, skipped, free_before, free_after, summary })
 }
 
@@ -1218,13 +1231,18 @@ mod tests {
         let target = item_id(&state, r"C:\Users\me\Projects\notes-sync\target");
         let busy = item_id(&state, r"C:\Users\me\Projects\weather-cli\node_modules");
         let before = read(lock(&state.drives).get("C:").unwrap()).summary();
+        let used = |p: &Paths| sandbox_drives(p).into_iter().find(|d| d.id == "C:").unwrap().used_bytes;
+        let used_before = used(&paths);
         let mut ticks = Vec::new();
         let r = clean_drive(&state, &paths, "C:", &[target.clone(), busy.clone()], &mut |p| ticks.push(p)).unwrap();
         assert_eq!(r.done.len(), 1);
         assert_eq!(r.done[0].id, target);
         assert!((r.freed_bytes as f64 / (1u64 << 30) as f64 - 19.8).abs() < 0.01);
         assert_eq!((r.skipped[0].id.as_str(), r.skipped[0].reason), (busy.as_str(), SkipReason::InUse));
-        assert_eq!(r.free_after, r.free_before + r.freed_bytes);
+        // free bytes come from what is on the fake drive (manifest sizes): within rounding of the scan's
+        let near = |a: u64, b: u64| a.abs_diff(b) < b / 100;
+        assert!(near(r.free_after - r.free_before, r.freed_bytes), "{r:?}");
+        assert!(near(used_before - used(&paths), r.freed_bytes), "drives_list sees the freed bytes");
         assert!(r.free_before > 0);
         assert_eq!(r.summary.alloc_bytes, before.alloc_bytes - r.freed_bytes);
         assert_eq!(ticks.len(), 3, "one per item and the last");
@@ -1323,6 +1341,5 @@ mod tests {
         let state =
             ScanState { ctx: RwLock::new(CleanCtx::new(Mode::Real, Settings::default())), ..ScanState::default() };
         assert!(state.ctx().env.now_ms >= engine::now_ms() - 1000);
-        assert_eq!(free_now(Mode::Sandbox, "C:", 'C', 0), drives::sandbox()[0].total_bytes);
     }
 }

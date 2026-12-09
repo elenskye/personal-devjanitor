@@ -191,6 +191,29 @@ fn rules_find_the_design_items() {
     // names: the project folder for proj items, the rule's name otherwise
     let nm = find_item(&items, "node_modules", &format!(r"{p}\Projects\weather-cli\node_modules"));
     assert_eq!((nm.name.as_str(), nm.item.as_deref(), nm.group), ("weather-cli", Some("node_modules"), Group::Proj));
+    let v = serde_json::to_value(nm).unwrap();
+    let mut keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+    keys.sort();
+    let want_keys = [
+        "admin",
+        "bytes",
+        "defaultOn",
+        "driveId",
+        "group",
+        "id",
+        "idleDays",
+        "inUse",
+        "item",
+        "name",
+        "nodeId",
+        "path",
+        "rule",
+    ];
+    assert_eq!(keys, want_keys);
+    assert_eq!(
+        (v["group"].as_str(), v["inUse"].as_str(), v["idleDays"].as_u64()),
+        (Some("proj"), Some("node.exe"), Some(0))
+    );
     let pn = find_item(&items, "pnpm", &format!(r"{p}\AppData\Local\pnpm\store"));
     assert_eq!((pn.name.as_str(), pn.item.as_deref(), pn.group), ("pnpm", None, Group::Dl));
     // the chrome item shows its User Data folder but deletes only the caches in it
@@ -300,6 +323,10 @@ fn privacy_folders_are_never_touched() {
     let at = md.ids.iter().position(|&i| i == ns).unwrap();
     assert_eq!(md.flags[at] & (MAP_PRIVATE | MAP_CUT), MAP_PRIVATE | MAP_CUT);
     assert!(!md.ids.contains(&target));
+    let locked: u64 = md.ids.iter().filter(|&&i| c.labels.lock(i) || c.labels.private(i)).count() as u64;
+    assert!(locked > 0);
+    assert!(md.cleans[3] >= c.tree.node(ns).alloc, "privacy bytes count as lock: {:?}", md.cleans);
+    assert_eq!(md.cleans.iter().sum::<u64>(), c.tree.node(projects).alloc);
 
     // lists and dupes
     let sc = c.scope(&s);
@@ -606,6 +633,36 @@ fn in_use_items_are_skipped() {
     assert_eq!(out.done.len(), 1, "{:?}", out.skipped);
 }
 
+/// Emptying the real Recycle Bin keeps each user's folder and desktop.ini: done, not partly failed.
+#[test]
+fn recycle_bin_keeps_desktop_ini_without_failing() {
+    let t = TempDir::new("clean-rb");
+    let root = t.path().join("drive");
+    let sid = root.join("$Recycle.Bin").join("S-1-5-21-1");
+    std::fs::create_dir_all(&sid).unwrap();
+    std::fs::write(sid.join("desktop.ini"), "[.ShellClassInfo]").unwrap();
+    std::fs::write(sid.join("$RAB12.zip"), vec![1u8; 9000]).unwrap();
+    let mut tree = walk_tree(&root);
+    let place = Place::rooted('C', root.clone(), t.path().join("bin"));
+    let rb = tree.find("$Recycle.Bin").unwrap();
+    let job = run::Job {
+        id: format!("recycle-bin:{rb}"),
+        rule: rules::rule("recycle-bin").unwrap(),
+        bytes: tree.node(rb).alloc,
+        how: How::Contents,
+        targets: vec![(rb, "$Recycle.Bin".into())],
+        project: None,
+        path: r"C:\$Recycle.Bin".into(),
+    };
+    // what SHEmptyRecycleBinW leaves behind
+    std::fs::remove_file(sid.join("$RAB12.zip")).unwrap();
+    let pruned = run::prune(&mut tree, &place, &job);
+    assert_eq!(pruned.stayed, 0);
+    assert!(pruned.freed >= 9000);
+    let (done, skipped) = run::report(&job, &run::Outcome::default(), &pruned);
+    assert!(done.is_some() && skipped.is_none());
+}
+
 // ---- lists ---------------------------------------------------------------------------------------------
 
 #[test]
@@ -747,6 +804,9 @@ fn dupes_compare_whole_files() {
 fn sandbox_recycle_many() {
     let c = Drive::new('C');
     let place = c.place();
+    let used = || crate::sandbox::used_now(&c.root).unwrap().unwrap();
+    let used_before = used();
+    assert_eq!(used_before, c.manifest.used_bytes);
     let a = r"Users\me\Downloads\论文终稿.pdf".to_string();
     let b = r"Users\me\Desktop\论文终稿.pdf".to_string();
     let r = crate::actions::recycle_many(
@@ -755,6 +815,8 @@ fn sandbox_recycle_many() {
     );
     let codes: Vec<&str> = r.iter().map(|x| x.as_ref().map_or_else(|e| e.code(), |()| "ok")).collect();
     assert_eq!(codes, ["ok", "ok", "gone", "protected"]);
+    let pdf = c.manifest.entry(r"Users\me\Downloads\论文终稿.pdf").unwrap().logical_bytes;
+    assert_eq!(used_before - used(), 2 * pdf, "used bytes drop by what left the fake drive");
     assert!(!c.root.join(r"Users/me/Downloads/论文终稿.pdf").exists());
     assert!(c.root.join(r"Users/me/Documents/论文/论文终稿.pdf").exists());
 }

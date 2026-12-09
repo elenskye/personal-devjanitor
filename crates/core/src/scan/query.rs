@@ -76,9 +76,9 @@ const CL_ASK: usize = 1;
 const CL_NONE: usize = 2;
 const CL_LOCK: usize = 3;
 
-/// Which `cleans` slot a node's own bytes go to: lock wins, then auto / ask; private is none.
+/// Which `cleans` slot a node's own bytes go to: lock and privacy folders first, then auto / ask, else none.
 fn clean_slot(labels: &Labels, id: NodeId) -> usize {
-    if labels.lock(id) {
+    if labels.lock(id) || labels.private(id) {
         CL_LOCK
     } else {
         match labels.clean(id) {

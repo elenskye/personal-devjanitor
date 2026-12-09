@@ -15,6 +15,7 @@ export const GROUP: Record<CleanGroup, { label: string; name: string }> = {
   dl: { label: 'DOWNLOADS', name: '下载缓存' },
   app: { label: 'APP CACHE', name: 'App 缓存' },
   sys: { label: 'SYSTEM', name: '系统' },
+  agent: { label: 'AGENT', name: 'Agent 加的' },
 };
 
 export function Check({ state }: { state: Tri }) {

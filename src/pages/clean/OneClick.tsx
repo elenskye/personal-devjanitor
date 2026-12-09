@@ -79,7 +79,7 @@ function Group({ store, driveId, g, items, picks, idleDays, done }: { store: Cle
     </section>
   );
 }
-const GROUPLABEL: Record<CleanGroup, string> = { proj: '项目依赖和构建产物', dl: '下载缓存', app: 'App 缓存', sys: '系统' };
+const GROUPLABEL: Record<CleanGroup, string> = { proj: '项目依赖和构建产物', dl: '下载缓存', app: 'App 缓存', sys: '系统', agent: 'Agent 加的' };
 
 export function OneClick({ store, drive, idleDays }: { store: CleanStore; drive: Drive; idleDays: number }) {
   const d = drive.id;

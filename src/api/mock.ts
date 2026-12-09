@@ -14,7 +14,7 @@ export const MOCK_DRIVES: readonly Drive[] = [
 export const MOCK_SETTINGS_KEY = 'dj.mock.settings';
 /** The Rust defaults, plus the design's three privacy folders (R1-Set) so the closed blocks show on the fake drives. */
 export const MOCK_DEFAULTS: Settings = {
-  theme: 'system', idleDays: 30, bigMinBytes: 500 * 1024 ** 2, bigOldDays: 90, skipRules: [],
+  theme: 'system', agentModel: 'deepseek-flash', idleDays: 30, bigMinBytes: 500 * 1024 ** 2, bigOldDays: 90, skipRules: [],
   privacy: ['C:\\Users\\me\\Documents\\私人', 'C:\\Users\\me\\Pictures\\家里', 'D:\\报税'],
 };
 
@@ -92,5 +92,7 @@ export const mockApi: Api = {
   clean,
   list,
   env,
+  // Phase 7: the scripted mock Agent replaces this stub
+  agent: new Proxy({} as Api['agent'], { get: () => () => Promise.reject(new Error('agent: no mock yet')) }),
   win: { minimize: noop, toggleMaximize: noop, close: noop, isMaximized: async () => false, onResized: async () => () => {} },
 };

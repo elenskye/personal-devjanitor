@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
+  AgentCard, AgentRule, AgentSkill, AgentState, AgentTurn,
   Api, AppInfo, CleanItem, CleanProgress, CleanReport, CleanRule, Drive, DupeProgress, DupeResult, EnvReport, ListApi, ListResult, MapData, NodeInfo, Page,
   RecycleManyResult, RecycleResult, Row, ScanEvent, ScanFailure, ScanProgress, ScanSummary, SearchResult, Settings, StoredScan, SystemItem, TypeRow,
 } from './types';
@@ -72,6 +73,28 @@ export const tauriApi: Api = {
     onDupes,
   },
   env: { report: () => invoke<EnvReport>('env_report') },
+  agent: {
+    state: () => invoke<AgentState>('agent_state'),
+    ask: (text, context) => invoke<AgentTurn>('agent_ask', { text, context }),
+    stop: () => invoke<void>('agent_stop'),
+    retry: (turnId) => invoke<AgentTurn>('agent_retry', { turnId }),
+    fresh: () => invoke<AgentState>('agent_new'),
+    card: (cardId, action) => invoke<AgentCard>('agent_card', { cardId, action }),
+    keySet: (key) => invoke<void>('agent_key_set', { key }),
+    keyClear: () => invoke<void>('agent_key_clear'),
+    skillGet: () => invoke<AgentSkill>('agent_skill_get'),
+    skillSet: (text) => invoke<AgentSkill>('agent_skill_set', { text }),
+    rules: () => invoke<AgentRule[]>('agent_rules'),
+    ruleRemove: (id) => invoke<AgentRule[]>('agent_rule_remove', { id }),
+    openBin: () => invoke<void>('open_bin'),
+    onEvent: async (cb) => {
+      const offs = await Promise.all([
+        listen<AgentTurn>('agent://turn', (e) => cb({ kind: 'turn', data: e.payload })),
+        listen<AgentCard>('agent://card', (e) => cb({ kind: 'card', data: e.payload })),
+      ]);
+      return () => offs.forEach((off) => off());
+    },
+  },
   win: {
     minimize: () => win().minimize(),
     toggleMaximize: () => win().toggleMaximize(),

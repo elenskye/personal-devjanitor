@@ -1,5 +1,5 @@
 // The command contract, shared with the Rust side (src-tauri commands, snake_case; JSON camelCase). Keep verbatim.
-// Phase 2: app / settings / drives / window. Phase 4: scan, map, tree, search, types, row actions. Phase 5: clean, lists, settings. Phase 6: env.
+// Phase 2: app / settings / drives / window. Phase 4: scan, map, tree, search, types, row actions. Phase 5: clean, lists, settings. Phase 6: env. Phase 7: agent.
 export type Mode = 'real' | 'sandbox' | 'mock';
 export interface AppInfo { version: string; mode: Mode; dataDir: string }
 export type ThemePref = 'system' | 'dark' | 'light';
@@ -15,6 +15,9 @@ export interface Settings {
   skipRules: string[];
   /** Privacy folders, full paths (`D:\Diary`): never looked into, never cleaned or listed, names never sent to the model. */
   privacy: string[];
+  // Phase 7 (AGENT)
+  /** DeepSeek model: 'deepseek-flash' (default) | 'deepseek-v4-pro'. The Key is never here (agent_key_*). */
+  agentModel: string;
 }
 export interface Drive {
   id: string;            // stable id, e.g. "C:"
@@ -42,7 +45,9 @@ export type ErrorCode =
   | 'cancelled'    // the scan was stopped (scan://error), or the owner cancelled Windows' "delete permanently?" (item_recycle)
   | 'protected'    // item_recycle on a protected place
   | 'gone'         // the item is no longer on disk (item_show / item_recycle); the tree drops it
-  | 'unsupported'; // not available here (e.g. real-mode actions off Windows)
+  | 'unsupported'  // not available here (e.g. real-mode actions off Windows)
+  | 'noKey'        // agent_ask without a DeepSeek Key
+  | 'busy';        // agent_ask while a turn runs, or a card action while that card runs
 
 export type Source = 'mft' | 'walk';
 
@@ -202,8 +207,9 @@ export interface RecycleResult { removedBytes: number; summary: ScanSummary }
 
 // ---------------------------------------------------------------- Phase 5: clean
 
-export type CleanGroup = 'proj' | 'dl' | 'app' | 'sys';
-export const CLEAN_GROUPS: readonly CleanGroup[] = ['proj', 'dl', 'app', 'sys'];
+/** 'agent': rules the Agent added (RULE cards), one group of their own. */
+export type CleanGroup = 'proj' | 'dl' | 'app' | 'sys' | 'agent';
+export const CLEAN_GROUPS: readonly CleanGroup[] = ['proj', 'dl', 'app', 'sys', 'agent'];
 
 /** One rule of the one-click list (the settings page lists them to switch off). */
 export interface CleanRule {
@@ -363,6 +369,185 @@ export interface EnvApi {
   report(): Promise<EnvReport>;
 }
 
+// ---------------------------------------------------------------- Phase 7: agent
+
+/** What a question is about: the chip in the prompt (the page's selection), sent to the model with the question. */
+export interface AgentContext {
+  /** The chip: 'NODE 18' · '.WDM' · 'DOWNLOADS'. */
+  label: string;
+  path: string | null;
+  driveId: string | null;
+  nodeId: number | null;
+}
+
+/** A read-only tool call, shown as a step: 看了扫描结果 / 看了 Downloads / 按名字找 … / 跑了 docker system df. */
+export interface AgentStep {
+  id: string;
+  kind: 'scan' | 'folder' | 'find' | 'env' | 'clean' | 'command';
+  /** 'look at the scan' etc. in the page's words: '看了 Downloads'. Paths / commands in `code`. */
+  title: string;
+  code: string | null;
+  /** One line of what it found: '安装包和压缩包 26.8 GB，最大的是 …'. */
+  detail: string;
+  state: 'running' | 'ok' | 'failed';
+  ms: number;
+}
+
+/** The Agent's tally (its `tally` tool): the big number and what it is made of. */
+export interface AgentTally {
+  /** Freed for real once done (one-click cleaning, commands, …). */
+  direct: number;
+  /** Goes to the Recycle Bin: freed only after emptying it (shown apart, with the reminder). */
+  bin: number;
+  parts: { label: string; bytes: number; how: 'clean' | 'card' | 'bin' | 'command' | 'note'; note: string | null }[];
+}
+
+export type AgentErrorCode = 'network' | 'auth' | 'balance' | 'rate' | 'server' | 'bad' | 'rounds' | 'noKey';
+/** A failed DeepSeek call: 401 auth · 402 balance · 429 rate (retryAfterSec) · 5xx server · 400 bad · network · rounds (12 tool rounds used up). */
+export interface AgentError { code: AgentErrorCode; status: number | null; message: string; detail: string | null; retryAfterSec: number | null }
+
+/** One question and the Agent's answer. A card's result goes back to the model as a turn with `ask: null`, `fromCard` set. */
+export interface AgentTurn {
+  id: string;
+  ask: string | null;
+  context: AgentContext | null;
+  fromCard: string | null;
+  /** Unix ms when asked. */
+  at: number;
+  steps: AgentStep[];
+  /** The reply, Markdown (paragraphs, lists, **bold**, `code`), streamed. */
+  answer: string;
+  tally: AgentTally | null;
+  cardIds: string[];
+  state: 'running' | 'done' | 'failed' | 'stopped';
+  error: AgentError | null;
+  tookMs: number;
+}
+
+export type AgentCardKind = 'trash' | 'command' | 'rule' | 'ask';
+/** waiting: yours to click · confirm: protected items checked, asking once more · running · done · partial (some items failed) · failed · skipped (SKIP / LATER). */
+export type AgentCardState = 'waiting' | 'confirm' | 'running' | 'done' | 'partial' | 'failed' | 'skipped';
+interface CardBase { id: string; turnId: string; state: AgentCardState; at: number }
+
+export interface TrashItem {
+  id: string;
+  path: string;
+  driveId: string | null;
+  nodeId: number | null;
+  bytes: number;
+  /** Why it can go: '系统镜像 · 2026-05-08 下的'. */
+  why: string;
+  /** Protected: what it is ('安装程序修复、卸载时要用'); unchecked by default, a second click to move it. */
+  protectedWhy: string | null;
+  checked: boolean;
+  state: 'waiting' | 'moving' | 'done' | 'failed' | 'skipped';
+  /** moving: '正在移 · 29,827 个文件'; failed: 'cache.db 正被 python.exe 用着'. */
+  detail: string | null;
+}
+export interface TrashCard extends CardBase { kind: 'trash'; items: TrashItem[] }
+
+export interface CommandCard extends CardBase {
+  kind: 'command';
+  /** One PowerShell command line. */
+  command: string;
+  /** What it does / deletes: '删停掉的容器、没在用的镜像、卷和构建缓存。'. */
+  what: string;
+  /** '12.3 GB · 在 Docker 的虚拟磁盘里'; null = not about space. */
+  frees: string | null;
+  /** '不能，卷里的数据回不来'; null = nothing to undo. */
+  undo: string | null;
+  risk: 'low' | 'medium' | 'high';
+  /** Needs an administrator: only COPY (paste into an admin PowerShell), never run by the app. */
+  admin: boolean;
+  exitCode: number | null;
+  /** The output's last part (≤ 8 KiB), streamed while running. */
+  output: string;
+  startedAt: number | null;
+  tookMs: number | null;
+}
+
+export interface RuleCard extends CardBase {
+  kind: 'rule';
+  /** 'Turborepo 的缓存'. */
+  name: string;
+  /** Where, a pattern under the user folder: 'Projects\*\.turbo' (`*` = one folder). */
+  pattern: string;
+  /** How it comes back: '下次 turbo build 自己生成'. */
+  rebuild: string;
+  defaultOn: boolean;
+  /** What it matches in the latest scans now. */
+  matches: number;
+  bytes: number;
+  /** done: the added rule's id (UNDO removes it). */
+  ruleId: string | null;
+}
+
+export interface AskCard extends CardBase {
+  kind: 'ask';
+  question: string;
+  detail: string | null;
+  options: { id: string; label: string; hint: string | null; isDefault: boolean }[];
+  /** done: the option picked. */
+  answer: string | null;
+}
+
+export type AgentCard = TrashCard | CommandCard | RuleCard | AskCard;
+
+/** A rule the Agent added (RULE card ADD), listed in SET and as the 'agent' group of one-click cleaning. */
+export interface AgentRule { id: string; name: string; pattern: string; rebuild: string; defaultOn: boolean; addedAt: number }
+
+/** The instructions sent to the model. `fixed`: the parts always sent after it that editing can't change. */
+export interface AgentSkill { text: string; isDefault: boolean; defaultText: string; fixed: string[] }
+
+/** The one conversation (NEW starts another; the old one is gone). */
+export interface AgentState {
+  keySet: boolean;
+  model: string;
+  turns: AgentTurn[];
+  cards: AgentCard[];
+  /** A turn is running. */
+  busy: boolean;
+}
+
+export type CardAction =
+  | { act: 'approve'; items?: string[] }   // TRASH: the checked item ids (protected ones → state 'confirm' first) · COMMAND: run · RULE: add · ASK: needs option
+  | { act: 'confirm' }                     // TRASH in 'confirm': move the protected ones too
+  | { act: 'back' }                        // TRASH in 'confirm': back to 'waiting'
+  | { act: 'answer'; option: string }      // ASK
+  | { act: 'skip' }                        // SKIP / LATER
+  | { act: 'retry' }                       // TRASH partial / COMMAND failed
+  | { act: 'stop' }                        // COMMAND running
+  | { act: 'undo' };                       // RULE done
+
+// agent_state() -> AgentState
+// agent_ask(text, context | null) -> AgentTurn                 // errors noKey / busy; then agent://turn events
+// agent_stop() -> void                                         // the running turn ends 'stopped'
+// agent_retry(turnId) -> AgentTurn                             // a failed / stopped turn again (same ask)
+// agent_new() -> AgentState                                    // a fresh conversation; waiting cards are dropped
+// agent_card(cardId, action: CardAction) -> AgentCard          // then agent://card events; a finished card's result goes to the model (a turn with fromCard)
+// agent_key_set(key) -> void · agent_key_clear() -> void        // Windows Credential Manager; never in app.db, logs or events
+// agent_skill_get() -> AgentSkill · agent_skill_set(text | null) -> AgentSkill   // null = back to the default
+// agent_rules() -> AgentRule[] · agent_rule_remove(id) -> AgentRule[]
+// open_bin() -> void                                           // the Recycle Bin in Explorer (TRASH done → BIN)
+// events: agent://turn AgentTurn (whole turn, throttled) · agent://card AgentCard
+
+export interface AgentApi {
+  state(): Promise<AgentState>;
+  ask(text: string, context: AgentContext | null): Promise<AgentTurn>;
+  stop(): Promise<void>;
+  retry(turnId: string): Promise<AgentTurn>;
+  fresh(): Promise<AgentState>;
+  card(cardId: string, action: CardAction): Promise<AgentCard>;
+  keySet(key: string): Promise<void>;
+  keyClear(): Promise<void>;
+  skillGet(): Promise<AgentSkill>;
+  skillSet(text: string | null): Promise<AgentSkill>;
+  rules(): Promise<AgentRule[]>;
+  ruleRemove(id: string): Promise<AgentRule[]>;
+  openBin(): Promise<void>;
+  onEvent(cb: (e: { kind: 'turn'; data: AgentTurn } | { kind: 'card'; data: AgentCard }) => void): Promise<() => void>;
+}
+
 /** The window the app draws itself in (no system title bar). No-ops in mock. */
 export interface WindowApi {
   minimize(): Promise<void>;
@@ -424,5 +609,6 @@ export interface Api {
   clean: CleanApi;
   list: ListApi;
   env: EnvApi;
+  agent: AgentApi;
   win: WindowApi;
 }

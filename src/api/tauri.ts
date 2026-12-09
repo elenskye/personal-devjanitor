@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
-  Api, AppInfo, CleanItem, CleanProgress, CleanReport, CleanRule, Drive, DupeProgress, DupeResult, ListApi, ListResult, MapData, NodeInfo, Page,
+  Api, AppInfo, CleanItem, CleanProgress, CleanReport, CleanRule, Drive, DupeProgress, DupeResult, EnvReport, ListApi, ListResult, MapData, NodeInfo, Page,
   RecycleManyResult, RecycleResult, Row, ScanEvent, ScanFailure, ScanProgress, ScanSummary, SearchResult, Settings, StoredScan, SystemItem, TypeRow,
 } from './types';
 
@@ -71,6 +71,7 @@ export const tauriApi: Api = {
     dupesResult: () => invoke<DupeResult | null>('dupes_result'),
     onDupes,
   },
+  env: { report: () => invoke<EnvReport>('env_report') },
   win: {
     minimize: () => win().minimize(),
     toggleMaximize: () => win().toggleMaximize(),

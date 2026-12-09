@@ -39,10 +39,15 @@ describe('App (mock)', () => {
 
   it('pages not built yet say which phase builds them', async () => {
     render(<App />);
-    for (const [key, label, phase] of [['3', 'ENV', 6], ['4', 'AGENT', 7]] as const) {
-      act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true })); });
-      expect(screen.getByRole('region', { name: label }).textContent).toContain(`Phase ${phase}`);
-    }
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '4', ctrlKey: true })); });
+    expect(screen.getByRole('region', { name: 'AGENT' }).textContent).toContain('Phase 7');
+  });
+
+  it('ENV opens on its own page (modules from the mock report)', async () => {
+    render(<App />);
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '3', ctrlKey: true })); });
+    expect(await screen.findByRole('region', { name: 'LANG' })).toBeTruthy();
+    expect(screen.getByRole('tabpanel').textContent).not.toContain('Phase');
   });
 
   it('CLEAN before any scan points back to DISK', async () => {

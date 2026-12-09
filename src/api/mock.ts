@@ -1,6 +1,6 @@
 // Browser-only backend (?mock, or any page outside Tauri): no Rust. Drives are the design's invented ones;
 // settings live in localStorage so a reload keeps them.
-import type { Api, AppInfo, CleanApi, Drive, ItemApi, ListApi, ScanApi, Settings } from './types';
+import type { Api, AppInfo, CleanApi, Drive, EnvApi, ItemApi, ListApi, ScanApi, Settings } from './types';
 
 const GiB = 1024 ** 3;
 const gib = (n: number) => Math.round(n * GiB);
@@ -70,6 +70,14 @@ const list: ListApi = {
   onDupes: (cb) => be().then((b) => b.clean.onDupes(cb)),
 };
 
+const env: EnvApi = {
+  report: async () => {
+    const [b, m] = await Promise.all([be(), import('./mock/env')]);
+    const scanned = new Set((await b.list()).map((x) => x.driveId));
+    return m.mockEnvReport({ scanned, tree: (id) => b.tree(id) });
+  },
+};
+
 export const mockApi: Api = {
   appInfo: async (): Promise<AppInfo> => ({ version: __APP_VERSION__, mode: 'mock', dataDir: 'C:\\Users\\me\\AppData\\Local\\DevJanitor' }),
   settingsGet: async () => load(),
@@ -83,5 +91,6 @@ export const mockApi: Api = {
   item,
   clean,
   list,
+  env,
   win: { minimize: noop, toggleMaximize: noop, close: noop, isMaximized: async () => false, onResized: async () => () => {} },
 };

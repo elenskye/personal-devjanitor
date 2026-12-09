@@ -1,7 +1,8 @@
 // Screenshots of the built app in ?mock, every page × dark/light, to compare with design/.shots/.
 //   pnpm build && pnpm shot [page …] [--size 1440x900] [--out .shots/app] [--states done,drill]
 // DISK is shot once per mock state (src/api/mock/backend.ts: first scan done error slow drill search disk-clean) → disk-<state>-<theme>.png;
-// CLEAN once per view (one done dupes big packs sys: R1-Clean, -Done, -Lists) → clean-<view>-<theme>.png.
+// CLEAN once per view (one done dupes big packs sys: R1-Clean, -Done, -Lists) → clean-<view>-<theme>.png;
+// ENV once per view (done more none: R1-Env, -More, -None) → env-<view>-<theme>.png.
 // Serves dist/ itself (builds nothing), drives the globally installed Playwright (Chromium, deviceScaleFactor 1).
 // The theme comes from the emulated system colour scheme (settings.theme is 'system' in a fresh mock).
 // Fails (exit 1) on console errors, page errors or failed requests.
@@ -33,6 +34,12 @@ const CLEAN = {
   packs: { state: 'done', hash: 'clean/packs', ready: '.dj-cl-frow' },
   sys: { state: 'done', hash: 'clean/sys', ready: '.dj-cl-srow' },
 };
+/** ENV's views: done = R1-Env (Node 18 selected), more = R1-Env-More (scrolled, Ollama's models selected), none = R1-Env-None (C: not scanned). */
+const ENV = {
+  done: { url: '?mock&sel=v18.20.8#/env', ready: '.dj-env-v.is-on' },
+  more: { url: '?mock&sel=.ollama%5Cmodels#/env', ready: '.dj-env-c.is-on', scroll: 420 },
+  none: { url: '?mock&state=first#/env', ready: '.dj-env-hint' },
+};
 const SET_READY = '.dj-set-names';
 
 const args = process.argv.slice(2);
@@ -51,11 +58,12 @@ const browser = await chromium.launch();
 let failed = 0;
 const shots = pages.flatMap((p) => p === 'disk' ? states.map((s) => ({ p, s, name: `disk-${s}`, url: `?mock&state=${s}#/disk`, ready: READY[s], drawn: DRAWN.has(s) }))
   : p === 'clean' ? Object.entries(CLEAN).map(([v, c]) => ({ p, s: v, name: `clean-${v}`, url: `?mock&state=${c.state}#/${c.hash}`, ready: c.ready, drawn: false }))
+  : p === 'env' ? Object.entries(ENV).map(([v, c]) => ({ p, s: v, name: `env-${v}`, url: c.url, ready: c.ready, drawn: false, scroll: c.scroll }))
   : [{ p, s: null, name: p, url: `?mock${p === 'set' ? '&state=done' : ''}#/${p}`, ready: p === 'set' ? SET_READY : null, drawn: false }]);
 try {
   for (const theme of THEMES) {
     const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1, colorScheme: theme, reducedMotion: 'reduce' });
-    for (const { p, name, url, ready, drawn } of shots) {
+    for (const { p, name, url, ready, drawn, scroll } of shots) {
       const page = await ctx.newPage();
       const errors = [];
       page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
@@ -65,6 +73,7 @@ try {
       await page.waitForSelector(`.dj[data-theme="${theme}"] [role="tab"][aria-selected="true"]#dj-tab-${p}`);
       if (ready) await page.waitForSelector(ready, { timeout: 20_000 });
       if (drawn) await page.waitForFunction(() => performance.getEntriesByName('dj-map-draw').length > 0, null, { timeout: 20_000 });
+      if (scroll) await page.evaluate((y) => { document.querySelector('.dj-env-scroll').scrollTop = y; }, scroll);
       await page.evaluate(() => document.fonts.ready);
       await page.waitForTimeout(150);
       const file = join(OUT, `${name}-${theme}${W === 1440 && H === 900 ? '' : `-${W}x${H}`}.png`);

@@ -632,8 +632,14 @@ fn command(c: &Ctx, a: &Value) -> Result<(String, Value), String> {
     } else {
         out.clone()
     };
-    let first = out.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("没有输出");
-    let detail = if code == 0 {
+    let lines: Vec<&str> = out.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let first = lines.first().copied().unwrap_or("没有输出");
+    let reclaim = super::mock::docker_reclaimable(&out);
+    let detail = if code == 0 && checked.words.join(" ").eq_ignore_ascii_case("docker system df") && reclaim > 0 {
+        format!("镜像、容器、卷和构建缓存里约 {} 能回收", size(reclaim))
+    } else if code == 0 && lines.len() > 1 {
+        format!("{} 行 · {}", lines.len(), first.chars().take(90).collect::<String>())
+    } else if code == 0 {
         first.chars().take(100).collect()
     } else {
         format!("退出码 {code} · {}", first.chars().take(80).collect::<String>())

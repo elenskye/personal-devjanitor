@@ -155,7 +155,13 @@ impl World for DevWorld {
     }
 
     fn env_report(&self) -> Option<EnvReport> {
-        None
+        let scans = self.scans.lock().unwrap_or_else(PoisonError::into_inner);
+        let drives: Vec<crate::env::DriveTree> = scans
+            .iter()
+            .map(|s| crate::env::DriveTree { drive_id: &s.id, letter: s.letter, tree: &s.tree, labels: &s.labels })
+            .collect();
+        let sys = crate::env::Sys::for_mode(Mode::Sandbox, &self.paths);
+        Some(crate::env::report(&sys, &drives, &self.env, &self.settings()))
     }
 
     fn rules_changed(&self, rules: &[AgentClean]) {

@@ -58,7 +58,7 @@
 
 - `app.db`（SQLite）：设置、Agent 的对话和卡片、Agent 加的清理规则。只有 Rust 读写；改结构只加升级脚本，已有的不改。
 - DeepSeek 的 Key：Windows 凭据管理器。
-- 数据目录：`%LOCALAPPDATA%` 下 App 自己的文件夹。
+- 数据目录：`%LOCALAPPDATA%\com.elenskye.devjanitor`（和 App 的 identifier、WebView2 的数据同一个文件夹，卸载时勾「删除应用数据」就全删）。程序装在 `%LOCALAPPDATA%\DevJanitor`；两处都算受保护的地方。
 
 ## 运行方式
 
@@ -95,7 +95,7 @@
 |---|---|
 | 云端会话（Linux） | Rust 的单元测试（MFT 解析用编出来的 NTFS 镜像、规则、卡片、只读命令、Agent 用模拟模型）；界面在浏览器里 `?mock`，无头浏览器截图对设计 |
 | GitHub Actions（Windows 机器，有管理员权限） | 每次推送：编译、全部测试、出安装包；真读那台机器 C 盘的 MFT，和普通遍历、卷的已用空间对；在临时目录里真删、真进回收站 |
-| 站主的 Windows 电脑 | v1.0.0 收尾时用本地的 Agent 验收：真 C 盘的速度和准确性、UAC、界面手感、真 DeepSeek |
+| 站主的 Windows 电脑 | v1.0.0 收尾时用本地的 Agent 照 `testing.md` 验收：真 C 盘的速度和准确性、UAC、界面手感、真 DeepSeek、出正式版 |
 
 云端会话里：Tauri 那个 crate 要先装 GTK / WebKit 的开发库（`libwebkit2gtk-4.1-dev`、`libgtk-3-dev`）才编得过；只在 Windows 上编的代码用 `x86_64-pc-windows-gnu` 目标（装 `gcc-mingw-w64-x86-64`）跑 `cargo clippy -p devjanitor-core` 先查一遍。Rust 的格式照根目录的 `rustfmt.toml`（一行 120）。
 
@@ -103,6 +103,9 @@
 
 ## 正式版
 
-- 打 tag `vX.Y.Z` → GitHub Actions 编出安装包 → 发到 GitHub Release，同时放出更新清单。
-- App 启动时查 Release，有新版本提示后自己更新（Tauri 的 updater）。更新包要签名：公钥在仓库里，私钥放 GitHub Secrets（站主放，见 `HANDOFF.md`）。
-- `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json` 三处版本号一起改。
+- **打 tag `vX.Y.Z`**（带说明的 tag，说明就是更新说明）→ `.github/workflows/release.yml`：先 `scripts/ci/release-check.mjs` 查 tag、三处版本号、公钥、Secrets 里的私钥，再测、编、用私钥签安装包，生成 `latest.json`（`scripts/ci/latest-json.mjs`），发 GitHub Release（安装包、`.sig`、`latest.json`）。
+- **App 里的更新**（`src-tauri/src/update.rs`，Tauri 的 updater 插件）：真的那种启动几秒后查 `releases/latest/download/latest.json`；有新版本就在后台下好、用公钥验过，顶栏出 UPDATE 标，设置 ABOUT 里 INSTALL / LATER。INSTALL 跑安装包（`/P /UPDATE /R`：只有进度条、装完自己重开），App 先像关窗口一样收尾再退出；扫描、清理、Agent 在跑时不让装。LATER 只到这次关 App 为止。沙盒不查；公钥是空的版本也不查（ABOUT 写「这一版没配自动更新」）。
+- **签名密钥**：不设密码。公钥在 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，私钥在 GitHub Secrets 的 `TAURI_SIGNING_PRIVATE_KEY`（站主放，步骤见 `testing.md`「正式版和自动更新」）。私钥丢了，装着的版本就不认新版，只能手动重装一次。
+- **Actions 里验更新**（每次推送，`scripts/ci/update-test.mjs`）：这一次运行现生成一对一次性的密钥，正常的安装包用它签；再编一个「旧版」0.9.9（信这把公钥、去 `http://127.0.0.1:8765` 查更新），装上、开起来，经 WebView2 的远程调试等顶栏出 UPDATE、点它、点 INSTALL，然后看旧的退出、注册表里的版本变成新的、新的自己开起来。App 里没有为测试留的后门，走的就是站主点的那条路。
+- 安装包和更新都装到当前用户（`%LOCALAPPDATA%\DevJanitor`），不要管理员；数据在 `%LOCALAPPDATA%\com.elenskye.devjanitor`（见「数据」）。
+- `package.json`、`Cargo.toml` 的 `[workspace.package]`、`src-tauri/tauri.conf.json` 三处版本号一起改。

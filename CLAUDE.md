@@ -45,3 +45,4 @@ DevJanitor（仓库 personal-devjanitor）：只给我一个人用的 Windows �
 | `docs/roadmap.md` | Phase 计划、以后做什么、做完的版本 |
 | `docs/requirements.md` | 功能做什么、我的决定 |
 | `docs/architecture.md` | 做法和为什么、怎么验证、正式版怎么出 |
+| `docs/testing.md` | Windows 本机验收清单、出正式版的步骤 |

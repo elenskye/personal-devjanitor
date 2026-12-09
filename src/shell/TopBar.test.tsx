@@ -10,6 +10,30 @@ const setup = (page: 'disk' | 'set' = 'disk') => {
   return { go, pickDrive };
 };
 
+describe('TopBar update mark', () => {
+  const ready = { state: 'ready', version: '1.0.1', notes: '', date: null, checkedAt: 1 } as const;
+  const mark = (update: Parameters<typeof TopBar>[0]['update']) => {
+    const go = vi.fn();
+    const { container, unmount } = render(<TopBar page="disk" go={go} drives={[]} drive={null} pickDrive={() => {}} rightRef={() => {}} update={update} />);
+    const el = container.querySelector('[data-update="mark"]');
+    return { go, el, unmount };
+  };
+  it('shows only for ready and not dismissed, and opens SET', () => {
+    const a = mark({ status: ready, dismissed: false });
+    expect(a.el?.textContent).toContain('UPDATE');
+    expect(a.el?.textContent).toContain('1.0.1');
+    expect(a.el?.hasAttribute('data-tauri-drag-region')).toBe(false);
+    fireEvent.click(a.el!);
+    expect(a.go).toHaveBeenCalledWith('set');
+    a.unmount();
+    for (const u of [{ status: ready, dismissed: true }, { status: { state: 'latest', checkedAt: 1 } as const, dismissed: false }, { status: { state: 'downloading', version: '1.0.1', got: 1, total: 2, checkedAt: 1 } as const, dismissed: false }, null]) {
+      const b = mark(u);
+      expect(b.el).toBeNull();
+      b.unmount();
+    }
+  });
+});
+
 describe('TopBar', () => {
   it('renders a chip per drive; the selected one shows its free space', () => {
     const { pickDrive } = setup();

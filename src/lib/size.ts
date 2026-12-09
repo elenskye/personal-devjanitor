@@ -49,6 +49,14 @@ export function formatTook(ms: number): string {
   return h ? `${h}:${p(m)}:${p(r)}` : `${p(m)}:${p(r)}`;
 }
 
+/** When something last happened, for a status line: "今天 09:12" today, else "2026-12-08 09:12". "–" when unknown. Local time. */
+export function formatWhen(ms: number, now = Date.now()): string {
+  if (!(ms > 0)) return '–';
+  const d = new Date(ms);
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return d.toDateString() === new Date(now).toDateString() ? `今天 ${hm}` : `${formatDate(ms)} ${hm}`;
+}
+
 /** Modified stamp for the wide tree: "2026-05-08"; "–" when unknown. Local date. */
 export function formatDate(ms: number): string {
   if (!(ms > 0)) return '–';

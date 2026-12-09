@@ -76,3 +76,9 @@
 .dj-sk-fix li:first-child{border-top:0}
 .dj-sk-fix li .pk-i{color:var(--color-text-3)}
 .dj-sk-fixhint{margin:10px 0 0;color:var(--color-text-3)}
+/* ABOUT update line (Phase 8) */
+.dj-set-upd{margin-top:12px}
+.dj-set-meter{flex:none}
+.dj-set-meter i{height:10px}
+.dj-set-notes{margin:10px 0 0;max-height:96px;overflow:auto;white-space:pre-wrap;padding:8px 10px;background:var(--color-panel-2);color:var(--color-text-2);font-family:var(--font-body)}
+.dj-set-meter i.is-on{background:var(--color-cyan-block);box-shadow:var(--shadow-glow-block)}

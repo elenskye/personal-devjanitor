@@ -6,7 +6,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   AgentCard, AgentRule, AgentSkill, AgentState, AgentTurn,
   Api, AppInfo, CleanItem, CleanProgress, CleanReport, CleanRule, Drive, DupeProgress, DupeResult, EnvReport, ListApi, ListResult, MapData, NodeInfo, Page,
-  RecycleManyResult, RecycleResult, Row, ScanEvent, ScanFailure, ScanProgress, ScanSummary, SearchResult, Settings, StoredScan, SystemItem, TypeRow,
+  RecycleManyResult, RecycleResult, Row, ScanEvent, ScanFailure, ScanProgress, ScanSummary, SearchResult, Settings, StoredScan, SystemItem, TypeRow, UpdateInfo,
 } from './types';
 
 // Window calls need capabilities on the Rust side: core:window:allow-minimize, -toggle-maximize, -close, -is-maximized,
@@ -94,6 +94,13 @@ export const tauriApi: Api = {
       ]);
       return () => offs.forEach((off) => off());
     },
+  },
+  update: {
+    status: () => invoke<UpdateInfo>('update_status'),
+    check: () => invoke<UpdateInfo>('update_check'),
+    install: () => invoke<void>('update_install'),
+    later: () => invoke<UpdateInfo>('update_later'),
+    onStatus: async (cb) => listen<UpdateInfo>('update://status', (e) => cb(e.payload)),
   },
   win: {
     minimize: () => win().minimize(),

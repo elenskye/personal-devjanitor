@@ -1,7 +1,8 @@
 // SET (design/src/r1/set.mjs): LOOK (theme), CLEAN (one-click rules, idle days, big files), PRIVACY (folders), ABOUT
-// (version, mode), AGENT (Key, model, SKILL → the editor view; the rules the Agent added). ABOUT's update check (CHECK, 已是最新) with the updater in Phase 8.
+// (version, mode), AGENT (Key, model, SKILL → the editor view; the rules the Agent added). ABOUT also carries the self-update (set/About.tsx: CHECK, INSTALL, LATER).
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { AgentSkill, Api, AppInfo, Mode, Settings, ThemePref } from '../api/types';
+import type { AgentSkill, Api, AppInfo, Settings, ThemePref, UpdateInfo } from '../api/types';
+import { About } from './set/About';
 import type { AgentStore } from './agent/store';
 import { AgentRules, AgentSettings } from './set/AgentSettings';
 import { SkillEditor } from './set/SkillEditor';
@@ -43,24 +44,9 @@ function Look({ pref, setPref }: { pref: ThemePref; setPref: (p: ThemePref) => v
   );
 }
 
-const MODE: Record<Mode, { label: string; hint?: string }> = {
-  real: { label: 'Windows x64' },
-  sandbox: { label: 'SANDBOX', hint: '沙盒：扫的、删的都在假 C 盘里' },
-  mock: { label: 'MOCK', hint: '浏览器预览：没有 Rust，盘是编的' },
-};
-
-function About({ info }: { info: AppInfo | null }) {
-  const m = info ? MODE[info.mode] : null;
-  return (
-    <section className="pk-mod" aria-label="关于">
-      <p className="pk-mod-head"><span className="pk-mod-label">ABOUT</span></p>
-      <div className="dj-set-ver"><b>{info?.version ?? ''}</b><span className="dj-code">{m?.label ?? ''}</span></div>
-      {m?.hint && <p className="dj-set-hint t-small" style={{ marginTop: 10 }}><i className="pk-i pk-i--shield pk-i--12" />{m.hint}</p>}
-    </section>
-  );
-}
-
 export interface SetPageProps {
+  /** The self-update state (App subscribes to update://status). */
+  update?: UpdateInfo | null;
   pref: ThemePref;
   setPref: (p: ThemePref) => void;
   info: AppInfo | null;
@@ -70,7 +56,7 @@ export interface SetPageProps {
   agent: AgentStore;
 }
 
-export function SetPage({ pref, setPref, info, settings, save, api, agent }: SetPageProps) {
+export function SetPage({ pref, setPref, info, settings, save, api, agent, update = null }: SetPageProps) {
   const [skill, setSkill] = useState<AgentSkill | null>(null);
   const [editing, setEditing] = useState(false);
   useEffect(() => {
@@ -88,7 +74,7 @@ export function SetPage({ pref, setPref, info, settings, save, api, agent }: Set
     <div className="dj-set">
       <div className="dj-set-col"><AgentSettings agent={agent} settings={settings} save={save} skill={skill} editSkill={() => setEditing(true)} /><Look pref={pref} setPref={setPref} /></div>
       <div className="dj-set-col"><CleanSettings api={api} settings={settings} save={save} /></div>
-      <div className="dj-set-col"><Privacy api={api} settings={settings} save={save} inline={info?.mode === 'mock'} /><AgentRules agent={agent} /><About info={info} /></div>
+      <div className="dj-set-col"><Privacy api={api} settings={settings} save={save} inline={info?.mode === 'mock'} /><AgentRules agent={agent} /><About info={info} api={api} update={update} /></div>
     </div>
   );
 }

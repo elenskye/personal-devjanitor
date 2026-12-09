@@ -136,7 +136,9 @@ try {
   await sleep(3000);
   ps(`Get-Process | Where-Object { $_.Path -eq '${exe}' } | Stop-Process -Force`);
   await until('the installer-started app to exit', 30_000, () => !running(exe));
-  await sleep(2000); // WebView2's own processes follow their host
+  // WebView2's own processes follow their host; the runner runs no other WebView2 app, so make sure.
+  ps(`Stop-Process -Name msedgewebview2 -Force -ErrorAction SilentlyContinue`);
+  await sleep(2000);
 
   const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}` };
   spawn(exe, [], { env, detached: true, stdio: 'ignore' }).unref();

@@ -4,14 +4,16 @@
 
 ## 现在（2026-12-09）
 
-- **v1.0.0 Phase 6（环境）做完**，下一步 Phase 7（Agent）。没有正式版。
-- 有的：外壳、沙盒（假 C:、D:、E:）、SQLite、扫描引擎、磁盘页、清理页（做法见 `docs/architecture.md`「磁盘页」「清理」）。
-- 环境页：七个板块（LANG、PKG、BUILD、VM、AI、DB、TOOLS）加 UNKNOWN，每个工具的版本、位置、大小、谁装的、DEFAULT、OLD，缓存和数据另一段；没扫过的盘大小写「—」，SCAN 跳去扫；选中一行底条能 SHOW IN DISK、COPY PATH；ASK 按钮等 Phase 7。做法见 `docs/architecture.md`「环境」。
-- 假 C 盘照环境页的演示放了各工具的文件夹（大小从视频、图片、文档这些里挪出来，C: 的已用不变），所以磁盘页、清理页的画板和数也跟着变了；一键清理多了 Bun 和 Go 的下载缓存两项。
-- 设计画布：[DevJanitor Explore](https://claude.ai/artifact/X7vigj3imVNc5GcXmdyFWg)，源在 `design/`（见 `design/README.md`）。环境多了两张板：往下滚、C: 还没扫过。
+- **v1.0.0 Phase 7（Agent）做完**，下一步 Phase 8（收尾和正式版）。没有正式版。
+- 有的：外壳、沙盒（假 C:、D:、E:）、SQLite、扫描引擎、磁盘页、清理页、环境页、Agent（做法见 `docs/architecture.md` 各节）。
+- Agent：AGENT 页（对话、步骤、能腾出多少、卡片、右边 MAP 和 CARDS）、别的页的浮动面板、底栏带选中的东西问、ENV 的 ASK、设置里的 Key／模型／SKILL 编辑／Agent 加的规则。沙盒和 `?mock` 里是模拟模型（底栏写 MOCK）。
+- 真 DeepSeek 在云端对着假盘跑过（flash 和 v4-pro）：流式、工具调用、思考内容回传都通；Key 在云端环境的网络密钥里，不想留可以去环境设置删掉。
+- 设计画布：[DevJanitor Explore](https://claude.ai/artifact/X7vigj3imVNc5GcXmdyFWg)，源在 `design/`（见 `design/README.md`）。设置页加了 AGENT 块和 RULES；规则卡片的例子换成 `.wdm\*`（`.turbo` 一键清理本来就管）。
 
 ## 没做完的
 
+- Agent 只在 Windows 上才有、这里没跑过的：凭据管理器读写 Key、PowerShell 命令真跑和停（Job object）、真回收站、打开回收站（BIN）。都只过了 Windows 目标的编译检查，留到收尾验收。
+- 真模型偶尔把要管理员的命令（如关休眠）算进「直接腾出」；它说的数现在照 `tally` 写，但哪块算进去由它定。
 - 环境页只在 Windows 上才有、Actions 只验了一部分的：注册表里的 PATH 和变量、WSL 发行版、nvm 的目录联接、真 exe 的版本信息、`WindowsApps` 列不出时从扫描里取名字。Actions 认出了那台机器预装的 Node、Python、Java、.NET、Go、Visual Studio、Rust、Android SDK；其余留到收尾验收。
 - 只在 Windows 上才有、这里没跑过的：真回收站和一次回收多项、清空回收站、在用检查（进程列表和命令行）、删除时碰到目录联接、选文件夹的对话框、打开 Windows 存储页、UAC 弹窗挂在 App 窗口上、读 MFT 时 STOP、在资源管理器里显示。回收、在用、联接各有一个 Actions 上的测试；其余留到 v1.0.0 收尾验收。
 - 安装包没在真 Windows 上装过、开过；扫描没在你的电脑上跑过（UAC、速度、准不准），都留到收尾验收。
@@ -21,10 +23,8 @@
 
 ## 等你做的
 
-1. 想看一眼的话：Actions 最新一次运行里下 `DevJanitor-setup`，装上开开（装到当前用户，不要管理员；没签名，会提示「未知发布者」）。不看也不挡 Phase 7。
-2. 做到那一步再问你、现在不用答：
-   - Phase 7：移到回收站以后空间没真腾出来（清空才算），Agent 报数时怎么说；Agent 的说明里哪些固定、不让改；真 DeepSeek 测试要一把 Key（到时用安全的方式给，不贴在对话里、不进仓库）。
-   - Phase 8：更新下好后点 LATER 是下次打开再问还是关 App 时自己装；自动更新的签名私钥要你放进 GitHub 仓库的 Secrets（到时给步骤）。
+1. 想看一眼的话：Actions 最新一次运行里下 `DevJanitor-setup`，装上开开（装到当前用户，不要管理员；没签名，会提示「未知发布者」）。不看也不挡 Phase 8。
+2. 做到那一步再问你、现在不用答（Phase 8）：更新下好后点 LATER 是下次打开再问还是关 App 时自己装；自动更新的签名私钥要你放进 GitHub 仓库的 Secrets（到时给步骤）。
 
 ## 要留意
 
@@ -34,6 +34,7 @@
 - 小虚拟盘里的 WOF 压缩（`compact /exe`）在 Actions 上经常做不成，脚本里是尽量做；WOF 靠真 C 盘那遍核对。
 - 画板截图（`design/tools/shot.mjs`）要 visual-atelier 的画布运行时：只读克隆到 `../elenskye/visual-atelier`，再设 `DC_RUNTIME=../elenskye/visual-atelier/bench/vendor/claude-design/dc-runtime.js`（默认位置现在没有这个文件）。
 - **假 C 盘有三份**：`design/src/lib/data.mjs` 是源，`crates/core/src/sandbox/spec.rs`（沙盒）和 `src/api/mock/drives.ts`（浏览器 `?mock`）照着它，改一处三处一起改，Rust 那份再升 `SPEC_VERSION`。
+- **模拟 Agent 有两份**：沙盒的 `crates/core/src/agent/mock.rs` 和浏览器 `?mock` 的 `src/api/mock/agent.ts`，都按问题里的关键词演（「腾出」「这是什么」「docker」「规则」「问我」……），改场景两处一起改。
 - **停更表**（`crates/core/src/env/eol.rs`）要跟着各语言的发布更新，不然新出的版本认不出停没停。
 - 云端会话的提交钩子会提示提交「Unverified」、要求把作者改成 Claude：站主定了只用自己的署名，不改。
 - **提交的作者**用的是站主别的仓库里那个身份（仓库级的 `git config`）；新克隆的仓库要先设好再提交。

@@ -5,6 +5,7 @@ pub mod actions;
 pub mod clean;
 pub mod db;
 pub mod drives;
+pub mod env;
 pub mod error;
 pub mod mode;
 pub mod paths;

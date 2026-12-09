@@ -103,6 +103,21 @@ body{margin:0}
 .dj-tree .pk-row--dir .pk-row-name{color:var(--color-text-2)}
 .dj-tree .pk-row.is-on .pk-row-name{color:var(--color-text)}
 .dj-agent{width:384px}
+.dj-tree .pk-mod-head{gap:var(--space-2)}
+.dj-sizemode{height:22px;padding:0 6px;font-size:12px}
+.dj-tree.is-wide{width:600px}
+.dj-tree.is-wide .dj-ghead{grid-template-columns:minmax(0,1fr) 58px 40px 64px 80px}
+.dj-tree.is-wide .pk-row{grid-template-columns:12px minmax(0,1fr) 58px 40px 64px 80px}
+.dj-tree.is-wide .pk-row>.dj-pc{text-align:right}
+.dj-pop{position:absolute;z-index:8;bottom:86px;width:420px}
+.dj-pop-mod{padding:12px 10px 10px}
+.dj-pop-mod .pk-mod-head{margin:0 4px 8px;gap:var(--space-2)}
+.dj-pop-gh{grid-template-columns:minmax(0,1fr) 64px 44px 64px}
+.dj-pop-row{grid-template-columns:12px minmax(0,1fr) 64px 44px 64px}
+.dj-pop-row>.dj-code{text-align:right;color:var(--color-text-2)}
+.dj-pop-row>.dj-pc{color:var(--color-text-3)}
+.dj-pop-row.is-on>.dj-code{color:var(--color-text)}
+.dj-litchip{margin-left:var(--space-4);font-family:var(--font-code);font-weight:400;letter-spacing:0;font-size:11px}
 
 /* bottom strip: what is selected, then the prompt */
 .dj-strip{position:absolute;left:0;top:848px;width:1440px;height:52px;display:flex;align-items:center;gap:var(--space-6);padding:0 12px 0 var(--space-8);background:var(--color-panel)}

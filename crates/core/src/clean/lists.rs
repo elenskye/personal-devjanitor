@@ -91,7 +91,7 @@ pub const PACK_EXTS: &[&str] = &[
 ];
 
 /// Folders below the profile INSTALLERS looks in.
-const PACK_DIRS: &[&str] = &["Downloads", "Desktop", r"OneDrive*\Desktop"];
+pub(crate) const PACK_DIRS: &[&str] = &["Downloads", "Desktop", r"OneDrive*\Desktop"];
 
 /// Live nodes of the drive, privacy folders' insides excluded.
 fn live_files<'a>(tree: &'a Tree, labels: &'a Labels) -> impl Iterator<Item = NodeId> + 'a {

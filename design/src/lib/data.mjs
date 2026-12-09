@@ -9,6 +9,14 @@ export const DISK = { letter: 'C:', label: 'Windows', fs: 'NTFS', total: 476 };
 const d = (name, children, o = {}) => ({ name, kind: 'dir', children, ...o });
 const f = (name, size, o = {}) => ({ name, kind: 'file', size, ...o });
 const g = (name, size, grain, o = {}) => ({ name, kind: 'dir', size, grain, ...o }); // a folder we don't spell out
+const MB = (n) => n / 1024;
+
+// What the ENV page's demo (r1/env-data.mjs) adds to the user folder and to Program Files: taken out of the
+// media folders, Downloads' 其他, Program Files' 其他 and Games, so C:'s used total stays 397.9.
+// The sandbox also writes small Rust-only files there (release, VERSION, node.exe … at 0 bytes, nothing
+// moves): crates/core/src/sandbox/spec.rs `literals`.
+const ENV_USER = 4.2 + 2.6 + 0.9 + 1.5 + 6.3 + 2.8 + MB(752 + 374 + 214 + 306 + 712);
+const ENV_PF = MB(338 + 301 + 276 + 236 + 418 + 262 + 358 + 47 + 34);
 
 const RAW = d('C:', [
   d('Users', [
@@ -21,12 +29,23 @@ const RAW = d('C:', [
           g('npm-cache', 6.4, 40, { cat: 'cache', clean: 'auto' }),
           g('Temp', 4.9, 50, { cat: 'cache', clean: 'auto' }),
           d('Google', [d('Chrome', [g('User Data', 3.8, 24, { clean: 'auto' })])], { cat: 'cache' }),
-          g('Programs', 3.1, 16, { cat: 'app' }),
+          d('Programs', [
+            d('Python', [g('Python313', MB(212), 10)]),
+            g('Microsoft VS Code', MB(412), 10),
+            g('Ollama', 1.4, 6),
+            g('其他', 3.1 - MB(212) - MB(412) - 1.4, 10),
+          ], { cat: 'app' }),
           g('JetBrains', 2.9, 14, { cat: 'cache', clean: 'auto' }),
           d('Microsoft', [g('Edge', 2.4, 16, { clean: 'auto' })], { cat: 'cache' }),
           d('pip', [g('cache', 1.4, 12, { clean: 'auto' })], { cat: 'cache' }),
+          d('Android', [d('Sdk', [d('platforms', [g('android-36', 1.2, 8)]), g('system-images', 3.0, 6)])], { cat: 'dev' }),
         ]),
-        d('Roaming', [g('Code', 2.2, 12), g('Slack', 1.3, 8), g('discord', 1.1, 8), g('npm', 0.6, 6), g('其他', 4.4, 30)], { cat: 'app' }),
+        d('Roaming', [
+          g('Code', 2.2, 12), g('Slack', 1.3, 8), g('discord', 1.1, 8), g('npm', 0.6, 6),
+          d('nvm', [g('v24.12.0', MB(96), 8), g('v22.21.1', MB(91), 8), g('v18.20.8', MB(81), 8)], { cat: 'dev' }),
+          g('DBeaverData', MB(138), 6), g('GitHub CLI', MB(1), 1),
+          g('其他', 4.4 - MB(96 + 91 + 81) - MB(138) - MB(1), 30),
+        ], { cat: 'app' }),
         g('LocalLow', 2.1, 12, { cat: 'app' }),
       ]),
       d('Projects', [
@@ -41,14 +60,27 @@ const RAW = d('C:', [
         g('视频', 9.7, 6, { cat: 'media' }),
         g('安装包', 8.3, 14, { cat: 'pack', clean: 'ask' }),
         f('ubuntu-26.04-desktop-amd64.iso', 6.1, { cat: 'pack', clean: 'ask', modified: '2026-05-08' }),
-        g('其他', 5.1, 30, { cat: 'doc' }),
+        g('其他', 5.1 - (ENV_USER - 18), 30, { cat: 'doc' }),
       ]),
-      g('Videos', 17.9, 16, { cat: 'media' }),
-      g('Pictures', 18.4, 60, { cat: 'media' }),
-      g('Documents', 12.9, 50, { cat: 'doc' }),
+      g('Videos', 17.9 - 7, 16, { cat: 'media' }),
+      g('Pictures', 18.4 - 7, 60, { cat: 'media' }),
+      g('Documents', 12.9 - 4, 50, { cat: 'doc' }),
       d('.gradle', [g('caches', 5.2, 30, { clean: 'auto' }), g('其他', 0.7, 6)], { cat: 'cache' }),
       d('.cargo', [g('registry', 4.1, 30, { clean: 'auto' }), g('bin', 0.7, 6)], { cat: 'cache' }),
-      g('.rustup', 3.6, 14, { cat: 'dev' }),
+      d('.rustup', [d('toolchains', [
+        g('stable-x86_64-pc-windows-msvc', 1.7, 8),
+        g('nightly-2026-08-02-x86_64-pc-windows-msvc', 1.9, 8),
+      ])], { cat: 'dev' }),
+      d('.ollama', [g('models', 6.3, 12)], { cat: 'other' }),
+      d('.cache', [d('huggingface', [g('hub', 2.8, 10, { cat: 'other' })])], { cat: 'cache' }),
+      d('.android', [g('avd', 2.6, 6)], { cat: 'other' }),
+      d('scoop', [d('apps', [d('nodejs-lts', [g('20.19.5', MB(88), 6)]), g('其他', 1.1 - MB(88), 12, { cat: 'other' })]), g('cache', 0.4, 8, { cat: 'other' })], { cat: 'app' }),
+      d('go', [d('pkg', [g('mod', 0.9, 20, { clean: 'auto' })])], { cat: 'cache' }),
+      d('.bun', [g('bin', MB(112), 4), d('install', [g('cache', MB(640), 20, { cat: 'cache', clean: 'auto' })])], { cat: 'dev' }),
+      g('.wdm', MB(712), 23, { cat: 'other', modified: '2026-03-11' }),
+      d('.pyenv', [d('pyenv-win', [d('versions', [g('3.12.10', MB(198), 10), g('3.10.11', MB(176), 10)])])], { cat: 'dev' }),
+      g('.claude', MB(306), 12, { cat: 'other' }),
+      d('.local', [d('share', [d('claude', [d('versions', [f('2.3.1', MB(214))])])])], { cat: 'other' }),
       g('.nuget', 3.2, 20, { cat: 'cache', clean: 'auto' }),
       g('.vscode', 1.1, 10, { cat: 'app' }),
       g('Desktop', 0.9, 10, { cat: 'doc' }),
@@ -56,13 +88,21 @@ const RAW = d('C:', [
     g('Public', 1.2, 8, { cat: 'doc' }),
   ]),
   d('Program Files', [
-    g('Microsoft Visual Studio', 14.9, 40),
-    g('JetBrains', 6.8, 24),
-    g('Games', 5.2, 10),
+    d('Microsoft Visual Studio', [d('18', [g('Community', 10.6, 30)]), d('2022', [g('BuildTools', 14.9 - 10.6, 12)])]),
+    d('JetBrains', [g('IntelliJ IDEA 2026.3', 4.1, 14), g('PyCharm 2025.2', 6.8 - 4.1, 10)]),
+    g('Games', 5.2 - (ENV_PF - 1.6), 10),
     g('Microsoft Office', 4.1, 20),
     g('Docker', 3.2, 12),
-    g('dotnet', 2.3, 14),
-    g('其他', 2.1, 20),
+    d('dotnet', [d('sdk', [g('10.0.100', 1.2, 8), g('8.0.416', 2.3 - 1.2, 6)])]),
+    d('Eclipse Adoptium', [g('jdk-25.0.1.8-hotspot', MB(338), 8), g('jdk-17.0.17.10-hotspot', MB(301), 8)]),
+    d('PostgreSQL', [g('17', MB(418), 8)]),
+    g('Git', MB(358), 10),
+    g('Go', MB(276), 8),
+    g('DBeaver', MB(262), 6),
+    g('WSL', MB(236), 4),
+    g('GitHub CLI', MB(47), 2),
+    d('WindowsApps', [g('Microsoft.DesktopAppInstaller_1.27.350.0_x64', MB(34), 4)]),
+    g('其他', 2.1 - 1.6, 20),
   ], { cat: 'app', clean: 'lock' }),
   d('Windows', [
     g('WinSxS', 11.8, 80, { clean: 'ask' }),
@@ -78,7 +118,7 @@ const RAW = d('C:', [
   f('pagefile.sys', 16.0, { cat: 'sys', clean: 'lock' }),
   f('hiberfil.sys', 12.7, { cat: 'sys', clean: 'ask' }),
   d('ProgramData', [g('Microsoft', 5.6, 30), g('Package Cache', 4.4, 20, { cat: 'cache', clean: 'ask' }), g('Docker', 1.1, 6), g('其他', 1.2, 12)], { cat: 'app', clean: 'lock' }),
-  d('Program Files (x86)', [g('Windows Kits', 4.9, 24), g('Microsoft', 3.1, 16), g('其他', 1.7, 14)], { cat: 'app', clean: 'lock' }),
+  d('Program Files (x86)', [d('Windows Kits', [g('10', 4.9, 24)]), g('Microsoft', 3.1, 16), g('其他', 1.7, 14)], { cat: 'app', clean: 'lock' }),
   g('System Volume Information', 9.4, 5, { cat: 'sys', clean: 'ask' }),
   g('$Recycle.Bin', 3.1, 12, { cat: 'cache', clean: 'auto' }),
   g('NTFS 元数据', 1.9, 3, { cat: 'sys', clean: 'lock' }),

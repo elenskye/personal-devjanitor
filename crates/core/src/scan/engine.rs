@@ -136,16 +136,17 @@ pub fn scan_drive(
     let (source, root, entries, denied, fallback, used_bytes) = match plan {
         Plan::Walk(root) => {
             // Sandbox: the fake drive's files are its logical sizes scaled down; scale them back up.
-            let scale = match req.mode {
+            let (scale, literal) = match req.mode {
                 Mode::Sandbox => {
                     let m = crate::sandbox::load_manifest(&root)?
                         .ok_or_else(|| Error::Refused(format!("sandbox drive not built: {}", root.display())))?;
                     volume_used = Some(m.used_bytes);
-                    Some(m.scale)
+                    (Some(m.scale), crate::sandbox::literal_keys(&m))
                 }
-                Mode::Real => None,
+                Mode::Real => (None, Default::default()),
             };
-            let (entries, denied) = walk_entries(&root, letter, scale, cancel, &mut read_tick)?;
+            let (mut entries, denied) = walk_entries(&root, letter, scale, cancel, &mut read_tick)?;
+            zero_literals(&mut entries, &literal);
             (Source::Walk, 0, entries, denied, None, None)
         }
         Plan::Mft { letter, in_process } => {
@@ -212,6 +213,34 @@ fn walk_entries(
     )?;
     let denied = stats.denied_paths.iter().map(|p| full_path(letter, &rel_str(p))).collect();
     Ok((entries, (stats.denied, denied)))
+}
+
+/// Sandbox: the literal files (`sandbox::spec::literals`, real content for ENV detection) count 0.
+fn zero_literals(entries: &mut [Entry], literal: &std::collections::HashSet<String>) {
+    if literal.is_empty() {
+        return;
+    }
+    let names: std::collections::HashSet<&str> = literal.iter().filter_map(|k| k.rsplit('\\').next()).collect();
+    let at: std::collections::HashMap<u64, usize> = entries.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
+    let hits: Vec<usize> = (0..entries.len())
+        .filter(|&i| !entries[i].is_dir && names.contains(entries[i].name.to_lowercase().as_str()))
+        .filter(|&i| {
+            let mut parts = vec![entries[i].name.to_lowercase()];
+            let mut cur = &entries[i];
+            while let Some(&p) = at.get(&cur.parent).filter(|_| cur.parent != cur.id) {
+                cur = &entries[p];
+                if cur.parent != cur.id {
+                    parts.push(cur.name.to_lowercase());
+                }
+            }
+            parts.reverse();
+            literal.contains(&parts.join("\\"))
+        })
+        .collect();
+    for i in hits {
+        entries[i].len = 0;
+        entries[i].alloc = 0;
+    }
 }
 
 fn mft_entries(

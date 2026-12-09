@@ -162,6 +162,8 @@ fn rules_find_the_design_items() {
         ("cargo", format!(r"{p}\.cargo"), 4.1, None, true, None),
         ("nuget", format!(r"{p}\.nuget\packages"), 3.2, None, true, None),
         ("pip", format!(r"{p}\AppData\Local\pip\cache"), 1.4, None, true, None),
+        ("go", format!(r"{p}\go\pkg\mod"), 0.9, None, true, None),
+        ("bun", format!(r"{p}\.bun\install\cache"), 0.625, None, true, None),
         ("chrome", format!(r"{p}\AppData\Local\Google\Chrome\User Data"), 3.8, None, false, Some("chrome.exe")),
         ("jetbrains", format!(r"{p}\AppData\Local\JetBrains"), 2.9, None, false, None),
         ("edge", format!(r"{p}\AppData\Local\Microsoft\Edge"), 2.4, None, false, None),

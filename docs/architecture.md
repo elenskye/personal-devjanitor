@@ -43,6 +43,17 @@
 - **重复文件**：先按大小分组（不读盘），再比头尾各 64 KB，最后整个文件逐字节比；只在本机读，不发出去。
 - **隐私文件夹**：树上只显示文件夹本身（关着、算受保护），里面的不列、不搜、不清，名字不发给模型。
 
+## 环境
+
+- 代码在 `crates/core/src/env/`：`sys.rs` 是「系统的样子」（路径在盘上哪、链接、PATH、环境变量、WSL 发行版、今天几号；真的读注册表和进程环境，沙盒是编好的表），`lang.rs` 六门大语言、`apps.rs` 包管理器 / Visual Studio / Android / JetBrains / VS Code 一家 / Docker / WSL 各有专门的认法，其余的在 `table.rs` 一张表里（装在哪、数据在哪；只有数据的从 10 MB 起才列），`unknown.rs` 认不出来的大文件夹，`eol.rs` 停更表，`pe.rs` 读 exe 里的版本信息。
+- **不跑任何程序**：版本从文件夹名、小文件（JDK 的 `release`、Go 的 `VERSION`、rustup 的 `settings.toml`、VS 的 `state.json`、`product-info.json` 这类，每个最多读 256 KB）和 exe 的版本资源来（只读文件头和资源段）。默认用哪个：PATH 上第一个（跟着链接、目录联接、scoop 的 shim、pyenv 的 shim 走，跳过 WindowsApps 的占位），没有就看工具自己的设置，再没有取最新的。
+- **大小**用每块盘最近一次的扫描（占用空间）；一个版本里套着同一工具别的版本时减掉。没扫过的盘大小为空，页面写「—」。列不出来的文件夹（`WindowsApps` 没权限）从扫描树里取名字。
+- 认不出来的：候选文件夹的大小减掉里面被认领的（环境页的、一键清理的、清单的、受保护的、隐私的），≥ 500 MB 才列。
+- 每次打开环境页、扫完一块盘时重认一遍（假 C 盘上约 30 毫秒），不进库。
+- **假 C 盘**照 `design/src/r1/env-data.mjs` 放了同样的文件夹，另外放了几个只有 Rust 这边有的小文件（版本文件、带版本资源的假 exe，算 0 字节，不动设计里的大小，见 `sandbox/spec.rs` 的 `literals`）；`env/tests.rs` 直接读 env-data.mjs 对答案。
+- Actions 上 `crates/core/examples/envcheck.rs` 认那台 Windows 机器预装的：Node、Python、Java、.NET、Go、Visual Studio、Rust、Android SDK 都要认出版本和位置。
+- 页面在 `src/pages/env/`：三栏，LANG 占前两栏，其余板块依次放到最矮的那栏（按行数估高度，和设计画布同一套算法）；舞台往下滚，顶上一行合计不动。
+
 ## 数据
 
 - `app.db`（SQLite）：设置、Agent 的对话和卡片、Agent 加的清理规则。只有 Rust 读写；改结构只加升级脚本，已有的不改。

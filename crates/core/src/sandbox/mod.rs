@@ -436,7 +436,8 @@ mod tests {
         let start = Instant::now();
         let m = materialise(&p, &root, DEFAULT_SCALE).unwrap();
         let took = start.elapsed();
-        assert!(took < Duration::from_secs(5), "took {took:?}");
+        // ~0.1 s on Linux; the Windows runner (Defender, tests in parallel) takes ~5.5 s for ~1,800 files
+        assert!(took < Duration::from_secs(12), "took {took:?}");
 
         let (files, dirs, bytes) = du(&root);
         assert_eq!(files, 1838);

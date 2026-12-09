@@ -131,6 +131,12 @@ try {
   exe = mainExe(before.dir);
   note(`old build installed: ${before.version} at ${exe}`);
   if (before.version === a['new-version']) throw new Error('the old build already has the new version');
+  // The installer starts the app when it is done; that instance owns WebView2's user data folder, and a second one
+  // with the debugging port would join its browser process (and its flags). Stop it first.
+  await sleep(3000);
+  ps(`Get-Process | Where-Object { $_.Path -eq '${exe}' } | Stop-Process -Force`);
+  await until('the installer-started app to exit', 30_000, () => !running(exe));
+  await sleep(2000); // WebView2's own processes follow their host
 
   const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}` };
   spawn(exe, [], { env, detached: true, stdio: 'ignore' }).unref();

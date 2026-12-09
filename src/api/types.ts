@@ -1,5 +1,5 @@
 // The command contract, shared with the Rust side (src-tauri commands, snake_case; JSON camelCase). Keep verbatim.
-// Phase 2: app / settings / drives / window. Phase 4: scan, map, tree, search, types, row actions. Phase 5: clean, lists, settings.
+// Phase 2: app / settings / drives / window. Phase 4: scan, map, tree, search, types, row actions. Phase 5: clean, lists, settings. Phase 6: env.
 export type Mode = 'real' | 'sandbox' | 'mock';
 export interface AppInfo { version: string; mode: Mode; dataDir: string }
 export type ThemePref = 'system' | 'dark' | 'light';
@@ -307,6 +307,62 @@ export interface RecycleManyResult {
 // pick_folder() -> string | null                                // Windows folder picker (privacy folders)
 // events: clean://progress CleanProgress · dupes://progress DupeProgress · dupes://done DupeResult · dupes://error ScanFailure
 
+// ---------------------------------------------------------------- Phase 6: env
+
+/** The ENV page's modules, in page order (UNKNOWN is EnvReport.unknown). */
+export type EnvGroup = 'lang' | 'pkg' | 'build' | 'vm' | 'ai' | 'db' | 'tools';
+export const ENV_GROUPS: readonly EnvGroup[] = ['lang', 'pkg', 'build', 'vm', 'ai', 'db', 'tools'];
+
+/** Where a path is in a drive's latest scan (SHOW IN DISK); null when that drive has no scan or the scan lacks it. */
+export interface EnvRef { driveId: string; nodeId: number }
+
+/** One install of a tool (a version row). */
+export interface EnvVersion {
+  /** What the row says: '24.12.0' · 'stable 1.92.0' · 'Community 2026' · 'SDK 10.0.26100' · 'Ubuntu-24.04'. */
+  label: string;
+  /** The bare version when known ('24.12.0'); null = unknown. */
+  version: string | null;
+  path: string;
+  /** Allocated bytes from the latest scan; null = its drive isn't scanned. */
+  bytes: number | null;
+  /** Who installed it: 'nvm' · 'scoop' · 'pyenv' · 'uv' · 'rustup' · 'Toolbox' · '安装包'; null = unknown. */
+  by: string | null;
+  /** The one used by default: first on PATH, else the tool's own setting (rustup default, nvm current…). */
+  isDefault: boolean;
+  /** Past its end of support (a table in the app) and not the default. */
+  old: boolean;
+  ref: EnvRef | null;
+}
+/** A tool's caches and data: the second segment of its bar. */
+export interface EnvData { name: string; path: string; bytes: number | null; ref: EnvRef | null }
+export interface EnvTool {
+  id: string;            // 'node' · 'python' · 'vs' · 'docker' · 'ollama' …
+  name: string;          // 'Node.js' · 'Visual Studio' · 'Docker Desktop'
+  /** One thing to watch, short: '两个管理器' · '装了两套' · 'vhdx 只增不减'; null = nothing. */
+  note: string | null;
+  /** The default first, then newest first. */
+  versions: EnvVersion[];
+  /** Largest first. */
+  data: EnvData[];
+}
+/** A big folder nobody recognised (handed to the Agent). */
+export interface EnvUnknown { name: string; path: string; bytes: number; /** Unix ms, newest change inside. */ modified: number; ref: EnvRef }
+export interface EnvReport {
+  /** Fixed order (ENV_GROUPS), empty groups left out; only tools that are there. */
+  groups: { id: EnvGroup; tools: EnvTool[] }[];
+  /** Largest first; only from scanned drives. */
+  unknown: EnvUnknown[];
+  /** Drives with found paths but no scan yet ('C:'): sizes there are null. */
+  unscanned: string[];
+  tookMs: number;
+}
+
+// env_report() -> EnvReport          // reads small files and PATH only, runs nothing; sizes from the latest scans
+
+export interface EnvApi {
+  report(): Promise<EnvReport>;
+}
+
 /** The window the app draws itself in (no system title bar). No-ops in mock. */
 export interface WindowApi {
   minimize(): Promise<void>;
@@ -367,5 +423,6 @@ export interface Api {
   item: ItemApi;
   clean: CleanApi;
   list: ListApi;
+  env: EnvApi;
   win: WindowApi;
 }

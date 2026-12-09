@@ -52,7 +52,22 @@ v1.0.0 要做成的样子。每页具体长什么样以设计画布和代码为�
 
 ### 环境
 
-只看不改。列出装了哪些语言和工具（Node、Python、Rust、Java、.NET、Go、Visual Studio、Android SDK、WSL、Docker、包管理器……）：版本、位置、占多大、默认用哪个。认不出来的大文件夹交给 Agent 去认。
+只看不改。列出装了的开发环境和工具：版本、位置、占多大、谁装的、默认用哪个；每个工具的缓存和数据另算一段。只列装了的。
+
+| 板块 | 有什么 |
+|---|---|
+| LANG 语言 | Node（安装包、nvm、fnm、Volta、scoop）、Python（python.org、pyenv、uv、Conda）、Rust、Java、.NET、Go、Bun、Deno、Ruby、PHP、Kotlin、Haskell、Julia、Perl、Zig、R、Erlang / Elixir、Dart / Flutter |
+| PKG 包管理 | winget、scoop、Chocolatey、vcpkg、pipx、MSYS2 |
+| BUILD 编辑器、IDE、SDK | Visual Studio 和 Build Tools、Windows SDK、Android SDK、JetBrains、VS Code、Cursor、Eclipse、Sublime、Unity、Unreal、Godot |
+| VM 虚拟机和容器 | Docker Desktop、WSL 和各个发行版、Podman、VirtualBox、VMware、Hyper-V、Vagrant、Kubernetes（minikube、kind） |
+| AI 工具和模型 | Ollama、LM Studio、Hugging Face 等模型下载、Claude Code、Codex、Gemini CLI、Copilot |
+| DB 数据库 | MySQL、PostgreSQL、MongoDB、Redis、SQL Server、DBeaver |
+| TOOLS 其他 | Git、GitHub CLI、各家云的命令行、Postman、TeX、Arduino / PlatformIO、CMake、LLVM |
+
+- 版本、位置、默认用哪个都从盘上读（文件夹名、小的版本文件、exe 里的版本信息、PATH），不跑任何程序。
+- 大小用扫描结果；那块盘还没扫过时照样列出，大小写「—」，提示先扫。
+- OLD：官方已停止支持、又不是默认的那个。
+- **认不出来的大文件夹**交给 Agent 去认：用户文件夹下点开头的文件夹、AppData 的 Local / Roaming / LocalLow 下面一层、C:\ 根下不是系统的文件夹，≥ 500 MB；环境页认得的、一键清理和清理页列表认得的、受保护的、隐私的不算。
 
 ### Agent
 
@@ -119,5 +134,9 @@ DeepSeek 的 Key 和模型、哪些类别不进一键清理、「很久没动」
 | 2026-12-08 | 安装包和压缩包：看「下载」和「桌面」 |
 | 2026-12-08 | 设置页在 Phase 5 先做 CLEAN 这几项：隐私文件夹、很久没动的天数、大文件的两个数、哪些不进一键清理 |
 | 2026-12-08 | 在用的只标出是谁在用（IN USE · 程序名），不替你结束进程；关掉后点 RECHECK |
+| 2026-12-09 | 环境页认的范围照 Pomelo 那样宽（七个板块加认不出来的，见「环境」） |
+| 2026-12-09 | 环境页的大小用扫描结果，没扫过的盘大小写「—」 |
+| 2026-12-09 | 认不出来的大文件夹：用户文件夹那几处，≥ 500 MB |
+| 2026-12-09 | OLD = 官方已停止支持、又不是默认的那个 |
 
-Agent 自己定的（没问我，要改随时说）：只做 Windows 10 / 11 x64；界面中文，按钮和标签照 Peck 写英文大写；中文字体用系统的微软雅黑（Peck 在 Mac 上用的苹方 Windows 没有）；不做代码签名；文档照 Pomelo 那样分工。
+Agent 自己定的（没问我，要改随时说）：只做 Windows 10 / 11 x64；界面中文，按钮和标签照 Peck 写英文大写；中文字体用系统的微软雅黑（Peck 在 Mac 上用的苹方 Windows 没有）；不做代码签名；文档照 Pomelo 那样分工；环境页认版本不跑程序（Windows 商店的 python.exe 占位一跑就开商店）。

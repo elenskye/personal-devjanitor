@@ -3,6 +3,11 @@
 //! per-drive scan state and moves heavy work off the async workers.
 
 use devjanitor_core::actions::{self, Place};
+use devjanitor_core::clean::dupes::{self, DupeProgress, DupeResult};
+use devjanitor_core::clean::inuse::Snapshot;
+use devjanitor_core::clean::lists::{self, ListResult, SystemItem};
+use devjanitor_core::clean::run::{self, CleanProgress, DoneItem, SkipReason, SkippedItem};
+use devjanitor_core::clean::{self, rules, CleanItem, Env, Found, Scope};
 use devjanitor_core::protect::Protect;
 use devjanitor_core::rusqlite::Connection;
 use devjanitor_core::scan::engine::{self, Phase, ScanRequest, ScanSummary, Tick};
@@ -12,6 +17,7 @@ use devjanitor_core::scan::query::{self, MapData, NodeInfo, Page, Row, SearchQue
 use devjanitor_core::scan::store::{ScanMeta, StoredScan};
 use devjanitor_core::scan::tree::Tree;
 use devjanitor_core::scan::Progress;
+use devjanitor_core::settings::Settings;
 use devjanitor_core::{db, drives, sandbox, settings, Error, Mode, Paths};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -96,6 +102,8 @@ fn startup() -> AppState {
     };
     let data_dir = paths.data_dir().display().to_string();
     let db = paths.ensure().and_then(|()| db::open(&paths.db_file())).map(Mutex::new).map_err(CmdError::from);
+    let stored = db.as_ref().ok().and_then(|c| settings::get(&lock(c)).ok()).unwrap_or_default();
+    let scan = Arc::new(ScanState { ctx: RwLock::new(CleanCtx::new(mode, stored)), ..ScanState::default() });
 
     if mode == Mode::Sandbox {
         // Idempotent and fast (a few thousand small files on first run, manifest reads after). Not fatal:
@@ -104,7 +112,7 @@ fn startup() -> AppState {
             eprintln!("devjanitor: sandbox drives not built: {e}");
         }
     }
-    AppState { mode, data_dir, paths: Some(paths), scan: Arc::default(), db }
+    AppState { mode, data_dir, paths: Some(paths), scan, db }
 }
 
 /// The main window's HWND: owner of Windows' own prompts (UAC for the helper, the Recycle Bin's).
@@ -140,16 +148,43 @@ async fn settings_get(state: State<'_, AppState>) -> CmdResult<settings::Setting
     state.with_db(settings::get)
 }
 
+/// Stores the patch; privacy folders, skipped rules and the big-file size re-mark the loaded drives.
 #[tauri::command]
 async fn settings_set(state: State<'_, AppState>, patch: settings::SettingsPatch) -> CmdResult<settings::Settings> {
-    state.with_db(|c| settings::patch(c, patch))
+    let new = state.with_db(|c| settings::patch(c, patch))?;
+    let scan = state.scan.clone();
+    let out = new.clone();
+    blocking(move || {
+        scan.set_settings(new);
+        Ok(())
+    })
+    .await?;
+    Ok(out)
 }
 
 #[tauri::command]
 async fn drives_list(state: State<'_, AppState>) -> CmdResult<Vec<drives::Drive>> {
     let mode = state.mode;
+    let paths = state.paths.clone();
     // Win32 volume queries can stall on a sleeping USB drive: keep them off the async workers.
-    tauri::async_runtime::spawn_blocking(move || drives::list(mode)).await.map_err(join_err)
+    tauri::async_runtime::spawn_blocking(move || match (mode, paths) {
+        (Mode::Sandbox, Some(p)) => sandbox_drives(&p),
+        _ => drives::list(mode),
+    })
+    .await
+    .map_err(join_err)
+}
+
+/// The sandbox's drives with their used bytes now (what cleaning and recycling took off the fake drives).
+fn sandbox_drives(paths: &Paths) -> Vec<drives::Drive> {
+    let mut list = drives::sandbox();
+    for d in &mut list {
+        let root = paths.sandbox_drive_root(&d.letter);
+        if let Some(used) = root.and_then(|r| sandbox::used_now(&r).ok().flatten()) {
+            d.used_bytes = used;
+        }
+    }
+    list
 }
 
 // ---- scan state ----
@@ -164,11 +199,19 @@ struct DriveScan {
 }
 
 impl DriveScan {
-    fn new(paths: &Paths, meta: ScanMeta, tree: Tree) -> devjanitor_core::Result<DriveScan> {
+    fn new(paths: &Paths, meta: ScanMeta, tree: Tree, ctx: &CleanCtx) -> devjanitor_core::Result<DriveScan> {
         let letter = engine::drive_letter(&meta.drive)?;
         let protect = Protect::for_drive(paths, &meta.drive);
         let labels = Labels::compute(&tree, &protect);
-        Ok(DriveScan { letter, meta, tree, labels, protect })
+        let mut s = DriveScan { letter, meta, tree, labels, protect };
+        s.mark(ctx);
+        Ok(s)
+    }
+
+    /// Privacy and clean marks for the settings; what the rules find now.
+    fn mark(&mut self, ctx: &CleanCtx) -> Vec<Found> {
+        let scope = ctx.scope(self.letter);
+        clean::mark(&self.tree, &mut self.labels, &scope)
     }
 
     fn summary(&self) -> ScanSummary {
@@ -204,6 +247,45 @@ struct ScanState {
     helper: Mutex<Option<HelperClient>>,
     /// scan.db writes, one at a time.
     save: Mutex<()>,
+    /// Settings and environment the clean rules, lists and marks use.
+    ctx: RwLock<CleanCtx>,
+    /// What `clean_items` found per drive (for `clean_check`), and the drive it was asked for last.
+    found: Mutex<HashMap<String, Vec<Found>>>,
+    last_items: Mutex<Option<String>>,
+    dupes: DupeState,
+}
+
+/// What CLEAN reads besides a drive's scan.
+#[derive(Clone)]
+struct CleanCtx {
+    mode: Mode,
+    settings: Settings,
+    env: Env,
+}
+
+impl CleanCtx {
+    fn new(mode: Mode, settings: Settings) -> CleanCtx {
+        CleanCtx { mode, settings, env: Env::for_mode(mode) }
+    }
+
+    fn scope(&self, letter: char) -> Scope<'_> {
+        Scope { letter, env: &self.env, settings: &self.settings }
+    }
+}
+
+impl Default for CleanCtx {
+    fn default() -> Self {
+        CleanCtx::new(Mode::Sandbox, Settings::default())
+    }
+}
+
+/// The duplicate search: one at a time, on its own thread.
+#[derive(Default)]
+struct DupeState {
+    running: AtomicBool,
+    cancel: AtomicBool,
+    /// The last finished search of this session.
+    result: Mutex<Option<DupeResult>>,
 }
 
 impl ScanState {
@@ -217,7 +299,7 @@ impl ScanState {
             return Ok(Some(d.clone()));
         }
         let Some((meta, tree)) = engine::load(paths, drive_id)? else { return Ok(None) };
-        let scan = Arc::new(RwLock::new(DriveScan::new(paths, meta, tree)?));
+        let scan = Arc::new(RwLock::new(DriveScan::new(paths, meta, tree, &self.ctx())?));
         // A scan that finished meanwhile wins over the stored one.
         Ok(Some(lock(&self.drives).entry(drive_id.to_owned()).or_insert(scan).clone()))
     }
@@ -252,18 +334,51 @@ impl ScanState {
         let meta = s.meta.clone();
         drop(s);
         let Some(r) = removed else { return (0, summary) };
+        self.persist_removed(paths, meta, vec![(id, r.nodes)]);
+        (r.alloc, summary)
+    }
+
+    /// Records removed subtrees (id, nodes) in scan.db in the background.
+    fn persist_removed(self: &Arc<Self>, paths: &Paths, meta: ScanMeta, removed: Vec<(u32, u64)>) {
+        if removed.is_empty() {
+            return;
+        }
         let (me, paths) = (self.clone(), paths.clone());
         let persist = move || {
             let _one = lock(&me.save);
             // `false`: the scan isn't in scan.db yet; its full save, still to come, carries the removal.
-            if let Err(e) = engine::mark_removed(&paths, &meta, id, r.nodes) {
+            if let Err(e) = engine::mark_removed_many(&paths, &meta, &removed) {
                 eprintln!("devjanitor: removal in {} not saved: {e}", meta.drive);
             }
         };
         if let Err(e) = std::thread::Builder::new().name("scan-db".into()).spawn(persist) {
             eprintln!("devjanitor: removal not saved: {e}");
         }
-        (r.alloc, summary)
+    }
+
+    /// The settings and environment now (real mode: ages count from this moment).
+    fn ctx(&self) -> CleanCtx {
+        let mut c = read(&self.ctx).clone();
+        if c.mode == Mode::Real {
+            c.env.now_ms = engine::now_ms();
+        }
+        c
+    }
+
+    /// New settings; re-marks the loaded drives when what the marks depend on changed.
+    fn set_settings(&self, new: Settings) {
+        let old = std::mem::replace(&mut write(&self.ctx).settings, new.clone());
+        lock(&self.found).clear();
+        let same =
+            old.privacy == new.privacy && old.skip_rules == new.skip_rules && old.big_min_bytes == new.big_min_bytes;
+        if same {
+            return;
+        }
+        let ctx = self.ctx();
+        let loaded: Vec<Shared> = lock(&self.drives).values().cloned().collect();
+        for d in loaded {
+            write(&d).mark(&ctx);
+        }
     }
 }
 
@@ -413,7 +528,7 @@ fn run_scan(
         let _ = app.emit("scan://progress", event);
     };
     let result = engine::scan_drive(&req, &mut lock(&scan.helper), &scan.cancel, &mut tick).and_then(|out| {
-        let s = DriveScan::new(paths, out.meta, out.tree)?;
+        let s = DriveScan::new(paths, out.meta, out.tree, &scan.ctx())?;
         // A cancel during the build still cancels: nothing kept, the previous scan stays.
         if scan.cancel.load(Ordering::SeqCst) {
             return Err(Error::Cancelled);
@@ -424,6 +539,7 @@ fn run_scan(
         Ok(s) => {
             let summary = s.summary();
             let shared = Arc::new(RwLock::new(s));
+            lock(&scan.found).remove(&drive_id);
             lock(&scan.drives).insert(drive_id, shared.clone());
             let _ = app.emit("scan://done", summary);
             Some(shared)
@@ -508,6 +624,9 @@ async fn scan_search(
 /// The item's path relative to the drive root, and where the drive's items are on disk.
 fn locate(paths: &Paths, s: &DriveScan, id: u32) -> devjanitor_core::Result<(String, Place)> {
     query::check(&s.tree, id)?;
+    if s.labels.private(id) {
+        return Err(Error::Refused(format!("{} is a privacy folder", s.tree.path(id))));
+    }
     Ok((s.tree.path(id), Place::new(paths, s.letter)?))
 }
 
@@ -563,6 +682,366 @@ async fn item_recycle(
     .await
 }
 
+// ---- clean ----
+
+/// Read-locks the drive's scan and runs `f` with this moment's settings, on the blocking pool.
+async fn with_clean<T: Send + 'static>(
+    state: &AppState,
+    drive_id: String,
+    f: impl FnOnce(&DriveScan, &Scope, &CleanCtx) -> devjanitor_core::Result<T> + Send + 'static,
+) -> CmdResult<T> {
+    let (paths, scan) = (state.paths()?, state.scan.clone());
+    blocking(move || {
+        let d = scan.need(&paths, &drive_id)?;
+        let ctx = scan.ctx();
+        let s = read(&d);
+        Ok(f(&s, &ctx.scope(s.letter), &ctx)?)
+    })
+    .await
+}
+
+#[tauri::command]
+fn clean_rules() -> Vec<rules::CleanRule> {
+    rules::list()
+}
+
+/// The drive's one-click items, in-use checked now.
+#[tauri::command]
+async fn clean_items(state: State<'_, AppState>, drive_id: String) -> CmdResult<Vec<CleanItem>> {
+    let scan = state.scan.clone();
+    let id = drive_id.clone();
+    with_clean(&state, drive_id, move |s, scope, ctx| {
+        let found = clean::find(&s.tree, &s.labels, scope);
+        let items = clean::items(&s.tree, scope, &id, &found, &Snapshot::take(ctx.mode));
+        lock(&scan.found).insert(id.clone(), found);
+        *lock(&scan.last_items) = Some(id);
+        Ok(items)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InUse {
+    id: String,
+    in_use: Option<String>,
+}
+
+/// RECHECK: who holds the items now. Ids are looked up in what `clean_items` found, the drive asked for
+/// last first; unknown ids are free.
+#[tauri::command]
+async fn clean_check(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<Vec<InUse>> {
+    let (paths, scan) = (state.paths()?, state.scan.clone());
+    blocking(move || {
+        let ctx = scan.ctx();
+        let snap = Snapshot::take(ctx.mode);
+        let mut drives: Vec<(String, Vec<Found>)> =
+            lock(&scan.found).iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let last = lock(&scan.last_items).clone();
+        drives.sort_by_key(|(k, _)| (Some(k) != last.as_ref(), k.clone()));
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            let mut in_use = None;
+            for (drive_id, found) in &drives {
+                let Some(f) = found.iter().find(|f| f.id() == id) else { continue };
+                let Some(d) = scan.get(&paths, drive_id)? else { continue };
+                let s = read(&d);
+                in_use = run::check(&s.tree, &ctx.scope(s.letter), f, &snap);
+                break;
+            }
+            out.push(InUse { id, in_use });
+        }
+        Ok(out)
+    })
+    .await
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CleanReport {
+    freed_bytes: u64,
+    done: Vec<DoneItem>,
+    skipped: Vec<SkippedItem>,
+    free_before: u64,
+    free_after: u64,
+    summary: ScanSummary,
+}
+
+/// The drive's free bytes: Windows' (real), else its total minus what the tree holds (sandbox).
+fn free_now(mode: Mode, paths: &Paths, drive_id: &str, letter: char) -> Option<u64> {
+    match mode {
+        Mode::Real => run::free_bytes(letter),
+        _ => sandbox_drives(paths).into_iter().find(|d| d.id == drive_id).map(|d| d.total_bytes - d.used_bytes),
+    }
+}
+
+/// Deletes the items for good, one by one: re-checked (in use, protected, private, still there), deleted
+/// without holding the drive's lock, then dropped from the tree. `clean://progress` before each item.
+#[tauri::command]
+async fn clean_run(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    drive_id: String,
+    ids: Vec<String>,
+) -> CmdResult<CleanReport> {
+    let (paths, scan) = (state.paths()?, state.scan.clone());
+    blocking(move || {
+        clean_drive(&scan, &paths, &drive_id, &ids, &mut |p| {
+            let _ = app.emit("clean://progress", p);
+        })
+    })
+    .await
+}
+
+/// `clean_run`'s work; `progress` gets `clean://progress`.
+fn clean_drive(
+    scan: &Arc<ScanState>,
+    paths: &Paths,
+    drive_id: &str,
+    ids: &[String],
+    progress: &mut dyn FnMut(CleanProgress),
+) -> CmdResult<CleanReport> {
+    let d = scan.need(paths, drive_id)?;
+    let ctx = scan.ctx();
+    let (jobs, mut skipped, place, letter) = {
+        let s = read(&d);
+        let scope = ctx.scope(s.letter);
+        let found = clean::find(&s.tree, &s.labels, &scope);
+        let (jobs, skipped) = run::plan(&s.tree, &s.labels, &s.protect, &scope, &found, ids);
+        let place = Place::new(paths, s.letter)?;
+        (jobs, skipped, place, s.letter)
+    };
+    let free_before = free_now(ctx.mode, paths, drive_id, letter).unwrap_or(0);
+    let snap = Snapshot::take(ctx.mode);
+    let total = jobs.len() as u64;
+    let (mut freed, mut done, mut removed) = (0u64, Vec::new(), Vec::new());
+    for (i, job) in jobs.iter().enumerate() {
+        progress(CleanProgress { done: i as u64, total, freed_bytes: freed, at: Some(job.path.clone()) });
+        let outcome = run::execute(job, &place, &snap);
+        let pruned = run::prune(&mut write(&d).tree, &place, job);
+        freed += pruned.freed;
+        let (ok, skip) = run::report(job, &outcome, &pruned);
+        done.extend(ok);
+        skipped.extend(skip);
+        removed.extend(pruned.removed);
+    }
+    progress(CleanProgress { done: total, total, freed_bytes: freed, at: None });
+    let (summary, meta) = {
+        let s = read(&d);
+        (s.summary(), s.meta.clone())
+    };
+    scan.persist_removed(paths, meta, removed);
+    lock(&scan.found).remove(drive_id);
+    let free_after = free_now(ctx.mode, paths, drive_id, letter).unwrap_or(free_before + freed);
+    Ok(CleanReport { freed_bytes: freed, done, skipped, free_before, free_after, summary })
+}
+
+/// Windows Settings → System → Storage (where the admin-only items are cleaned).
+#[tauri::command]
+async fn clean_open_windows() -> CmdResult<()> {
+    blocking(|| Ok(actions::open_storage_settings()?)).await
+}
+
+#[tauri::command]
+async fn list_big(state: State<'_, AppState>, drive_id: String, limit: u32) -> CmdResult<ListResult> {
+    let id = drive_id.clone();
+    with_clean(&state, drive_id, move |s, scope, _| Ok(lists::big(&s.tree, &s.labels, scope, &id, limit as usize)))
+        .await
+}
+
+#[tauri::command]
+async fn list_packs(state: State<'_, AppState>, drive_id: String, limit: u32) -> CmdResult<ListResult> {
+    let id = drive_id.clone();
+    with_clean(&state, drive_id, move |s, scope, _| Ok(lists::packs(&s.tree, &s.labels, scope, &id, limit as usize)))
+        .await
+}
+
+#[tauri::command]
+async fn list_system(state: State<'_, AppState>, drive_id: String) -> CmdResult<Vec<SystemItem>> {
+    let id = drive_id.clone();
+    with_clean(&state, drive_id, move |s, scope, _| Ok(lists::system(&s.tree, &s.labels, scope, &id))).await
+}
+
+/// Starts the duplicate search over the given drives (the profile's drive: the user folder only);
+/// `{ started: false }` while one runs. Then `dupes://progress`, and `dupes://done` or `dupes://error`.
+#[tauri::command]
+async fn dupes_start(app: AppHandle, state: State<'_, AppState>, drive_ids: Vec<String>) -> CmdResult<Started> {
+    let (paths, scan) = (state.paths()?, state.scan.clone());
+    if scan.dupes.running.swap(true, Ordering::SeqCst) {
+        return Ok(Started { started: false });
+    }
+    scan.dupes.cancel.store(false, Ordering::SeqCst);
+    let me = scan.clone();
+    std::thread::Builder::new()
+        .name("dupes".into())
+        .spawn(move || {
+            let first = drive_ids.first().cloned().unwrap_or_default();
+            let mut last: Option<Instant> = None;
+            let mut progress = |p: DupeProgress| {
+                if p.done < p.total && last.is_some_and(|l| l.elapsed() < PROGRESS_EVERY) {
+                    return;
+                }
+                last = Some(Instant::now());
+                let _ = app.emit("dupes://progress", p);
+            };
+            match run_dupes(&me, &paths, &drive_ids, &mut progress) {
+                Ok(r) => {
+                    *lock(&me.dupes.result) = Some(r.clone());
+                    let _ = app.emit("dupes://done", r);
+                }
+                Err((drive, e)) => {
+                    let drive = drive.unwrap_or(first);
+                    let _ = app
+                        .emit("dupes://error", ErrorEvent { drive_id: &drive, code: e.code(), message: e.to_string() });
+                }
+            }
+            me.dupes.running.store(false, Ordering::SeqCst);
+        })
+        .map_err(|e| {
+            scan.dupes.running.store(false, Ordering::SeqCst);
+            cmd_err("internal", e.to_string())
+        })?;
+    Ok(Started { started: true })
+}
+
+/// The search, on its thread. Errors carry the drive they belong to, if one.
+fn run_dupes(
+    scan: &ScanState,
+    paths: &Paths,
+    drive_ids: &[String],
+    progress: &mut dyn FnMut(DupeProgress),
+) -> Result<DupeResult, (Option<String>, Error)> {
+    let ctx = scan.ctx();
+    let mut cands = Vec::new();
+    for id in drive_ids {
+        let fail = |e: CmdError| (Some(id.clone()), Error::Refused(e.message));
+        let d = scan.get(paths, id).map_err(fail)?.ok_or_else(|| (Some(id.clone()), Error::NotScanned(id.clone())))?;
+        let s = read(&d);
+        let scope = ctx.scope(s.letter);
+        let place = Place::new(paths, s.letter).map_err(|e| (Some(id.clone()), e))?;
+        let found = clean::find(&s.tree, &s.labels, &scope);
+        let user_only = scope.profile().is_some();
+        cands.extend(dupes::candidates(&s.tree, &s.labels, &scope, &place, id, &found, user_only));
+    }
+    dupes::search(cands, &scan.dupes.cancel, progress).map_err(|e| (None, e))
+}
+
+#[tauri::command]
+fn dupes_cancel(state: State<'_, AppState>) {
+    if state.scan.dupes.running.load(Ordering::SeqCst) {
+        state.scan.dupes.cancel.store(true, Ordering::SeqCst);
+    }
+}
+
+#[tauri::command]
+fn dupes_result(state: State<'_, AppState>) -> Option<DupeResult> {
+    lock(&state.scan.dupes.result).clone()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ItemRef {
+    drive_id: String,
+    node_id: u32,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SkippedRef {
+    drive_id: String,
+    node_id: u32,
+    reason: SkipReason,
+    detail: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecycleManyResult {
+    removed_bytes: u64,
+    done: Vec<ItemRef>,
+    skipped: Vec<SkippedRef>,
+}
+
+/// Why an item can't be recycled, as a skip.
+fn skip_of(e: &Error) -> (SkipReason, Option<String>) {
+    match e {
+        Error::Protected(_) => (SkipReason::Protected, None),
+        Error::Gone(_) | Error::NotScanned(_) => (SkipReason::Gone, None),
+        // an id the tree doesn't know
+        Error::Refused(_) => (SkipReason::Gone, None),
+        Error::Cancelled => (SkipReason::Failed, Some("cancelled".into())),
+        e => (SkipReason::Failed, Some(e.to_string())),
+    }
+}
+
+/// Moves the items to the Recycle Bin in one Windows operation (sandbox: its own bin), checked one by one
+/// like item_recycle; recycled and missing items leave the trees.
+fn recycle_items(scan: &Arc<ScanState>, paths: &Paths, items: Vec<ItemRef>, owner: Option<isize>) -> RecycleManyResult {
+    let mut out = RecycleManyResult { removed_bytes: 0, done: Vec::new(), skipped: Vec::new() };
+    let mut seen = std::collections::HashSet::new();
+    let mut todo: Vec<(ItemRef, Shared, (Place, String))> = Vec::new();
+    for it in items {
+        if !seen.insert(it.clone()) {
+            continue;
+        }
+        let checked = (|| {
+            let d = scan.need(paths, &it.drive_id).map_err(|_| (SkipReason::Gone, None))?;
+            let s = read(&d);
+            let id = it.node_id;
+            if query::check(&s.tree, id).is_ok() && (s.labels.private(id) || s.labels.holds_private(id)) {
+                return Err((SkipReason::Private, None));
+            }
+            let rel = actions::recyclable(&s.tree, &s.labels, &s.protect, id).map_err(|e| skip_of(&e))?;
+            let place = Place::new(paths, s.letter).map_err(|e| skip_of(&e))?;
+            drop(s);
+            Ok((d, (place, rel)))
+        })();
+        match checked {
+            Ok((d, job)) => todo.push((it, d, job)),
+            Err((reason, detail)) => {
+                out.skipped.push(SkippedRef { drive_id: it.drive_id, node_id: it.node_id, reason, detail });
+            }
+        }
+    }
+    let jobs: Vec<(Place, String)> = todo.iter().map(|(_, _, j)| j.clone()).collect();
+    let results = actions::recycle_many(&jobs, owner);
+    for ((it, d, _), r) in todo.into_iter().zip(results) {
+        match r {
+            Ok(()) => {
+                out.removed_bytes += scan.drop_node(paths, &d, it.node_id).0;
+                out.done.push(it);
+            }
+            Err(e) => {
+                if matches!(e, Error::Gone(_)) {
+                    scan.drop_node(paths, &d, it.node_id);
+                }
+                let (reason, detail) = skip_of(&e);
+                out.skipped.push(SkippedRef { drive_id: it.drive_id, node_id: it.node_id, reason, detail });
+            }
+        }
+    }
+    out
+}
+
+#[tauri::command]
+async fn items_recycle(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    items: Vec<ItemRef>,
+) -> CmdResult<RecycleManyResult> {
+    let (paths, scan) = (state.paths()?, state.scan.clone());
+    let owner = owner_window(&app);
+    blocking(move || Ok(recycle_items(&scan, &paths, items, owner))).await
+}
+
+/// The Windows folder picker; the folder as the app names it (sandbox: a fake drive's folder → `C:\…`).
+#[tauri::command]
+async fn pick_folder(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Option<String>> {
+    let paths = state.paths()?;
+    let owner = owner_window(&app);
+    blocking(move || Ok(actions::pick_folder(owner)?.map(|p| actions::logical_folder(&paths, &p)))).await
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(startup())
@@ -581,7 +1060,20 @@ pub fn run() {
             scan_types,
             scan_search,
             item_show,
-            item_recycle
+            item_recycle,
+            clean_rules,
+            clean_items,
+            clean_check,
+            clean_run,
+            clean_open_windows,
+            list_big,
+            list_packs,
+            list_system,
+            dupes_start,
+            dupes_cancel,
+            dupes_result,
+            items_recycle,
+            pick_folder
         ])
         .build(tauri::generate_context!())
         .expect("error while building DevJanitor")
@@ -592,6 +1084,7 @@ pub fn run() {
                 // A running scan stops; tell the helper to quit. Skipped while a scan holds it: the
                 // helper then exits by itself when our end of the pipe closes with this process.
                 scan.cancel.store(true, Ordering::SeqCst);
+                scan.dupes.cancel.store(true, Ordering::SeqCst);
                 if let Ok(mut helper) = scan.helper.try_lock() {
                     helper.take();
                 };
@@ -631,7 +1124,7 @@ mod tests {
             owner_window: None,
         };
         let out = engine::scan_drive(&req, &mut None, &AtomicBool::new(false), &mut |_| {}).unwrap();
-        Arc::new(RwLock::new(DriveScan::new(paths, out.meta, out.tree).unwrap()))
+        Arc::new(RwLock::new(DriveScan::new(paths, out.meta, out.tree, &CleanCtx::default()).unwrap()))
     }
 
     #[test]
@@ -710,5 +1203,143 @@ mod tests {
             serde_json::to_string(&e).unwrap(),
             r#"{"driveId":"C:","phase":"build","entries":3,"bytes":4,"done":1,"total":2,"at":null}"#
         );
+    }
+
+    fn with_drives(paths: &Paths, ids: &[&str]) -> Arc<ScanState> {
+        let state = Arc::new(ScanState::default());
+        for id in ids {
+            let d = scan(paths, id);
+            lock(&state.drives).insert((*id).into(), d.clone());
+            state.save(paths, &d);
+        }
+        state
+    }
+
+    fn item_id(state: &ScanState, path: &str) -> String {
+        let d = lock(&state.drives).get("C:").unwrap().clone();
+        let s = read(&d);
+        let ctx = state.ctx();
+        let found = clean::find(&s.tree, &s.labels, &ctx.scope('C'));
+        let items = clean::items(&s.tree, &ctx.scope('C'), "C:", &found, &Snapshot::default());
+        items.into_iter().find(|i| i.path == path).unwrap().id
+    }
+
+    #[test]
+    fn clean_run_reports_prunes_and_persists() {
+        let (_tmp, paths) = sandbox_paths("clean");
+        let state = with_drives(&paths, &["C:"]);
+        let target = item_id(&state, r"C:\Users\me\Projects\notes-sync\target");
+        let busy = item_id(&state, r"C:\Users\me\Projects\weather-cli\node_modules");
+        let before = read(lock(&state.drives).get("C:").unwrap()).summary();
+        let used = |p: &Paths| sandbox_drives(p).into_iter().find(|d| d.id == "C:").unwrap().used_bytes;
+        let used_before = used(&paths);
+        let mut ticks = Vec::new();
+        let r = clean_drive(&state, &paths, "C:", &[target.clone(), busy.clone()], &mut |p| ticks.push(p)).unwrap();
+        assert_eq!(r.done.len(), 1);
+        assert_eq!(r.done[0].id, target);
+        assert!((r.freed_bytes as f64 / (1u64 << 30) as f64 - 19.8).abs() < 0.01);
+        assert_eq!((r.skipped[0].id.as_str(), r.skipped[0].reason), (busy.as_str(), SkipReason::InUse));
+        // free bytes come from what is on the fake drive (manifest sizes): within rounding of the scan's
+        let near = |a: u64, b: u64| a.abs_diff(b) < b / 100;
+        assert!(near(r.free_after - r.free_before, r.freed_bytes), "{r:?}");
+        assert!(near(used_before - used(&paths), r.freed_bytes), "drives_list sees the freed bytes");
+        assert!(r.free_before > 0);
+        assert_eq!(r.summary.alloc_bytes, before.alloc_bytes - r.freed_bytes);
+        assert_eq!(ticks.len(), 3, "one per item and the last");
+        assert!(!paths.sandbox_drive_root("C").unwrap().join("Users/me/Projects/notes-sync/target").exists());
+
+        let v = serde_json::to_value(&r).unwrap();
+        let mut keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["done", "freeAfter", "freeBefore", "freedBytes", "skipped", "summary"]);
+        assert_eq!(v["skipped"][0]["reason"], "inUse");
+        assert_eq!(v["skipped"][0]["detail"], "node.exe");
+        assert_eq!(serde_json::to_value(&ticks[0]).unwrap().as_object().unwrap().len(), 4);
+
+        // the removal reaches scan.db
+        let t = Instant::now();
+        while engine::list(&paths).unwrap()[0].nodes != r.summary.nodes {
+            assert!(t.elapsed() < Duration::from_secs(10), "removal not saved");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let fresh = ScanState::default();
+        assert_eq!(read(&fresh.need(&paths, "C:").unwrap()).summary().alloc_bytes, r.summary.alloc_bytes);
+    }
+
+    #[test]
+    fn settings_remark_and_recycle_many() {
+        let (_tmp, paths) = sandbox_paths("many");
+        let state = with_drives(&paths, &["C:"]);
+        let d = lock(&state.drives).get("C:").unwrap().clone();
+        let node = |rel: &str| read(&d).tree.find(rel).unwrap();
+        let notes = node(r"Users\me\Projects\notes-sync");
+        assert!(!read(&d).labels.private(notes));
+        state
+            .set_settings(Settings { privacy: vec![r"C:\Users\me\Projects\notes-sync".into()], ..Settings::default() });
+        assert!(read(&d).labels.private(notes));
+        assert!(read(&d).labels.holds_private(node(r"Users\me\Projects")));
+
+        let pdf = node(r"Users\me\Desktop\论文终稿.pdf");
+        let msi = node(r"Users\me\Desktop\node-v24.11.0-x64.msi");
+        let r = |drive: &str, n: u32| ItemRef { drive_id: drive.into(), node_id: n };
+        let items = vec![
+            r("C:", pdf),
+            r("C:", msi),
+            r("C:", pdf),
+            r("C:", notes),
+            r("C:", node("Windows")),
+            r("F:", 1),
+            r("C:", u32::MAX),
+        ];
+        let out = recycle_items(&state, &paths, items, None);
+        assert_eq!(out.done, [r("C:", pdf), r("C:", msi)]);
+        let reasons: Vec<(u32, SkipReason)> = out.skipped.iter().map(|s| (s.node_id, s.reason)).collect();
+        assert_eq!(
+            reasons,
+            [
+                (notes, SkipReason::Private),
+                (node("Windows"), SkipReason::Protected),
+                (1, SkipReason::Gone),
+                (u32::MAX, SkipReason::Gone)
+            ]
+        );
+        assert!(out.removed_bytes > 0);
+        assert!(!read(&d).tree.is_live(pdf));
+        let v = serde_json::to_value(&out).unwrap();
+        assert_eq!(v["done"][0], serde_json::json!({"driveId": "C:", "nodeId": pdf}));
+        assert_eq!(
+            v["skipped"][0],
+            serde_json::json!({"driveId": "C:", "nodeId": notes, "reason": "private", "detail": null})
+        );
+        assert_eq!(v["removedBytes"].as_u64(), Some(out.removed_bytes));
+
+        // the privacy folder is closed to item_show too
+        let s = read(&d);
+        assert_eq!(CmdError::from(locate(&paths, &s, notes).unwrap_err()).code, "refused");
+    }
+
+    #[test]
+    fn dupes_over_drives() {
+        let (_tmp, paths) = sandbox_paths("dupes");
+        let state = with_drives(&paths, &["C:", "D:"]);
+        let mut phases = Vec::new();
+        let r = run_dupes(&state, &paths, &["C:".into(), "D:".into()], &mut |p| phases.push(p.phase)).unwrap();
+        assert_eq!(r.groups.len(), 5);
+        assert_eq!(r.files, 14);
+        assert!(!phases.is_empty());
+        let (drive, e) = run_dupes(&state, &paths, &["C:".into(), "F:".into()], &mut |_| {}).unwrap_err();
+        assert_eq!((drive.as_deref(), e.code()), (Some("F:"), "notScanned"));
+        state.dupes.cancel.store(true, Ordering::SeqCst);
+        let (drive, e) = run_dupes(&state, &paths, &["C:".into()], &mut |_| {}).unwrap_err();
+        assert_eq!((drive, e.code()), (None, "cancelled"));
+    }
+
+    #[test]
+    fn clean_ctx_counts_from_now_in_real_mode() {
+        let ctx = CleanCtx::new(Mode::Sandbox, Settings::default());
+        assert_eq!(ctx.env.now_ms, sandbox::today_ms());
+        let state =
+            ScanState { ctx: RwLock::new(CleanCtx::new(Mode::Real, Settings::default())), ..ScanState::default() };
+        assert!(state.ctx().env.now_ms >= engine::now_ms() - 1000);
     }
 }

@@ -184,10 +184,29 @@ pub fn ext_of(name: &str) -> Option<&str> {
 }
 
 const LOCK_BIT: u8 = 0x80;
-const CAT_MASK: u8 = 0x0f;
+/// A privacy folder or inside one (`Settings::privacy`).
+const PRIVATE_BIT: u8 = 0x40;
+/// One-click cleanable / for the owner to decide (`crate::clean::mark`).
+const ASK_BIT: u8 = 0x20;
+const AUTO_BIT: u8 = 0x10;
+/// A folder with a privacy folder somewhere below it.
+const HOLDS_PRIVATE_BIT: u8 = 0x08;
+const CAT_MASK: u8 = 0x07;
+/// The bits that depend on settings and the clean rules (cleared by [`Labels::clear_marks`]).
+const MARKS: u8 = PRIVATE_BIT | ASK_BIT | AUTO_BIT | HOLDS_PRIVATE_BIT;
 
-/// Category and lock of every node, index = [`NodeId`]. Nodes not reachable from the root (removed)
-/// keep `Other`, unlocked.
+/// What cleaning makes of a node (`Row.clean`): `auto` = inside an item of one-click cleaning, `ask` =
+/// listed for the owner to decide (big file, installer / archive, system item).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CleanMark {
+    Auto,
+    Ask,
+}
+
+/// Category and lock of every node, index = [`NodeId`]; plus the privacy and clean marks set by
+/// [`Labels::mark_private`] and `crate::clean::mark`. Nodes not reachable from the root (removed) keep
+/// `Other`, unlocked.
 #[derive(Clone, Debug)]
 pub struct Labels {
     bits: Vec<u8>,
@@ -271,6 +290,73 @@ impl Labels {
 
     pub fn lock(&self, id: NodeId) -> bool {
         self.bits[id as usize] & LOCK_BIT != 0
+    }
+
+    /// A privacy folder or anything inside one.
+    pub fn private(&self, id: NodeId) -> bool {
+        self.bits[id as usize] & PRIVATE_BIT != 0
+    }
+
+    /// Strictly inside a privacy folder (the folder itself is not: it is shown, closed).
+    pub fn inside_private(&self, tree: &Tree, id: NodeId) -> bool {
+        id != 0 && self.private(id) && self.private(tree.node(id).parent)
+    }
+
+    /// A folder with a privacy folder below it (recycling or cleaning it would touch that folder).
+    pub fn holds_private(&self, id: NodeId) -> bool {
+        self.bits[id as usize] & HOLDS_PRIVATE_BIT != 0
+    }
+
+    /// `Row.clean`: none for protected or private nodes; auto wins over ask.
+    pub fn clean(&self, id: NodeId) -> Option<CleanMark> {
+        let b = self.bits[id as usize];
+        if b & (LOCK_BIT | PRIVATE_BIT) != 0 {
+            None
+        } else if b & AUTO_BIT != 0 {
+            Some(CleanMark::Auto)
+        } else if b & ASK_BIT != 0 {
+            Some(CleanMark::Ask)
+        } else {
+            None
+        }
+    }
+
+    /// Clears the privacy and clean marks (before marking them again for new settings).
+    pub fn clear_marks(&mut self) {
+        for b in &mut self.bits {
+            *b &= !MARKS;
+        }
+    }
+
+    /// Marks `id` and its whole (live) subtree.
+    pub(crate) fn mark_tree(&mut self, tree: &Tree, id: NodeId, mark: CleanMark) {
+        let bit = match mark {
+            CleanMark::Auto => AUTO_BIT,
+            CleanMark::Ask => ASK_BIT,
+        };
+        self.set_tree(tree, id, bit);
+    }
+
+    fn set_tree(&mut self, tree: &Tree, id: NodeId, bit: u8) {
+        let mut stack = vec![id];
+        while let Some(x) = stack.pop() {
+            self.bits[x as usize] |= bit;
+            stack.extend_from_slice(tree.children(x));
+        }
+    }
+
+    /// Marks the privacy folders `rels` (relative to the drive root; missing ones are ignored), everything
+    /// inside them, and every folder above them as holding one.
+    pub fn mark_private(&mut self, tree: &Tree, rels: &[String]) {
+        for rel in rels {
+            let Some(id) = tree.find(rel) else { continue };
+            self.set_tree(tree, id, PRIVATE_BIT);
+            let mut cur = id;
+            while cur != 0 {
+                cur = tree.node(cur).parent;
+                self.bits[cur as usize] |= HOLDS_PRIVATE_BIT;
+            }
+        }
     }
 
     pub fn len(&self) -> usize {

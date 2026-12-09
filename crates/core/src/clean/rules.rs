@@ -1,0 +1,410 @@
+//! The one-click rules (docs/requirements.md「清理」): one table. Paths are relative to their base and
+//! `\`-separated; a segment may hold one `*` (any run of characters), matched ASCII-case-insensitively.
+//!
+//! - proj: dependency / build folders found by name anywhere in the owner's folders (not under
+//!   `AppData`, not inside app / system / cache places), only next to (or holding) their project's marker.
+//!   Deleted whole.
+//! - dl / app / sys: fixed places below the user profile (real: `%USERPROFILE%`, sandbox `Users\me`),
+//!   the system drive's root or every drive's root. Cache folders lose their contents (the folder stays);
+//!   file patterns (`thumbcache_*.db`) are deleted file by file.
+//! - admin rules are listed with their size and never cleaned by the app.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Group {
+    Proj,
+    Dl,
+    App,
+    Sys,
+}
+
+impl Group {
+    pub const ALL: [Group; 4] = [Group::Proj, Group::Dl, Group::App, Group::Sys];
+}
+
+/// Where a path rule's paths start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Base {
+    /// The user profile (on its drive only).
+    Profile,
+    /// The system drive's root.
+    System,
+    /// Every drive's root.
+    Drive,
+}
+
+/// What cleaning a target deletes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    /// Everything inside the folder; the folder stays.
+    Contents,
+    /// The item itself (a project's dependency folder, a cache file).
+    Whole,
+}
+
+/// The project marker a dependency / build folder must have.
+#[derive(Clone, Copy, Debug)]
+pub enum Marker {
+    /// A sibling with one of these names (globs).
+    Sibling(&'static [&'static str]),
+    /// A child with one of these names.
+    Inside(&'static [&'static str]),
+    /// Inside a project (any [`PROJECT_MARKERS`] at or above its folder) and next to one of these.
+    InProject(&'static [&'static str]),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Find {
+    Proj {
+        names: &'static [&'static str],
+        marker: Marker,
+        /// All matches in one project are one item (`__pycache__` in every package).
+        merge: bool,
+    },
+    Paths {
+        base: Base,
+        paths: &'static [&'static str],
+        how: How,
+        /// The folder the item shows (relative to the base) when the targets are several; else the largest.
+        show: Option<&'static str>,
+    },
+}
+
+/// The programs that hold a rule's folders (`clean::inuse`). A process holds them if its exe name is in
+/// `exe`; or its exe is in `host` and its command line contains one of `args`; or its image path
+/// contains one of `path`. Lower-case.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Holders {
+    pub exe: &'static [&'static str],
+    pub host: &'static [&'static str],
+    pub args: &'static [&'static str],
+    pub path: &'static [&'static str],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Rule {
+    /// `CleanRule.id`; stable (settings store it).
+    pub id: &'static str,
+    pub group: Group,
+    pub name: &'static str,
+    /// Needs admin: listed, never cleaned by the app.
+    pub admin: bool,
+    /// Its places are protected but cleaning them is what the rule is for (the Recycle Bin).
+    pub in_protected: bool,
+    pub find: Find,
+    pub holders: Holders,
+}
+
+/// Names that mark a project folder (for [`Marker::InProject`]).
+pub const PROJECT_MARKERS: &[&str] = &[
+    "package.json",
+    "Cargo.toml",
+    "pyproject.toml",
+    "setup.py",
+    "setup.cfg",
+    "requirements.txt",
+    "Pipfile",
+    "build.gradle*",
+    "settings.gradle*",
+    "pom.xml",
+    "go.mod",
+    "*.csproj",
+    "*.fsproj",
+    "*.sln",
+    ".git",
+];
+
+/// Tool folders never looked into when they are not an item themselves (their insides are not the
+/// owner's projects: a package's `node_modules` inside `node_modules` belongs to the outer one).
+pub const NO_DESCEND: &[&str] = &[
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".gradle",
+    ".next",
+    ".nuxt",
+    ".svelte-kit",
+    ".turbo",
+    ".parcel-cache",
+    ".git",
+];
+
+const NODE_HOST: &[&str] = &["node.exe"];
+const PY_HOST: &[&str] = &["python.exe", "pythonw.exe", "py.exe"];
+const JAVA_HOST: &[&str] = &["java.exe", "javaw.exe"];
+const NONE: Holders = Holders { exe: &[], host: &[], args: &[], path: &[] };
+
+const fn exe(names: &'static [&'static str]) -> Holders {
+    Holders { exe: names, host: &[], args: &[], path: &[] }
+}
+
+const fn proj(id: &'static str, name: &'static str, names: &'static [&'static str], marker: Marker) -> Rule {
+    Rule {
+        id,
+        group: Group::Proj,
+        name,
+        admin: false,
+        in_protected: false,
+        find: Find::Proj { names, marker, merge: false },
+        holders: NONE,
+    }
+}
+
+const fn at(
+    id: &'static str,
+    group: Group,
+    name: &'static str,
+    base: Base,
+    paths: &'static [&'static str],
+    show: Option<&'static str>,
+    holders: Holders,
+) -> Rule {
+    Rule {
+        id,
+        group,
+        name,
+        admin: false,
+        in_protected: false,
+        find: Find::Paths { base, paths, how: How::Contents, show },
+        holders,
+    }
+}
+
+const fn admin(id: &'static str, name: &'static str, paths: &'static [&'static str]) -> Rule {
+    Rule {
+        id,
+        group: Group::Sys,
+        name,
+        admin: true,
+        in_protected: true,
+        find: Find::Paths { base: Base::System, paths, how: How::Contents, show: None },
+        holders: NONE,
+    }
+}
+
+use Base::{Drive, Profile};
+use Group::{App, Dl, Sys};
+
+#[rustfmt::skip]
+pub const RULES: &[Rule] = &[
+    // ---- proj: deleted whole; the project is the folder holding the marker
+    proj("node_modules", "node_modules", &["node_modules"], Marker::Sibling(&["package.json"])),
+    proj("venv", "Python 虚拟环境", &[".venv", "venv"], Marker::Inside(&["pyvenv.cfg"])),
+    Rule {
+        id: "pycache", group: Group::Proj, name: "__pycache__", admin: false, in_protected: false,
+        find: Find::Proj { names: &["__pycache__"], marker: Marker::InProject(&["*.py"]), merge: true },
+        holders: NONE,
+    },
+    proj("cargo-target", "Rust target", &["target"], Marker::Sibling(&["Cargo.toml"])),
+    proj("web-build", "前端构建产物",
+        &["dist", "build", ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache"],
+        Marker::Sibling(&["package.json"])),
+    proj("gradle-build", "Gradle 构建产物", &[".gradle", "build"], Marker::Sibling(&["build.gradle*", "settings.gradle*"])),
+    proj("dotnet-build", ".NET bin / obj", &["bin", "obj"], Marker::Sibling(&["*.csproj", "*.fsproj", "*.vbproj"])),
+
+    // ---- dl: package managers' download caches (contents)
+    at("npm", Dl, "npm", Profile, &[r"AppData\Local\npm-cache"], None,
+        Holders { exe: &["npm.exe"], host: NODE_HOST, args: &["npm-cli.js", "npx-cli.js"], path: &[] }),
+    at("pnpm", Dl, "pnpm", Profile, &[r"AppData\Local\pnpm\store", r"AppData\Local\pnpm-cache"], None,
+        Holders { exe: &["pnpm.exe"], host: NODE_HOST, args: &["pnpm.cjs", "pnpm.js", r"\pnpm\bin"], path: &[] }),
+    at("yarn", Dl, "Yarn", Profile, &[r"AppData\Local\Yarn\Cache"], None,
+        Holders { exe: &["yarn.exe"], host: NODE_HOST, args: &["yarn.js", "yarn.cjs", r"\yarn\bin"], path: &[] }),
+    at("bun", Dl, "Bun", Profile, &[r".bun\install\cache"], None, exe(&["bun.exe", "bunx.exe"])),
+    at("pip", Dl, "pip", Profile, &[r"AppData\Local\pip\cache"], None,
+        Holders { exe: &["pip.exe", "pip3.exe"], host: PY_HOST, args: &["-m pip", r"\pip\", "pip.exe"], path: &[] }),
+    at("uv", Dl, "uv", Profile, &[r"AppData\Local\uv\cache"], None, exe(&["uv.exe", "uvx.exe"])),
+    at("poetry", Dl, "Poetry", Profile, &[r"AppData\Local\pypoetry\Cache"], None,
+        Holders { exe: &["poetry.exe"], host: PY_HOST, args: &["poetry"], path: &[] }),
+    at("conda", Dl, "Conda", Profile, &[r".conda\pkgs", r"miniconda3\pkgs", r"anaconda3\pkgs"], None,
+        Holders { exe: &["conda.exe", "mamba.exe", "micromamba.exe"], host: PY_HOST, args: &["conda"], path: &[] }),
+    at("cargo", Dl, "cargo", Profile, &[r".cargo\registry", r".cargo\git"], Some(".cargo"),
+        exe(&["cargo.exe", "rustc.exe"])),
+    at("nuget", Dl, "NuGet", Profile, &[r".nuget\packages"], None,
+        Holders { exe: &["nuget.exe", "msbuild.exe"], host: &["dotnet.exe"], args: &["nuget", "restore", "build", "msbuild"], path: &[] }),
+    at("gradle", Dl, "Gradle", Profile, &[r".gradle\caches"], None,
+        Holders { exe: &["gradle.exe"], host: JAVA_HOST, args: &["gradle"], path: &[] }),
+    at("maven", Dl, "Maven", Profile, &[r".m2\repository"], None,
+        Holders { exe: &["mvn.exe", "mvnd.exe"], host: JAVA_HOST, args: &["maven", "plexus-classworlds"], path: &[] }),
+    at("go", Dl, "Go", Profile, &[r"go\pkg\mod", r"AppData\Local\go-build"], None, exe(&["go.exe", "gopls.exe"])),
+    at("playwright", Dl, "Playwright", Profile, &[r"AppData\Local\ms-playwright"], None,
+        Holders { exe: &[], host: NODE_HOST, args: &["playwright"], path: &[r"\ms-playwright\"] }),
+    at("electron", Dl, "Electron", Profile, &[r"AppData\Local\electron\Cache", r"AppData\Local\electron-builder\Cache"], None,
+        Holders { exe: &["electron.exe"], host: NODE_HOST, args: &["electron-builder", r"\electron\"], path: &[] }),
+
+    // ---- app: cache subfolders only (never profiles, cookies, passwords, settings)
+    at("chrome", App, "Chrome", Profile, &[
+        r"AppData\Local\Google\Chrome\User Data\*\Cache",
+        r"AppData\Local\Google\Chrome\User Data\*\Code Cache",
+        r"AppData\Local\Google\Chrome\User Data\*\GPUCache",
+        r"AppData\Local\Google\Chrome\User Data\*\Service Worker\CacheStorage",
+        r"AppData\Local\Google\Chrome\User Data\ShaderCache",
+        r"AppData\Local\Google\Chrome\User Data\GrShaderCache",
+    ], Some(r"AppData\Local\Google\Chrome\User Data"), exe(&["chrome.exe"])),
+    at("edge", App, "Edge", Profile, &[
+        r"AppData\Local\Microsoft\Edge\User Data\*\Cache",
+        r"AppData\Local\Microsoft\Edge\User Data\*\Code Cache",
+        r"AppData\Local\Microsoft\Edge\User Data\*\GPUCache",
+        r"AppData\Local\Microsoft\Edge\User Data\*\Service Worker\CacheStorage",
+        r"AppData\Local\Microsoft\Edge\User Data\ShaderCache",
+        r"AppData\Local\Microsoft\Edge\User Data\GrShaderCache",
+    ], Some(r"AppData\Local\Microsoft\Edge"), exe(&["msedge.exe"])),
+    at("brave", App, "Brave", Profile, &[
+        r"AppData\Local\BraveSoftware\Brave-Browser\User Data\*\Cache",
+        r"AppData\Local\BraveSoftware\Brave-Browser\User Data\*\Code Cache",
+        r"AppData\Local\BraveSoftware\Brave-Browser\User Data\*\GPUCache",
+        r"AppData\Local\BraveSoftware\Brave-Browser\User Data\*\Service Worker\CacheStorage",
+        r"AppData\Local\BraveSoftware\Brave-Browser\User Data\ShaderCache",
+        r"AppData\Local\BraveSoftware\Brave-Browser\User Data\GrShaderCache",
+    ], Some(r"AppData\Local\BraveSoftware\Brave-Browser\User Data"), exe(&["brave.exe"])),
+    at("firefox", App, "Firefox", Profile, &[r"AppData\Local\Mozilla\Firefox\Profiles\*\cache2"],
+        Some(r"AppData\Local\Mozilla\Firefox\Profiles"), exe(&["firefox.exe"])),
+    at("vscode", App, "VS Code", Profile, &[
+        r"AppData\Roaming\Code\Cache",
+        r"AppData\Roaming\Code\CachedData",
+        r"AppData\Roaming\Code\Code Cache",
+        r"AppData\Roaming\Code\GPUCache",
+        r"AppData\Roaming\Code\CachedExtensionVSIXs",
+    ], Some(r"AppData\Roaming\Code"), exe(&["code.exe"])),
+    at("cursor", App, "Cursor", Profile, &[
+        r"AppData\Roaming\Cursor\Cache",
+        r"AppData\Roaming\Cursor\CachedData",
+        r"AppData\Roaming\Cursor\Code Cache",
+        r"AppData\Roaming\Cursor\GPUCache",
+        r"AppData\Roaming\Cursor\CachedExtensionVSIXs",
+    ], Some(r"AppData\Roaming\Cursor"), exe(&["cursor.exe"])),
+    at("jetbrains", App, "JetBrains", Profile, &[r"AppData\Local\JetBrains\*\caches"], Some(r"AppData\Local\JetBrains"),
+        exe(&["idea64.exe", "idea.exe", "pycharm64.exe", "webstorm64.exe", "clion64.exe", "rider64.exe", "goland64.exe",
+            "phpstorm64.exe", "rubymine64.exe", "datagrip64.exe", "rustrover64.exe", "dataspell64.exe", "fleet.exe"])),
+    at("slack", App, "Slack", Profile, &[
+        r"AppData\Roaming\Slack\Cache",
+        r"AppData\Roaming\Slack\Code Cache",
+        r"AppData\Roaming\Slack\GPUCache",
+    ], Some(r"AppData\Roaming\Slack"), exe(&["slack.exe"])),
+    at("discord", App, "Discord", Profile, &[
+        r"AppData\Roaming\discord\Cache",
+        r"AppData\Roaming\discord\Code Cache",
+        r"AppData\Roaming\discord\GPUCache",
+    ], Some(r"AppData\Roaming\discord"), exe(&["discord.exe"])),
+    at("teams", App, "Teams", Profile, &[
+        r"AppData\Roaming\Microsoft\Teams\Cache",
+        r"AppData\Roaming\Microsoft\Teams\Code Cache",
+        r"AppData\Roaming\Microsoft\Teams\GPUCache",
+        r"AppData\Local\Packages\MSTeams_*\LocalCache\Microsoft\MSTeams\EBWebView\*\Cache",
+        r"AppData\Local\Packages\MSTeams_*\LocalCache\Microsoft\MSTeams\EBWebView\*\Code Cache",
+        r"AppData\Local\Packages\MSTeams_*\LocalCache\Microsoft\MSTeams\EBWebView\*\GPUCache",
+    ], None, exe(&["ms-teams.exe", "teams.exe"])),
+
+    // ---- sys, no admin
+    at("user-temp", Sys, "用户 Temp", Profile, &[r"AppData\Local\Temp"], None, NONE),
+    at("crash-dumps", Sys, "崩溃转储", Profile, &[r"AppData\Local\CrashDumps"], None, NONE),
+    at("wer", Sys, "错误报告", Profile, &[r"AppData\Local\Microsoft\Windows\WER"], None, NONE),
+    Rule {
+        id: "thumbnails", group: Sys, name: "缩略图缓存", admin: false, in_protected: false,
+        find: Find::Paths {
+            base: Profile,
+            paths: &[r"AppData\Local\Microsoft\Windows\Explorer\thumbcache_*.db"],
+            how: How::Whole,
+            show: Some(r"AppData\Local\Microsoft\Windows\Explorer"),
+        },
+        holders: NONE,
+    },
+    // Real mode empties it through the shell (SHEmptyRecycleBinW); `$*` is protected, this rule is why.
+    Rule {
+        id: "recycle-bin", group: Sys, name: "回收站", admin: false, in_protected: true,
+        find: Find::Paths { base: Drive, paths: &["$Recycle.Bin"], how: How::Contents, show: None },
+        holders: NONE,
+    },
+
+    // ---- sys, admin: listed with their size, handed to Windows (never cleaned here)
+    admin("windows-temp", "系统 Temp", &[r"Windows\Temp"]),
+    admin("windows-update", "Windows 更新缓存", &[r"Windows\SoftwareDistribution\Download"]),
+    admin("system-wer", "系统错误报告", &[r"ProgramData\Microsoft\Windows\WER"]),
+    admin("delivery-optimization", "传递优化缓存", &[
+        r"Windows\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache",
+        r"Windows\SoftwareDistribution\DeliveryOptimization",
+    ]),
+];
+
+pub fn rule(id: &str) -> Option<&'static Rule> {
+    RULES.iter().find(|r| r.id == id)
+}
+
+/// A name against a glob with at most one `*` (ASCII-case-insensitive).
+pub fn name_matches(pat: &str, name: &str) -> bool {
+    let eq = |a: &str, b: &str| a.len() == b.len() && a.as_bytes().eq_ignore_ascii_case(b.as_bytes());
+    match pat.split_once('*') {
+        None => eq(pat, name),
+        Some((pre, post)) => {
+            name.len() >= pre.len() + post.len()
+                && name.is_char_boundary(pre.len())
+                && name.is_char_boundary(name.len() - post.len())
+                && eq(pre, &name[..pre.len()])
+                && eq(post, &name[name.len() - post.len()..])
+        }
+    }
+}
+
+/// `CleanRule` as the page sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanRule {
+    pub id: &'static str,
+    pub group: Group,
+    pub name: &'static str,
+    pub admin: bool,
+}
+
+/// Every rule, in group order (`clean_rules`).
+pub fn list() -> Vec<CleanRule> {
+    let mut out: Vec<CleanRule> =
+        RULES.iter().map(|r| CleanRule { id: r.id, group: r.group, name: r.name, admin: r.admin }).collect();
+    out.sort_by_key(|r| Group::ALL.iter().position(|&g| g == r.group));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_unique_and_shaped() {
+        let mut ids: Vec<&str> = RULES.iter().map(|r| r.id).collect();
+        ids.sort();
+        let n = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "duplicate rule ids");
+        for r in RULES {
+            assert!(r.id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_'));
+            assert!(!r.admin || r.group == Group::Sys, "{}: only system rules need admin", r.id);
+        }
+        for id in ["node_modules", "npm", "chrome", "user-temp", "windows-update", "recycle-bin"] {
+            assert!(rule(id).is_some(), "{id}");
+        }
+        let v = serde_json::to_value(list()).unwrap();
+        assert_eq!(
+            v[0],
+            serde_json::json!({ "id": "node_modules", "group": "proj", "name": "node_modules", "admin": false })
+        );
+        let groups: Vec<&str> = v.as_array().unwrap().iter().map(|r| r["group"].as_str().unwrap()).collect();
+        assert!(groups.windows(2).all(|w| {
+            let at = |g: &str| ["proj", "dl", "app", "sys"].iter().position(|x| *x == g).unwrap();
+            at(w[0]) <= at(w[1])
+        }));
+    }
+
+    #[test]
+    fn globs() {
+        assert!(name_matches("package.json", "Package.JSON"));
+        assert!(name_matches("*.csproj", "App.csproj"));
+        assert!(!name_matches("*.csproj", "csproj"));
+        assert!(name_matches("build.gradle*", "build.gradle.kts"));
+        assert!(name_matches("thumbcache_*.db", "thumbcache_1280.db"));
+        assert!(!name_matches("thumbcache_*.db", "iconcache_1280.db"));
+        assert!(name_matches("MSTeams_*", "MSTeams_8wekyb3d8bbwe"));
+        assert!(name_matches("*", "名字"));
+        assert!(!name_matches("a*b", "名"));
+    }
+}

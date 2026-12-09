@@ -185,15 +185,15 @@ body{margin:0}
 </header>
 <div class="dj-stage">
 <div class="r1t-col"><section class="pk-mod" aria-label="Agent">
-<p class="pk-mod-head"><span class="pk-mod-label">AGENT</span><span class="pk-who"><i class="pk-dot pk-dot--api"></i>DEEPSEEK</span></p>
-<div class="r1t-row"><span class="dj-name">Key</span><div class="r1t-ctl"><div class="r1t-key"><label class="pk-field"><span class="pk-prompt">›</span><span class="pk-field-value">sk-••••••••••••••••</span><span class="dj-sp"></span><span class="r1t-ok t-small"><i class="pk-i pk-i--check pk-i--12"></i>已存</span></label></div>
-<div class="r1t-line">
-<button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--pen pk-i--12"></i>REPLACE</button>
-<button type="button" class="pk-btn pk-btn--danger pk-btn--sm"><i class="pk-i pk-i--trash pk-i--12"></i>CLEAR</button><span class="dj-sp"></span></div>
-<p class="r1t-hint t-small"><i class="pk-i pk-i--lock pk-i--12"></i>存在 Windows 凭据管理器，App 不显示它</p></div></div>
-<div class="r1t-row"><span class="dj-name">模型</span><div class="r1t-ctl"><div class="r1t-line"><div class="pk-seg pk-seg--sm" role="group" aria-label="模型"><button type="button" class="is-on">FLASH</button><button type="button">V4-PRO</button></div><span class="dj-code r1t-model">deepseek-flash</span></div>
-<p class="r1t-hint t-small">都开思考；PRO 更慢、更贵</p></div></div>
-<div class="r1t-row"><span class="dj-name">SKILL</span><div class="r1t-ctl"><div class="r1t-line"><span class="dj-code">怎么帮我清</span><em class="pk-tag">DEFAULT</em><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--sm"><i class="pk-i pk-i--pen pk-i--12"></i>EDIT</button></div></div></div>
+<p class="pk-mod-head"><span class="pk-mod-label">AGENT</span><span class="pk-mod-note">DeepSeek</span></p>
+<div class="r1t-row"><span class="dj-name">DeepSeek Key</span><div class="r1t-ctl"><div class="r1t-line"><span class="r1t-ok t-small"><i class="pk-i pk-i--check pk-i--12"></i>已配</span><span class="dj-code">sk-••••••••</span><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--x pk-i--12"></i>CLEAR</button></div>
+<p class="r1t-hint t-small"><i class="pk-i pk-i--lock pk-i--12"></i>存进 Windows 凭据管理器，不进数据库和日志</p></div></div>
+<div class="r1t-row"><span class="dj-name">模型</span><div class="r1t-ctl"><div class="r1t-opts" role="radiogroup" aria-label="DeepSeek 模型">
+<button type="button" class="pk-opt" role="radio" aria-checked="true"><span class="pk-radio"></span><span><b class="pk-opt-name">deepseek-flash <em class="pk-tag pk-tag--rec">DEFAULT</em></b><span class="pk-opt-desc">快、便宜</span></span><span class="pk-opt-key"></span></button>
+<button type="button" class="pk-opt" role="radio" aria-checked="false"><span class="pk-radio"></span><span><b class="pk-opt-name">deepseek-v4-pro</b><span class="pk-opt-desc">更强，更贵</span></span><span class="pk-opt-key"></span></button>
+</div></div></div>
+<div class="r1t-row"><span class="dj-name">说明</span><div class="r1t-ctl"><div class="r1t-line"><i class="pk-i pk-i--pen pk-i--12"></i><span class="dj-code">SKILL.md</span><em class="pk-tag pk-tag--rec">DEFAULT</em><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--sm"><i class="pk-i pk-i--pen pk-i--12"></i>EDIT</button></div>
+<p class="r1t-hint t-small"><i class="pk-i pk-i--shield pk-i--12"></i>发给 Agent 的说明，能改；受保护的地方、隐私文件夹这些固定的改不了</p></div></div>
 </section><section class="pk-mod" aria-label="外观">
 <p class="pk-mod-head"><span class="pk-mod-label">LOOK</span></p>
 <div class="r1t-opts" role="radiogroup" aria-label="深色、浅色">
@@ -216,14 +216,16 @@ body{margin:0}
 <p class="r1t-hint t-small">超过这么久的项目，依赖和构建产物默认勾上</p></div></div>
 <div class="r1t-row"><span class="dj-name">大文件</span><div class="r1t-ctl"><div class="r1t-days"><span class="dj-name">≥</span><label class="pk-field r1t-wide"><span class="pk-prompt">›</span><span class="pk-field-value">500</span></label><span class="dj-name">MB</span></div>
 <div class="r1t-days"><label class="pk-field"><span class="pk-prompt">›</span><span class="pk-field-value">90</span></label><span class="dj-name">天没改过的标出来</span></div></div></div>
-<div class="r1t-row"><span class="dj-name">Agent 加的</span><div class="r1t-ctl"><div class="r1t-list"><div class="r1t-item"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1t-two"><span class="dj-name">Turborepo 缓存</span><span class="dj-code"><em>C:\Users\me\Projects\</em>*\.turbo</span></span><span class="dj-code r1t-date">12-03</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="移除 Turborepo 缓存"><i class="pk-i pk-i--x pk-i--12"></i></button></div><div class="r1t-item"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1t-two"><span class="dj-name">测试缓存</span><span class="dj-code"><em>C:\Users\me\Projects\</em>*\.pytest_cache</span></span><span class="dj-code r1t-date">12-05</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="移除 测试缓存"><i class="pk-i pk-i--x pk-i--12"></i></button></div></div>
-<p class="r1t-hint t-small">在一键清理里归「Agent 加的」</p></div></div>
 </section></div>
 <div class="r1t-col"><section class="pk-mod" aria-label="隐私文件夹">
 <p class="pk-mod-head"><span class="pk-mod-label">PRIVACY</span><span class="pk-mod-note">3 个文件夹</span></p>
 <div class="r1t-list"><div class="r1t-item"><i class="pk-i pk-i--lock pk-i--12"></i><span class="dj-code"><em>C:\Users\me\Documents\</em>私人</span><span></span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="移除 C:\Users\me\Documents\私人"><i class="pk-i pk-i--x pk-i--12"></i></button></div><div class="r1t-item"><i class="pk-i pk-i--lock pk-i--12"></i><span class="dj-code"><em>C:\Users\me\Pictures\</em>家里</span><span></span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="移除 C:\Users\me\Pictures\家里"><i class="pk-i pk-i--x pk-i--12"></i></button></div><div class="r1t-item"><i class="pk-i pk-i--lock pk-i--12"></i><span class="dj-code"><em>D:\</em>报税</span><span></span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="移除 D:\报税"><i class="pk-i pk-i--x pk-i--12"></i></button></div></div>
 <div class="r1t-line r1t-add"><button type="button" class="pk-btn pk-btn--sm"><i class="pk-i pk-i--plus pk-i--12"></i>ADD</button><span class="dj-sp"></span></div>
 <p class="r1t-hint t-small" style="margin-top:10px"><i class="pk-i pk-i--shield pk-i--12"></i>不进去看、不清理，名字也不发给模型</p>
+</section><section class="pk-mod" aria-label="Agent 加的规则">
+<p class="pk-mod-head"><span class="pk-mod-label">RULES</span><span class="pk-mod-note">Agent 加的 2 条</span></p>
+<div class="r1t-list"><div class="r1t-item"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1t-two"><span class="dj-name">Turborepo 缓存</span><span class="dj-code"><em>C:\Users\me\Projects\</em>*\.turbo</span></span><span class="dj-code r1t-date">12-03</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="移除 Turborepo 缓存"><i class="pk-i pk-i--x pk-i--12"></i></button></div><div class="r1t-item"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1t-two"><span class="dj-name">测试缓存</span><span class="dj-code"><em>C:\Users\me\Projects\</em>*\.pytest_cache</span></span><span class="dj-code r1t-date">12-05</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="移除 测试缓存"><i class="pk-i pk-i--x pk-i--12"></i></button></div></div>
+<p class="r1t-hint t-small" style="margin-top:10px"><i class="pk-i pk-i--shield pk-i--12"></i>在一键清理里单独一类，查的是同一份受保护名单</p>
 </section><section class="pk-mod" aria-label="关于和更新">
 <p class="pk-mod-head"><span class="pk-mod-label">ABOUT</span></p>
 <div class="r1t-ver"><b>1.0.0</b><span class="dj-code">Windows 11 x64</span></div>

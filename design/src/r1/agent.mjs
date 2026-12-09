@@ -31,8 +31,6 @@ export const AGENT_CSS = SHELL_CSS + CARD_CSS + `
 .r1a-big{display:flex;align-items:baseline;gap:var(--space-5);margin:0 0 var(--space-5)}
 .r1a-big b{font:900 26px/26px var(--font-dots);letter-spacing:.04em;color:var(--color-text)}
 .r1a-big span{color:var(--color-text-2)}
-.r1a-bin{display:flex;align-items:center;gap:var(--space-3);margin:0 0 var(--space-6);font-size:12px;line-height:18px;color:var(--color-text-3)}
-.r1a-bin b{font:900 13px/13px var(--font-dots);letter-spacing:.04em;color:var(--color-text-2)}
 .r1a-parts{display:grid;grid-template-columns:minmax(0,1fr) 96px 168px;align-items:center;margin:0}
 .r1a-parts>*{min-height:32px;display:flex;align-items:center;border-top:1px dotted var(--color-line-strong)}
 .r1a-parts .dj-name{gap:var(--space-4);color:var(--color-text)}
@@ -89,12 +87,11 @@ ${step('看了 <code>Downloads</code>', '0:02', `安装包和压缩包 ${size(pa
 ${step('看了 <code>Projects\\old-experiments</code>', '0:02', `${months(OLD.modified)} 个月没动，里面没有 .git`)}
 ${step('跑了 <code>docker system df</code>', '0:04', `镜像和构建缓存里约 ${size(DOCKER)} 能回收`)}
 </ol>
-<p class="r1a-big"><span class="dj-name">约</span><b>${size(direct)}</b><span class="dj-name">能直接腾出</span></p>
-<p class="r1a-bin"><i class="pk-i pk-i--trash pk-i--12"></i>另有 <b>${size(bin)}</b> 移进回收站，清空后才腾出<span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--out pk-i--12"></i>BIN</button></p>
+<p class="r1a-big"><span class="dj-name">约</span><b>${size(direct)}</b><span class="dj-name">能腾出</span></p>
 <div class="r1a-parts">
 <span class="dj-name">${sw('background:var(--dj-clean-auto)')}缓存和构建产物</span><b>${size(auto)}</b><span><a class="pk-btn pk-btn--ghost pk-btn--sm" href="#clean"><i class="pk-i pk-i--out"></i>CLEAN</a></span>
-<span class="dj-name">${sw('background:var(--dj-clean-ask)', 'r1a-pendsw')}两样像是用不上了</span><b>${size(bin)}</b><span class="r1a-note"><i class="pk-i pk-i--triD"></i>下面的卡片 · 回收站</span>
 <span class="dj-name">${sw('background:var(--dj-clean-ask)')}Docker 的虚拟磁盘里</span><b>${size(DOCKER)}</b><span class="r1a-note">要跑命令，说一声</span>
+<span class="dj-name">${sw('background:var(--dj-clean-ask)', 'r1a-pendsw')}两样像是用不上了</span><b>${size(bin)}</b><span class="r1a-note"><i class="pk-i pk-i--trash"></i>清空后才腾出</span>
 </div>
 </section>`;
 

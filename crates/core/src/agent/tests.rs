@@ -287,6 +287,23 @@ fn rules_outside_the_user_folder_or_in_personal_places_are_refused() {
 }
 
 #[test]
+fn rules_one_click_already_covers_are_refused() {
+    let m = script(vec![
+        tools(&[
+            ("propose_rule", json!({ "name": "依赖", "pattern": r"Projects\*\node_modules", "rebuild": "r" })),
+            ("propose_rule", json!({ "name": "构建", "pattern": r"Projects\*\.next", "rebuild": "r" })),
+            ("propose_rule", json!({ "name": "驱动", "pattern": r".wdm\*", "rebuild": "r" })),
+        ]),
+        Reply::Text("好".into()),
+    ]);
+    let f = Fix::new(Some(m.clone()));
+    let t = f.ask("x");
+    assert_eq!(t.card_ids.len(), 1, "only .wdm is new to one-click cleaning");
+    let seen = m.seen.lock().unwrap();
+    assert_eq!(seen.iter().filter(|m| m.role == "tool" && m.content.contains("已经有")).count(), 2);
+}
+
+#[test]
 fn protected_items_need_a_second_click() {
     let m = script(vec![
         tools(&[(

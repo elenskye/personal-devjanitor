@@ -11,6 +11,7 @@ import { cardRow } from './Cards';
 import { Conversation, Question } from './Conversation';
 import { selectPending, useAgent, type AgentStore } from './store';
 import './agent.css';
+import { Who } from './Who';
 
 const EXAMPLES = ['C 盘还能腾出多少', 'docker 的空间能清吗'];
 
@@ -65,7 +66,7 @@ export function AgentPage({ agent, disk, theme, go }: { agent: AgentStore; disk:
     return (
       <>
         <NoKey go={() => go('set')} />
-        <Slot name="stripLeft"><span className="dj-ag-meta"><span className="pk-who"><i className="pk-dot" />DEEPSEEK</span></span></Slot>
+        <Slot name="stripLeft"><span className="dj-ag-meta"><Who /></span></Slot>
       </>
     );
   }
@@ -76,7 +77,7 @@ export function AgentPage({ agent, disk, theme, go }: { agent: AgentStore; disk:
         <div className="dj-ag-conv">
           {turns.length === 0 && (
             <section className="pk-mod pk-mod--sunk dj-ag-empty" aria-label="Agent">
-              <p className="pk-mod-head"><span className="pk-mod-label">AGENT</span><span className="pk-who"><i className="pk-dot pk-dot--api" />DEEPSEEK</span></p>
+              <p className="pk-mod-head"><span className="pk-mod-label">AGENT</span><Who /></p>
               <p className="t-small dj-ag-hint"><i className="pk-i pk-i--chat pk-i--12" />在底下问；先选中一个文件夹，问「这是什么」。</p>
               <div className="dj-ag-ex">{EXAMPLES.map((q) => <button key={q} type="button" className="pk-btn pk-btn--ghost pk-btn--sm" onClick={() => void agent.ask(q, { context: null })}><i className="pk-i pk-i--send pk-i--12" />{q}</button>)}</div>
             </section>)}
@@ -91,7 +92,7 @@ export function AgentPage({ agent, disk, theme, go }: { agent: AgentStore; disk:
       </div>
       <Slot name="stripLeft">
         <span className="dj-ag-meta">
-          <span className="pk-who"><i className="pk-dot pk-dot--api" />DEEPSEEK</span>
+          <Who />
           <span className="dj-ag-priv"><i className="pk-i pk-i--shield" />只发名字、路径、大小、时间</span>
           <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm" disabled={!turns.length} onClick={() => void agent.fresh()}><i className="pk-i pk-i--plus" />NEW</button>
           {pending > 0 && <span className="dj-code dj-ag-pend">{pending} 张等你</span>}

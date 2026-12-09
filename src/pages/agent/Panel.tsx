@@ -5,6 +5,7 @@ import type { AgentTurn } from '../../api/types';
 import { Conversation } from './Conversation';
 import { selectPending, useAgent, WAITING, type AgentStore } from './store';
 import './agent.css';
+import { Who } from './Who';
 
 function Ask({ t }: { t: AgentTurn }) {
   return (
@@ -49,7 +50,7 @@ export function AgentPanel({ agent, go }: { agent: AgentStore; go: (p: 'clean' |
       <section className={`pk-mod dj-agent dj-ap-mod${wait ? ' pk-mod--wait' : ''}`} aria-label="Agent">
         {wait && <span className="pk-card-edge" aria-hidden="true"><i /><i /><i /><i /></span>}
         <p className="pk-mod-head">
-          <span className="pk-mod-label">AGENT</span><span className="pk-who"><i className="pk-dot pk-dot--api" />DEEPSEEK</span><span className="pk-mod-note">{note}</span>
+          <span className="pk-mod-label">AGENT</span><Who /><span className="pk-mod-note">{note}</span>
           <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="全屏看对话" title="在 AGENT 页看" onClick={() => go('agent')}><i className="pk-i pk-i--out" /></button>
           <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="收起 Agent" onClick={() => agent.setPanel('tab')}><i className="pk-i pk-i--collapse" /></button>
         </p>

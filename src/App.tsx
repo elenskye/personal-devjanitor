@@ -17,6 +17,7 @@ import { SetPage } from './pages/SetPage';
 import { AgentPage } from './pages/agent/AgentPage';
 import { AgentPanel } from './pages/agent/Panel';
 import { AgentStore, selectPending, useAgent } from './pages/agent/store';
+import { ModelContext } from './pages/agent/Who';
 
 export function App({ api = defaultApi }: { api?: Api }) {
   const [page, go] = useHashPage();
@@ -29,6 +30,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
   const [env] = useState(() => new EnvStore(api));
   const [agent] = useState(() => new AgentStore(api));
   const pending = useAgent(agent, selectPending);
+  const model = useAgent(agent, (s) => s.model);
   const [settings, setSettings] = useState<Settings | null>(null);
   const drives = useDisk(disk, (s) => s.drives);
   const current = useDisk(disk, (s) => s.current);
@@ -70,11 +72,13 @@ export function App({ api = defaultApi }: { api?: Api }) {
 
   return (
     <div className="pk pk-dots dj" data-theme={theme}>
+      <ModelContext.Provider value={model}>
       <SlotContext.Provider value={slots}>
         <TopBar page={page} go={go} drives={anyScan ? drives : []} drive={current} pickDrive={(id) => { disk.pickDrive(id); if (page !== 'clean') go('disk'); }} rightRef={topRight} pending={pending} />
         <main className="dj-stage" id={STAGE_ID} role="tabpanel" aria-labelledby={tabId(page)}>{stage[page]}{page !== 'agent' && page !== 'set' && <AgentPanel agent={agent} go={go} />}</main>
         <Strip leftRef={stripLeft} agent={agent} page={page} go={go} />
       </SlotContext.Provider>
+      </ModelContext.Provider>
     </div>
   );
 }

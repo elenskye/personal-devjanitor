@@ -281,15 +281,15 @@
             "type": "boolean"
           },
           "name": {
-            "description": "这一类叫什么，如「Turborepo 的缓存」",
+            "description": "这一类叫什么，如「WebDriverManager 下的驱动」",
             "type": "string"
           },
           "pattern": {
-            "description": "用户文件夹下的路径，* 代表一个文件夹，如 Projects\\*\\.turbo",
+            "description": "用户文件夹下的路径，* 代表一个文件夹，如 .wdm\\*、Projects\\*\\.cache；一键清理已经管的不用加",
             "type": "string"
           },
           "rebuild": {
-            "description": "删了怎么回来，如「下次 turbo build 自己生成」",
+            "description": "删了怎么回来，如「下次跑浏览器测试自己再下」",
             "type": "string"
           }
         },

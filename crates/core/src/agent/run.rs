@@ -878,7 +878,7 @@ fn fixed_part(privacy: &Privacy) -> String {
 - 会改东西的只能提议，做成卡片，用户点了才执行：propose_trash（移到回收站，能还原）、propose_command（一条 PowerShell 命令）、propose_rule（给一键清理加一条规则）。拿不准时用 ask_me 问。\n\
 - 卡片被拒绝时会告诉你原因：照原因改，或者换个说法告诉用户。\n\
 - 卡片的结果会作为「[卡片结果]」告诉你：一两句话回应就行。\n\
-- 用 tally 记「一共能腾出多少」：直接腾出的和进回收站的分开（进回收站的清空后才腾出）。\n\
+- 用 tally 记「一共能腾出多少」：直接腾出的和进回收站的分开（进回收站的清空后才腾出）。先调 tally 再写结论，回答里的总数照 tally 回给你的写，别自己另算。\n\
 - 每一问最多查 12 轮。\n\n\
 ## 受保护的地方\n\
 - Windows、Program Files、ProgramData 里的系统部分、Windows\\Installer、凭据和系统数据：不提议删；真要提，卡片上会标出来、默认不勾，用户要再确认一次。\n\

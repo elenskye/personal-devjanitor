@@ -3,7 +3,7 @@
 // approving a TRASH card really moves the nodes out of the fake tree (the backend's recycle), so the map and tree update.
 //   「C 盘还能腾出多少」 → 4 steps (R1-Agent) → tally → TRASH card (ubuntu iso + old-experiments) → approve → done → a fromCard turn
 //   「这是什么」 + a folder context → 3 steps + a short answer      「docker」 → COMMAND card      「管理员」/「压缩」 → admin COMMAND card
-//   「规则」/「turbo」 → RULE card       「问我」/「拿不准」 → ASK card       anything else → one step and a short answer
+//   「规则」           → RULE card       「问我」/「拿不准」 → ASK card       anything else → one step and a short answer
 // URL switches: ?mock&agent=nokey (no Key) · error (the next ask fails with 'network') · cards (one card of every kind, waiting) · done (the R1-Agent conversation)
 import type {
   AgentApi, AgentCard, AgentContext, AgentRule, AgentSkill, AgentState, AgentStep, AgentTally, AgentTurn, AskCard, CmdError, CommandCard,
@@ -250,7 +250,7 @@ export class MockAgent implements AgentApi {
     const q = text.toLowerCase();
     if (/管理员|压缩|vhd|optimize/.test(q)) return this.planAdmin();
     if (/docker|prune/.test(q)) return this.planDocker();
-    if (/规则|turbo/.test(q)) return this.planRule();
+    if (/规则/.test(q)) return this.planRule();
     if (/问我|拿不准|ml-playground/.test(q)) return this.planAsk();
     if (/这是什么|是什么|what/.test(q) && context) return this.planWhat(context);
     if (/腾出|还能|清|空间|多少|c 盘|c盘/.test(q)) return this.planFree();
@@ -329,8 +329,8 @@ export class MockAgent implements AgentApi {
   }
   private planRule(): Plan {
     return {
-      steps: [this.step('find', '按名字找', '.turbo', '在 Projects 下 3 处', 700)],
-      answer: 'Turborepo 的缓存在几个项目里都有，每次构建会自己生成。我建议加一条一键清理的规则。',
+      steps: [this.step('folder', '看了', '.wdm', '23 个文件，712 MB，多个版本的浏览器驱动', 700)],
+      answer: '`.wdm` 里是跑浏览器测试时下的驱动，每升一次级多一份，旧的没人删。我建议加一条一键清理的规则。',
       tookMs: 700,
       cards: [(turnId) => this.ruleCard(turnId)],
     };
@@ -367,8 +367,8 @@ export class MockAgent implements AgentApi {
   }
   private ruleCard(turnId: string): RuleCard {
     return {
-      id: this.id('c'), turnId, kind: 'rule', state: 'waiting', at: Date.now(), name: 'Turborepo 的缓存', pattern: 'Projects\\*\\.turbo',
-      rebuild: '下次 turbo build 自己生成', defaultOn: false, matches: 3, bytes: Math.round(1.2 * GiB), ruleId: null,
+      id: this.id('c'), turnId, kind: 'rule', state: 'waiting', at: Date.now(), name: 'WebDriverManager 下的驱动', pattern: '.wdm\\*',
+      rebuild: '下次跑浏览器测试自己再下', defaultOn: false, matches: 23, bytes: Math.round(712 * 1024 ** 2), ruleId: null,
     };
   }
   private askCard(turnId: string): AskCard {

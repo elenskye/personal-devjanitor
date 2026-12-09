@@ -5,9 +5,9 @@ import type { AgentCard, AgentError, AgentStep, AgentTally, AgentTurn } from '..
 import { formatSize } from '../../lib/size';
 import { CardView, mmss, type Act } from './Cards';
 import { Markdown } from './markdown';
+import { Who } from './Who';
 
 export const hhmm = (ms: number) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
-const Who = () => <span className="pk-who"><i className="pk-dot pk-dot--api" />DEEPSEEK</span>;
 
 // ---------------------------------------------------------------- steps
 

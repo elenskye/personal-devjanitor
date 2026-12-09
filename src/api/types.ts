@@ -468,11 +468,11 @@ export interface CommandCard extends CardBase {
 
 export interface RuleCard extends CardBase {
   kind: 'rule';
-  /** 'Turborepo 的缓存'. */
+  /** 'WebDriverManager 下的驱动'. */
   name: string;
-  /** Where, a pattern under the user folder: 'Projects\*\.turbo' (`*` = one folder). */
+  /** Where, a pattern under the user folder: '.wdm\*', 'Projects\*\.cache' (`*` = one folder). */
   pattern: string;
-  /** How it comes back: '下次 turbo build 自己生成'. */
+  /** How it comes back: '下次跑浏览器测试自己再下'. */
   rebuild: string;
   defaultOn: boolean;
   /** What it matches in the latest scans now. */

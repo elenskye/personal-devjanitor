@@ -97,9 +97,9 @@ pub fn schemas() -> Vec<Value> {
             "admin": { "type": "boolean", "description": "要管理员权限" },
         }), &["command", "what", "risk"]),
         tool(PROPOSE_RULE, "提议给一键清理加一条规则：一类以后每次都能直接删、删了会自己重建的文件夹（某个工具的缓存）。只能在用户文件夹下、至少两层，不能是 Documents、Downloads、Desktop、Pictures、Videos、Music 里的。", json!({
-            "name": s("这一类叫什么，如「Turborepo 的缓存」"),
-            "pattern": s("用户文件夹下的路径，* 代表一个文件夹，如 Projects\\*\\.turbo"),
-            "rebuild": s("删了怎么回来，如「下次 turbo build 自己生成」"),
+            "name": s("这一类叫什么，如「WebDriverManager 下的驱动」"),
+            "pattern": s("用户文件夹下的路径，* 代表一个文件夹，如 .wdm\\*、Projects\\*\\.cache；一键清理已经管的不用加"),
+            "rebuild": s("删了怎么回来，如「下次跑浏览器测试自己再下」"),
             "defaultOn": { "type": "boolean", "description": "在一键清理里默认勾上" },
         }), &["name", "pattern", "rebuild"]),
         tool(ASK_ME, "拿不准时问用户：一个问题，几个选项（用户点了，答案会告诉你）。", json!({
@@ -971,6 +971,34 @@ pub fn rule_matches(c: &Ctx, name: &str, pattern: &str) -> (u64, u64) {
     .unwrap_or((0, 0))
 }
 
+/// The built-in rule one-click cleaning already uses for some of this pattern's matches (at, above or below
+/// them), if any: an Agent rule there would list the same bytes twice.
+pub fn rule_overlap(c: &Ctx, pattern: &str) -> Option<&'static str> {
+    let (letter, _) = c.env.profile.clone()?;
+    let rule = clean::rules::agent_rule("probe", "probe", pattern);
+    let probe = [AgentClean { rule, default_on: false }];
+    let scope = Scope { letter, env: c.env, settings: c.settings, agent: &probe };
+    with_view(c.world, &format!("{letter}:"), |v| {
+        let found = clean::find(v.tree, v.labels, &scope);
+        let mine: Vec<NodeId> =
+            found.iter().filter(|f| std::ptr::eq(f.rule, rule)).flat_map(|f| f.targets.iter().copied()).collect();
+        let up = |mut t: NodeId, set: &[NodeId]| loop {
+            if set.contains(&t) {
+                return true;
+            }
+            if t == 0 {
+                return false;
+            }
+            t = v.tree.node(t).parent;
+        };
+        found.iter().filter(|f| !std::ptr::eq(f.rule, rule)).find_map(|f| {
+            let hit = mine.iter().any(|&t| up(t, &f.targets)) || f.targets.iter().any(|&t| up(t, &mine));
+            hit.then_some(f.rule.name)
+        })
+    })
+    .flatten()
+}
+
 fn propose_rule(c: &Ctx, a: &Value) -> Result<RuleBody, String> {
     let name = text(a, "name", 40);
     if name.is_empty() {
@@ -981,6 +1009,9 @@ fn propose_rule(c: &Ctx, a: &Value) -> Result<RuleBody, String> {
     let rebuild = text(a, "rebuild", 80);
     if rebuild.is_empty() {
         return Err("要写 rebuild（删了怎么回来）".into());
+    }
+    if let Some(have) = rule_overlap(c, &pattern) {
+        return Err(format!("一键清理已经有「{have}」管着这些，不用再加规则"));
     }
     let (matches, bytes) = rule_matches(c, &name, &pattern);
     Ok(RuleBody {

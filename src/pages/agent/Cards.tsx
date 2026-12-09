@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AgentCard, AskCard, CardAction, CommandCard, RuleCard, TrashCard, TrashItem } from '../../api/types';
 import { formatSize } from '../../lib/size';
 import { copyText } from '../disk/clipboard';
+import { Who } from './Who';
 
 export type Act = (id: string, a: CardAction) => void;
 type Tone = 'wait' | 'run' | 'bad' | 'ok' | 'off';
@@ -210,7 +211,7 @@ export function AskView({ c, act, at, of }: { c: AskCard; act: Act; at: number; 
   return (
     <section className={`pk-mod${TONE_CLASS[tone]} pk-ask dj-cd-ask`} aria-label="Agent 问你" data-state={tone} onKeyDown={onKey}>
       {tone === 'wait' && <Edge />}
-      <p className="pk-mod-head"><span className="pk-mod-label">ASK</span><span className="pk-who"><i className="pk-dot pk-dot--api" />DEEPSEEK</span><span className="pk-mod-count" style={{ marginLeft: 'auto' }}>{at}/{of}</span></p>
+      <p className="pk-mod-head"><span className="pk-mod-label">ASK</span><Who /><span className="pk-mod-count" style={{ marginLeft: 'auto' }}>{at}/{of}</span></p>
       <p className="pk-ask-q">{c.question}</p>
       {c.detail && <p className="pk-ask-d">{c.detail}</p>}
       {waiting ? (

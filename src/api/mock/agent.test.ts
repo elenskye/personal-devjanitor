@@ -112,7 +112,7 @@ describe('mock Agent: other scenarios', () => {
     await mockApi.agent.card(r.id, { act: 'approve' });
     const rules = await mockApi.agent.rules();
     expect(rules).toHaveLength(1);
-    expect(rules[0]).toMatchObject({ name: 'Turborepo 的缓存', pattern: 'Projects\\*\\.turbo' });
+    expect(rules[0]).toMatchObject({ name: 'WebDriverManager 下的驱动', pattern: '.wdm\\*' });
     expect(w.cards.get(r.id)).toMatchObject({ state: 'done', ruleId: rules[0].id });
     await mockApi.agent.card(r.id, { act: 'undo' });
     expect(await mockApi.agent.rules()).toEqual([]);

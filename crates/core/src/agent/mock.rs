@@ -8,7 +8,7 @@
 //!                          → propose_trash (the iso + old-experiments) → tally → the answer
 //! 是什么 (+ a folder chip)  folder <path> → what it is
 //! docker / prune / 命令     docker system df → propose_command (docker system prune …) → answer
-//! 规则 / turbo             propose_rule (Projects\*\.turbo) → answer
+//! 规则                    propose_rule (.wdm\*) → answer
 //! 管理员 / vhd / 压缩       propose_command Optimize-VHD (admin) → answer
 //! 问我 / ml-playground     folder Projects\ml-playground\data → ask_me → answer
 //! [卡片结果] …             one short sentence
@@ -185,7 +185,7 @@ fn demo(msgs: &[Msg]) -> Reply {
     if has(&["管理员", "vhd", "压缩"]) {
         return admin(round);
     }
-    if has(&["规则", "turbo"]) {
+    if has(&["规则"]) {
         return rule(round, &results);
     }
     if has(&["docker", "prune", "命令"]) {
@@ -353,13 +353,13 @@ fn rule(round: usize, results: &[(String, Value)]) -> Reply {
     match round {
         0 => call(
             "propose_rule",
-            json!({ "name": "Turborepo 的缓存", "pattern": r"Projects\*\.turbo", "rebuild": "下次 turbo build 自己生成" }),
+            json!({ "name": "WebDriverManager 下的驱动", "pattern": r".wdm\*", "rebuild": "下次跑浏览器测试自己再下" }),
         ),
         _ => {
             let r = result(results, "propose_rule").cloned().unwrap_or(Value::Null);
             if r.get("card").is_some() {
                 text(format!(
-                    "每个项目的 `.turbo` 都是缓存，删了下次 build 自己生成。加进一键清理的话以后一起清（现在 {} 处）。",
+                    "`.wdm` 里是跑浏览器测试时下的驱动，每升一次级多一份，旧的没人删。加进一键清理的话以后一起清（现在 {} 处）。",
                     r["matches"].as_u64().unwrap_or(0)
                 ))
             } else {

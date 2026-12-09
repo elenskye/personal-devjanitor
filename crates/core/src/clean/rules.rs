@@ -97,6 +97,8 @@ pub struct Rule {
     pub admin: bool,
     /// Its places are protected but cleaning them is what the rule is for (the Recycle Bin).
     pub in_protected: bool,
+    /// Checked in the one-click list by default (besides the groups that always are: download caches, idle projects).
+    pub default_on: bool,
     pub find: Find,
     pub holders: Holders,
 }
@@ -152,6 +154,7 @@ const fn proj(id: &'static str, name: &'static str, names: &'static [&'static st
         name,
         admin: false,
         in_protected: false,
+        default_on: false,
         find: Find::Proj { names, marker, merge: false },
         holders: NONE,
     }
@@ -172,6 +175,7 @@ const fn at(
         name,
         admin: false,
         in_protected: false,
+        default_on: false,
         find: Find::Paths { base, paths, how: How::Contents, show },
         holders,
     }
@@ -184,6 +188,7 @@ const fn admin(id: &'static str, name: &'static str, paths: &'static [&'static s
         name,
         admin: true,
         in_protected: true,
+        default_on: false,
         find: Find::Paths { base: Base::System, paths, how: How::Contents, show: None },
         holders: NONE,
     }
@@ -198,7 +203,7 @@ pub const RULES: &[Rule] = &[
     proj("node_modules", "node_modules", &["node_modules"], Marker::Sibling(&["package.json"])),
     proj("venv", "Python 虚拟环境", &[".venv", "venv"], Marker::Inside(&["pyvenv.cfg"])),
     Rule {
-        id: "pycache", group: Group::Proj, name: "__pycache__", admin: false, in_protected: false,
+        id: "pycache", group: Group::Proj, name: "__pycache__", admin: false, in_protected: false, default_on: false,
         find: Find::Proj { names: &["__pycache__"], marker: Marker::InProject(&["*.py"]), merge: true },
         holders: NONE,
     },
@@ -300,13 +305,49 @@ pub const RULES: &[Rule] = &[
         r"AppData\Local\Packages\MSTeams_*\LocalCache\Microsoft\MSTeams\EBWebView\*\Code Cache",
         r"AppData\Local\Packages\MSTeams_*\LocalCache\Microsoft\MSTeams\EBWebView\*\GPUCache",
     ], None, exe(&["ms-teams.exe", "teams.exe"])),
+    // Chromium-based app browsers: cache subfolders of their user-data dir (never cookies, local storage)
+    at("steam", App, "Steam 网页缓存", Profile, &[
+        r"AppData\Local\Steam\htmlcache\*\Cache",
+        r"AppData\Local\Steam\htmlcache\*\Code Cache",
+        r"AppData\Local\Steam\htmlcache\*\GPUCache",
+        r"AppData\Local\Steam\htmlcache\ShaderCache",
+        r"AppData\Local\Steam\htmlcache\GrShaderCache",
+        r"AppData\Local\Steam\htmlcache\GraphiteDawnCache",
+    ], Some(r"AppData\Local\Steam\htmlcache"), exe(&["steam.exe", "steamwebhelper.exe"])),
+    at("overwolf", App, "Overwolf", Profile, &[
+        r"AppData\Local\Overwolf\CefBrowserCache\*\Cache",
+        r"AppData\Local\Overwolf\CefBrowserCache\*\Code Cache",
+        r"AppData\Local\Overwolf\CefBrowserCache\*\GPUCache",
+        r"AppData\Local\Overwolf\CefBrowserCache\GrShaderCache",
+        r"AppData\Local\Overwolf\CefBrowserCache\GraphiteDawnCache",
+    ], Some(r"AppData\Local\Overwolf\CefBrowserCache"),
+        exe(&["overwolf.exe", "overwolfbrowser.exe", "overwolfhelper.exe", "overwolfhelper64.exe"])),
+    // GPU shader caches: rebuilt by the driver (first game start after cleaning recompiles). Files a running
+    // game holds just stay (reported as partly failed).
+    Rule { default_on: true, ..at("gpu-nvidia", App, "NVIDIA 着色器缓存", Profile, &[
+        r"AppData\Local\NVIDIA\DXCache",
+        r"AppData\Local\NVIDIA\GLCache",
+        r"AppData\LocalLow\NVIDIA\PerDriverVersion\DXCache",
+        r"AppData\LocalLow\NVIDIA\PerDriverVersion\GLCache",
+    ], Some(r"AppData\Local\NVIDIA"), NONE) },
+    Rule { default_on: true, ..at("gpu-amd", App, "AMD 着色器缓存", Profile, &[
+        r"AppData\Local\AMD\DxCache",
+        r"AppData\Local\AMD\DxcCache",
+        r"AppData\Local\AMD\GLCache",
+        r"AppData\Local\AMD\VkCache",
+    ], Some(r"AppData\Local\AMD"), NONE) },
+    Rule { default_on: true, ..at("gpu-intel", App, "Intel 着色器缓存", Profile, &[
+        r"AppData\Local\Intel\ShaderCache",
+        r"AppData\LocalLow\Intel\ShaderCache",
+    ], None, NONE) },
+    Rule { default_on: true, ..at("d3dscache", App, "DirectX 着色器缓存", Profile, &[r"AppData\Local\D3DSCache"], None, NONE) },
 
     // ---- sys, no admin
     at("user-temp", Sys, "用户 Temp", Profile, &[r"AppData\Local\Temp"], None, NONE),
     at("crash-dumps", Sys, "崩溃转储", Profile, &[r"AppData\Local\CrashDumps"], None, NONE),
     at("wer", Sys, "错误报告", Profile, &[r"AppData\Local\Microsoft\Windows\WER"], None, NONE),
     Rule {
-        id: "thumbnails", group: Sys, name: "缩略图缓存", admin: false, in_protected: false,
+        id: "thumbnails", group: Sys, name: "缩略图缓存", admin: false, in_protected: false, default_on: false,
         find: Find::Paths {
             base: Profile,
             paths: &[r"AppData\Local\Microsoft\Windows\Explorer\thumbcache_*.db"],
@@ -317,7 +358,7 @@ pub const RULES: &[Rule] = &[
     },
     // Real mode empties it through the shell (SHEmptyRecycleBinW); `$*` is protected, this rule is why.
     Rule {
-        id: "recycle-bin", group: Sys, name: "回收站", admin: false, in_protected: true,
+        id: "recycle-bin", group: Sys, name: "回收站", admin: false, in_protected: true, default_on: false,
         find: Find::Paths { base: Drive, paths: &["$Recycle.Bin"], how: How::Contents, show: None },
         holders: NONE,
     },
@@ -368,6 +409,7 @@ pub fn agent_rule(id: &str, name: &str, pattern: &str) -> &'static Rule {
         name: leak(name),
         admin: false,
         in_protected: false,
+        default_on: false,
         find: Find::Paths { base: Base::Profile, paths, how: How::Whole, show: None },
         holders: NONE,
     }));

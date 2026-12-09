@@ -539,6 +539,66 @@ fn clean_fixture(t: &TempDir, links: &dyn Fn(&Path, &Path)) {
     assert_eq!(std::fs::read_to_string(outside.join("single.txt")).unwrap(), "keep me too");
 }
 
+/// GPU shader caches and the app browsers' caches: found, shader caches checked by default, cleaned
+/// (contents; the folders stay), the browsers' cookies and settings untouched.
+#[test]
+fn shader_and_app_browser_caches() {
+    let t = TempDir::new("clean-gpu");
+    let root = t.path().join("drive");
+    let w = |rel: &str, n: usize| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, vec![7u8; n]).unwrap();
+    };
+    w("Users/me/AppData/Local/NVIDIA/DXCache/a.nvph", 9000);
+    w("Users/me/AppData/Local/NVIDIA/GLCache/x/b.bin", 3000);
+    w("Users/me/AppData/LocalLow/NVIDIA/PerDriverVersion/DXCache/c.bin", 2000);
+    w("Users/me/AppData/Local/D3DSCache/0a1b/d.idx", 1000);
+    w("Users/me/AppData/Local/Steam/htmlcache/Default/Cache/Cache_Data/e", 4000);
+    w("Users/me/AppData/Local/Steam/htmlcache/Default/Cookies", 100);
+    w("Users/me/AppData/Local/Overwolf/CefBrowserCache/Default/Code Cache/js/f", 5000);
+    w("Users/me/AppData/Local/Overwolf/Settings/settings.json", 100);
+    let place = Place::rooted('C', root.clone(), t.path().join("bin"));
+    let mut tree = walk_tree(&root);
+    let protect = Protect::base();
+    let mut labels = Labels::compute(&tree, &protect);
+    let env =
+        Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: crate::scan::engine::now_ms() };
+    let s = Settings::default();
+    let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
+    let found = mark(&tree, &mut labels, &scope);
+    let list = items(&tree, &scope, "C:", &found, &Snapshot::default());
+    let on: BTreeSet<(&str, bool)> = list.iter().map(|i| (i.rule.as_str(), i.default_on)).collect();
+    let want: BTreeSet<(&str, bool)> =
+        [("gpu-nvidia", true), ("d3dscache", true), ("steam", false), ("overwolf", false)].into_iter().collect();
+    assert_eq!(on, want);
+    let nv = list.iter().find(|i| i.rule == "gpu-nvidia").unwrap();
+    assert_eq!(nv.path, r"C:\Users\me\AppData\Local\NVIDIA");
+    let ids: Vec<String> = found.iter().map(Found::id).collect();
+    let out = run::clean(&mut tree, &labels, &protect, &scope, &place, &Snapshot::default(), &ids, &mut |_| {});
+    assert!(out.skipped.is_empty(), "{:?}", out.skipped);
+    assert!(out.freed_bytes >= 9000 + 3000 + 2000 + 1000 + 4000 + 5000);
+    let after = on_disk(&root);
+    for gone in [
+        r"Users\me\AppData\Local\NVIDIA\DXCache\a.nvph",
+        r"Users\me\AppData\Local\NVIDIA\GLCache\x",
+        r"Users\me\AppData\LocalLow\NVIDIA\PerDriverVersion\DXCache\c.bin",
+        r"Users\me\AppData\Local\D3DSCache\0a1b",
+        r"Users\me\AppData\Local\Steam\htmlcache\Default\Cache\Cache_Data",
+        r"Users\me\AppData\Local\Overwolf\CefBrowserCache\Default\Code Cache\js",
+    ] {
+        assert!(!after.contains(gone), "{gone} should be gone");
+    }
+    for kept in [
+        r"Users\me\AppData\Local\NVIDIA\DXCache",
+        r"Users\me\AppData\Local\D3DSCache",
+        r"Users\me\AppData\Local\Steam\htmlcache\Default\Cookies",
+        r"Users\me\AppData\Local\Overwolf\Settings\settings.json",
+    ] {
+        assert!(after.contains(kept), "{kept} should stay");
+    }
+}
+
 #[test]
 fn clean_run_deletes_a_temp_tree() {
     clean_fixture(&TempDir::new("clean-fixture"), &|_, _| {});

@@ -35,10 +35,10 @@ v1.0.0 要做成的样子。每页具体长什么样以设计画布和代码为�
 |---|---|
 | 项目依赖和构建产物 | `node_modules`、Python 虚拟环境和 `__pycache__`、Rust 的 `target`、前端构建产物；只认项目里的（旁边有 `package.json`、`Cargo.toml` 这类标记） |
 | 下载缓存 | npm、pnpm、Yarn、Bun、pip、uv、Poetry、Conda、cargo、NuGet、Gradle、Maven、Go、Playwright、Electron |
-| App 缓存 | 浏览器（Edge、Chrome、Firefox……）、VS Code、Cursor、JetBrains、Slack、Discord 这些认得的 |
+| App 缓存 | 浏览器（Edge、Chrome、Firefox……）、VS Code、Cursor、JetBrains、Slack、Discord、Steam、Overwolf 这些认得的；显卡着色器缓存（NVIDIA、AMD、Intel、DirectX 的 D3DSCache） |
 | 系统 | 用户 Temp、你自己的崩溃转储、缩略图缓存、回收站（清空）；要管理员的（系统 Temp、Windows Update 下载缓存、系统的崩溃转储和错误报告、传递优化缓存）只列大小，交给 Windows |
 
-- 默认只勾下载缓存和很久没动（默认 30 天，可改）的项目的依赖、构建产物。
+- 默认只勾下载缓存、显卡着色器缓存和很久没动（默认 30 天，可改）的项目的依赖、构建产物。
 - 正在用的不能清（开着的 App、在跑的开发服务器），点清理时再查一次。
 - 一键清理是直接删（进回收站腾不出空间）。
 
@@ -149,5 +149,6 @@ DeepSeek 的 Key 和模型、哪些类别不进一键清理、「很久没动」
 | 2026-12-09 | 自动更新：打开 App 时自己查，有新版本在后台下好，顶栏出 UPDATE 标；设置 ABOUT 里 INSTALL（装完自己重开）或 LATER（这次不提，下次打开再问） |
 | 2026-12-09 | 更新的签名密钥在 Windows 本机生成：私钥放 GitHub Secrets，公钥进 `tauri.conf.json`；不经过云端会话 |
 | 2026-12-09 | v1.0.0 等 Windows 本机验收完再出（打 tag 由站主或本机 Agent 做） |
+| 2026-12-10 | 一键清理的 App 缓存加显卡着色器缓存（NVIDIA、AMD、Intel、D3DSCache，默认勾）和 Steam、Overwolf 的网页缓存（默认不勾）；本机验收里修的都还算 v1.0.0 |
 
 Agent 自己定的（没问我，要改随时说）：只做 Windows 10 / 11 x64；界面中文，按钮和标签照 Peck 写英文大写；中文字体用系统的微软雅黑（Peck 在 Mac 上用的苹方 Windows 没有）；不做代码签名；文档照 Pomelo 那样分工；环境页认版本不跑程序（Windows 商店的 python.exe 占位一跑就开商店）。

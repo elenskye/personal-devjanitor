@@ -20,6 +20,8 @@ export const RULES: readonly CleanRule[] = [
   r('maven', 'dl', 'Maven'), r('go', 'dl', 'Go'), r('playwright', 'dl', 'Playwright'), r('electron', 'dl', 'Electron'),
   r('edge', 'app', 'Edge'), r('chrome', 'app', 'Chrome'), r('firefox', 'app', 'Firefox'), r('vscode', 'app', 'VS Code'), r('cursor', 'app', 'Cursor'),
   r('jetbrains', 'app', 'JetBrains'), r('slack', 'app', 'Slack'), r('discord', 'app', 'Discord'),
+  r('steam', 'app', 'Steam 网页缓存'), r('overwolf', 'app', 'Overwolf'), r('gpu-nvidia', 'app', 'NVIDIA 着色器缓存'),
+  r('gpu-amd', 'app', 'AMD 着色器缓存'), r('gpu-intel', 'app', 'Intel 着色器缓存'), r('d3dscache', 'app', 'DirectX 着色器缓存'),
   r('user-temp', 'sys', '用户 Temp'), r('user-dumps', 'sys', '崩溃转储'), r('thumbnails', 'sys', '缩略图缓存'), r('recycle-bin', 'sys', '回收站'),
   r('windows-temp', 'sys', '系统 Temp', true), r('windows-update', 'sys', 'Windows 更新缓存', true), r('system-dumps', 'sys', '系统崩溃转储和错误报告', true),
   r('delivery-optimization', 'sys', '传递优化缓存', true),

@@ -98,6 +98,16 @@ const PLACES: &[(&str, Cat)] = &[
     (r"Users\*\AppData\Local\BraveSoftware", Cache),
     (r"Users\*\AppData\Local\Mozilla", Cache),
     (r"Users\*\AppData\Local\JetBrains", Cache),
+    (r"Users\*\AppData\Local\NVIDIA\DXCache", Cache), // GPU shader caches
+    (r"Users\*\AppData\Local\NVIDIA\GLCache", Cache),
+    (r"Users\*\AppData\LocalLow\NVIDIA\PerDriverVersion", Cache),
+    (r"Users\*\AppData\Local\AMD\DxCache", Cache),
+    (r"Users\*\AppData\Local\AMD\DxcCache", Cache),
+    (r"Users\*\AppData\Local\AMD\GLCache", Cache),
+    (r"Users\*\AppData\Local\AMD\VkCache", Cache),
+    (r"Users\*\AppData\Local\D3DSCache", Cache),
+    (r"Users\*\AppData\Local\Steam\htmlcache", Cache),
+    (r"Users\*\AppData\Local\Overwolf\CefBrowserCache", Cache),
     (r"Users\*\AppData\Roaming\*\Cache", Cache), // Electron apps: VS Code, Cursor, Slack, Discord …
     (r"Users\*\AppData\Roaming\*\CachedData", Cache),
     (r"Users\*\AppData\Roaming\*\CachedExtensionVSIXs", Cache),

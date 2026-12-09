@@ -2,9 +2,11 @@
 
 每轮开发收尾时更新（规则见 `CLAUDE.md`「工作方式」）。不是日志，也不是计划：只写接手的人要知道的现状、没做完的、等站主做的、要留意的。
 
-## 现在（2026-12-09）
+## 现在（2026-12-10）
 
-- **v1.0.0 Phase 8（收尾）做完**，下一步：在 Windows 电脑上照 [`docs/testing.md`](docs/testing.md) 验收、修，然后出 v1.0.0（站主定了验收完再出）。还没有正式版。
+- **v1.0.0 本机验收中**（第 1 轮做完）：照 [`docs/testing.md`](docs/testing.md) 验收、修，然后出 v1.0.0（站主定了验收完再出）。还没有正式版。验收里修的都还算 v1.0.0。
+- 第 1 轮：站主 C 盘最大的一块是 NVIDIA 着色器缓存（`AppData\Local\NVIDIA\DXCache` 35 GB），一键清理原来不认。加了显卡着色器缓存（NVIDIA、AMD、Intel、D3DSCache，默认勾）和 Steam、Overwolf 的网页缓存；在真 C 盘上一键清了 8 项，腾出 35.6 GB（剩余 9.8 → 45.3 GB），被占用的 2 个文件跳过。testing.md 其余各节还没验。
+- 本机环境：Git、Node 22、pnpm 10.28、Rust（装在 `E:\DevTools`，`RUSTUP_HOME` / `CARGO_HOME`）、VS 2022 Build Tools。
 - 有的：外壳、沙盒（假 C:、D:、E:）、SQLite、扫描引擎、磁盘页、清理页、环境页、Agent、设置（含 ABOUT 和自动更新）、发版流程（做法见 `docs/architecture.md` 各节）。
 - 自动更新：真的那种启动后查 GitHub Release、后台下好、顶栏 UPDATE、设置里 INSTALL / LATER。`tauri.conf.json` 里的公钥**还是空的**：这样编出来的版本不查更新（ABOUT 写「这一版没配自动更新」），发版流程也会拦下。
 - Actions 每次推送：编、测、出安装包，再用一次性的密钥把「旧版 0.9.9 点 UPDATE → INSTALL 更新到这一版」整条走一遍（`scripts/ci/update-test.mjs`）；已经过了：查、下、装、重开约 20 秒。
@@ -13,6 +15,8 @@
 
 ## 没做完的
 
+- 清理时文件被占用（Temp 里开着的 .tmp、游戏开着时的着色器缓存）报成红色 FAIL，其实是正常现象；考虑改成和 IN USE 一样的说法。
+- NVIDIA 的 DXCache 能长到 35 GB，多半是 NVIDIA 控制面板里「着色器缓存大小」设成了「无限制」；App 现在只管清，不提醒。
 - 只在 Windows 上才有、云端和 Actions 验不了的，都列在 `docs/testing.md`：真 C 盘的扫描（UAC、速度、准不准）、真删和回收站、在用检查、环境页的注册表 / WSL / nvm / exe 版本、凭据管理器、PowerShell 命令和 STOP、真 DeepSeek、安装和卸载、界面手感。
 - 真模型偶尔把要管理员的命令（如关休眠）算进「直接腾出」；它说的数照 `tally` 写，但哪块算进去由它定。
 - 在用检查只看进程的程序名和命令行，看不到进程的「当前目录」：在项目文件夹里开着的终端但没跑东西，不算在用。
@@ -26,6 +30,8 @@
 
 ## 要留意
 
+- **Claude 桌面 App 里的 Agent 跑在 MSIX 容器里**：它直接跑安装包，App 会被装进 `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Local\DevJanitor`（被重定向），站主在外面打不开。要从容器外装：用 `explorer.exe` 打开 `E:\DevTools\install-devjanitor.cmd`（`Start-Process explorer.exe -ArgumentList <cmd>`），启动 App 也这样。看真实路径用 `\\localhost\C$\…`。
+- 一键清理的 CONFIRM 只等 3 秒：用桌面控制点的时候，两下要在同一批里点。
 - **云端会话跑在 Linux 上**，运行不了 Windows 程序：编译和 Windows 上的测试靠 GitHub Actions，界面只能在浏览器里用 `?mock` 看（`pnpm build && pnpm shot`，流畅度 `pnpm perf`；ABOUT 的各状态加 `&update=ready|downloading|error|…`）。本地编 Tauri 那个 crate 要的库见 `docs/architecture.md`「怎么验证」。
 - **CI 连 App 的页面靠 WebView2 的远程调试**：只设环境变量 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 不管用（wry 自己传启动参数），要在窗口配置的 `additionalBrowserArgs` 里加 `--remote-debugging-port`（只给测试用的旧版）。静默安装完安装器会自己把 App 开起来，要先关掉。
 - **本地 `pnpm tauri build` 不出更新包**（不要私钥）；要 `.sig` 时照 CI 那样加 `--config '{"bundle":{"createUpdaterArtifacts":true}}'` 并设 `TAURI_SIGNING_PRIVATE_KEY`。

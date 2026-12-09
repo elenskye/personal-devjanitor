@@ -423,7 +423,7 @@ pub fn items(tree: &Tree, scope: &Scope, drive_id: &str, found: &[Found], snap: 
                     Group::Dl => true,
                     Group::Proj => f.idle_days.is_some_and(|d| d >= scope.settings.idle_days),
                     Group::Agent => scope.agent.iter().any(|a| std::ptr::eq(a.rule, f.rule) && a.default_on),
-                    _ => false,
+                    _ => f.rule.default_on,
                 };
             CleanItem {
                 id: f.id(),

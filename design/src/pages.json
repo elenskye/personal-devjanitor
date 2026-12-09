@@ -273,6 +273,13 @@
         "w": 440,
         "fill": "gray",
         "text": "画的时候冒出来、要等做到那一步再问你的\n\n· 系统类（C:\\Windows\\Temp、更新缓存）要管理员权限才删得掉，又在受保护的地方里：由谁删（Phase 5）\n· 点 CLEAN 之前要不要再确认一次（Phase 5）\n· 多大算大文件、多久算很久没动、重复文件最小比多大（Phase 5）\n· 移到回收站以后空间其实没腾出来，要清空回收站才算：Agent 报数时怎么说（Phase 7）\n· Agent 的说明里哪些是固定的、你改不了的（Phase 7）\n· 更新下好以后点 LATER 是下次打开再问，还是关 App 时自己装（Phase 8）"
+      },
+      "r1-set-agent": {
+        "x": 6080,
+        "y": 1760,
+        "w": 440,
+        "fill": "gray",
+        "text": "设置页现在没有 AGENT 块和「Agent 加的」\n\nApp 的设置页 Phase 5 先做了 CLEAN 和 PRIVACY（CLEAN 里：每类一个开关，▸ 展开逐项开关；大文件 ≥ N MB、N 天没改过的标出来）。AGENT 块（Key、模型、说明）和「Agent 加的」规则列表，Phase 7 做 Agent 时再加；这张板先照 App 现状画。"
       }
     }
   }

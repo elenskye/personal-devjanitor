@@ -35,8 +35,8 @@ export const GROUPS = [
   { id: 'sys', label: 'SYSTEM', name: '系统', items: [
     C('用户 Temp', me('AppData', 'Local', 'Temp')),
     C('回收站', find('$Recycle.Bin')),
-    C('Windows 更新缓存', find('Windows', 'SoftwareDistribution', 'Download')),
-    C('系统 Temp', find('Windows', 'Temp')),
+    C('Windows 更新缓存', find('Windows', 'SoftwareDistribution', 'Download'), { admin: true }),
+    C('系统 Temp', find('Windows', 'Temp'), { admin: true }),
   ] },
 ];
 export const AUTO = sum((n) => n.clean === 'auto');
@@ -120,6 +120,7 @@ ${item('sys', 'SYSTEM', '系统占用', size(SYS_TOTAL))}
 
 const idleCell = (i) => {
   if (i.use) return `<span class="r1c-idle"><em class="pk-tag">IN USE</em><span class="dj-code">${esc(i.use)}</span></span>`;
+  if (i.admin) return '<span class="r1c-idle"><em class="pk-tag"><i class="pk-i pk-i--shield pk-i--12"></i>ADMIN</em></span>';
   if (i.idle == null) return '<span class="r1c-idle"></span>';
   const old = i.idle >= 30;
   return `<span class="r1c-idle${old ? ' is-old' : ''}">${old ? '<i class="pk-i pk-i--clock pk-i--12"></i>' : ''}<span class="dj-code">${i.idle === 0 ? '今天' : `${i.idle} 天`}</span></span>`;
@@ -128,7 +129,7 @@ const idleCell = (i) => {
 /** One cleanable item: check · name / where · idle or in-use · size. */
 export function itemRow(i) {
   const name = i.item ? `<b class="dj-name">${esc(i.name)}</b><span class="dj-code r1c-item">${esc(i.item)}</span>` : `<b class="dj-name">${esc(i.name)}</b>`;
-  return `<button type="button" class="r1c-row${i.use ? ' is-use' : ''}" role="checkbox" aria-checked="${!!i.on}"${i.use ? ' aria-disabled="true"' : ''}>${CHECK}<span class="r1c-what"><span class="r1c-l1">${name}</span><span class="dj-code r1c-where">${esc(i.where)}</span></span>${idleCell(i)}<span class="dj-code r1c-sz">${size(i.size)}</span></button>`;
+  return `<button type="button" class="r1c-row${i.use || i.admin ? ' is-use' : ''}" role="checkbox" aria-checked="${!!i.on}"${i.use || i.admin ? ' aria-disabled="true"' : ''}>${CHECK}<span class="r1c-what"><span class="r1c-l1">${name}</span><span class="dj-code r1c-where">${esc(i.where)}</span></span>${idleCell(i)}<span class="dj-code r1c-sz">${size(i.size)}</span></button>`;
 }
 
 export function groupHead(g, on, total, { note = '', open = true } = {}) {
@@ -176,6 +177,8 @@ export const cleanCss = (R) => `
 .${R} .r1c-idle .pk-tag{height:17px;padding:0 5px;font-size:12px}
 .${R} .r1c-sz{text-align:right;color:var(--color-text);white-space:nowrap}
 .${R} .r1c-row[aria-checked="false"] .r1c-sz{color:var(--color-text-2)}
+.${R} .r1c-admin{display:flex;align-items:center;gap:var(--space-4);margin:var(--space-4) 0 0;padding:var(--space-5) var(--space-4) 0;border-top:1px dotted var(--color-line-strong);color:var(--color-text-3)}
+.${R} .r1c-admin .pk-i{flex:none}
 .${R} .r1c-row.is-use{cursor:not-allowed}
 .${R} .r1c-row.is-use .pk-check{background:var(--color-line)}
 .${R} .r1c-row.is-use .pk-check:before{background:var(--color-panel-2)}
@@ -196,14 +199,15 @@ function band() {
   const parts = GROUPS.map((g) => `<span class="r1k-bg" style="flex:${gsum(g).toFixed(2)} 1 0">${g.items.map((i) => {
     const w = (i.size / AUTO) * 1150;
     const lab = w >= 70 ? `<span class="dj-code">${esc(i.item ? `${i.name}\\${i.item}` : i.name)}</span><span class="dj-code r1k-bs">${size(i.size)}</span>` : '';
-    return `<span class="r1k-b${i.on ? ' is-on' : ''}${i.use ? ' is-use' : ''}" style="flex:${i.size.toFixed(2)} 1 0" title="${esc(i.name)} ${size(i.size)}">${lab}</span>`;
+    return `<span class="r1k-b${i.on ? ' is-on' : ''}${i.use || i.admin ? ' is-use' : ''}" style="flex:${i.size.toFixed(2)} 1 0" title="${esc(i.name)} ${size(i.size)}">${lab}</span>`;
   }).join('')}</span>`).join('');
   return `<div class="r1k-band" aria-label="能清的 ${size(AUTO)}，勾上 ${size(onSize)}">${parts}</div>`;
 }
 
 const mod = (g) => {
   const note = g.idle ? '<span class="r1k-thr"><i class="pk-i pk-i--clock pk-i--12"></i>30 天</span>' : '';
-  return `<section class="pk-mod r1k-g" aria-label="${esc(g.name)}">${groupHead(g, gsum(g, (i) => i.on), gsum(g), { note })}<div class="r1c-rows">${g.items.map(itemRow).join('')}</div></section>`;
+  const admin = g.items.some((i) => i.admin) ? '<p class="r1c-admin t-small"><i class="pk-i pk-i--shield pk-i--12"></i>要管理员权限，交给 Windows<span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--sm"><i class="pk-i pk-i--out pk-i--12"></i>OPEN WINDOWS</button></p>' : '';
+  return `<section class="pk-mod r1k-g" aria-label="${esc(g.name)}">${groupHead(g, gsum(g, (i) => i.on), gsum(g), { note })}<div class="r1c-rows">${g.items.map(itemRow).join('')}</div>${admin}</section>`;
 };
 
 const css = SHELL_CSS + cleanCss(R) + `
@@ -234,7 +238,8 @@ ${band()}
 </div>
 ${strip({ left: `<span class="r1c-sum"><span class="dj-size">${size(onSize)}</span><span class="dj-code">${checked.length} 项 / ${size(AUTO)}</span></span>
 <span class="r1c-hard"><i class="pk-i pk-i--bang pk-i--12"></i>直接删</span>
-<button type="button" class="pk-btn pk-btn--primary"><i class="pk-i pk-i--trash"></i>CLEAN</button>`, ask: { focus: false } })}`;
+<button type="button" class="pk-btn pk-btn--primary"><i class="pk-i pk-i--trash"></i>CLEAN</button>
+<button type="button" class="pk-btn pk-btn--ghost pk-btn--sm" title="在用的关掉以后，再查一次"><i class="pk-i pk-i--undo pk-i--12"></i>RECHECK</button>`, ask: { focus: false } })}`;
 
 const title = '清理 · 一键清理';
 export default { file: 'R1-Clean.dc.html', title, w: W, h: H, html: board({ title, w: W, h: H, css, body, rootClass: R }) };

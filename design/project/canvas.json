@@ -446,6 +446,14 @@
       "w": 240,
       "x": 0,
       "y": 6740
+    },
+    "r1-set-agent": {
+      "x": 6080,
+      "y": 1760,
+      "w": 440,
+      "fill": "gray",
+      "text": "设置页现在没有 AGENT 块和「Agent 加的」\n\nApp 的设置页 Phase 5 先做了 CLEAN 和 PRIVACY（CLEAN 里：每类一个开关，▸ 展开逐项开关；大文件 ≥ N MB、N 天没改过的标出来）。AGENT 块（Key、模型、说明）和「Agent 加的」规则列表，Phase 7 做 Agent 时再加；这张板先照 App 现状画。",
+      "page": "r1"
     }
   },
   "designSystems": [

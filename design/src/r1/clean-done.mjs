@@ -117,7 +117,8 @@ ${next}
 </div>
 ${strip({ left: `<span class="r1c-sum"><span class="dj-size">${size(nextOn)}</span><span class="dj-code">2 项 / ${size(nextAll)}</span></span>
 <span class="r1c-hard"><i class="pk-i pk-i--bang pk-i--12"></i>直接删</span>
-<button type="button" class="pk-btn pk-btn--primary"><i class="pk-i pk-i--trash"></i>CLEAN</button>`, ask: { focus: false } })}`;
+<button type="button" class="pk-btn pk-btn--primary"><i class="pk-i pk-i--trash"></i>CLEAN</button>
+<button type="button" class="pk-btn pk-btn--ghost pk-btn--sm" title="在用的关掉以后，再查一次"><i class="pk-i pk-i--undo pk-i--12"></i>RECHECK</button>`, ask: { focus: false } })}`;
 
 const title = '清理 · 清完了';
 export default { file: 'R1-Clean-Done.dc.html', title, w: W, h: H, html: board({ title, w: W, h: H, css, body, rootClass: R }) };

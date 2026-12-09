@@ -103,6 +103,21 @@ body{margin:0}
 .dj-tree .pk-row--dir .pk-row-name{color:var(--color-text-2)}
 .dj-tree .pk-row.is-on .pk-row-name{color:var(--color-text)}
 .dj-agent{width:384px}
+.dj-tree .pk-mod-head{gap:var(--space-2)}
+.dj-sizemode{height:22px;padding:0 6px;font-size:12px}
+.dj-tree.is-wide{width:600px}
+.dj-tree.is-wide .dj-ghead{grid-template-columns:minmax(0,1fr) 58px 40px 64px 80px}
+.dj-tree.is-wide .pk-row{grid-template-columns:12px minmax(0,1fr) 58px 40px 64px 80px}
+.dj-tree.is-wide .pk-row>.dj-pc{text-align:right}
+.dj-pop{position:absolute;z-index:8;bottom:86px;width:420px}
+.dj-pop-mod{padding:12px 10px 10px}
+.dj-pop-mod .pk-mod-head{margin:0 4px 8px;gap:var(--space-2)}
+.dj-pop-gh{grid-template-columns:minmax(0,1fr) 64px 44px 64px}
+.dj-pop-row{grid-template-columns:12px minmax(0,1fr) 64px 44px 64px}
+.dj-pop-row>.dj-code{text-align:right;color:var(--color-text-2)}
+.dj-pop-row>.dj-pc{color:var(--color-text-3)}
+.dj-pop-row.is-on>.dj-code{color:var(--color-text)}
+.dj-litchip{margin-left:var(--space-4);font-family:var(--font-code);font-weight:400;letter-spacing:0;font-size:11px}
 
 /* bottom strip: what is selected, then the prompt */
 .dj-strip{position:absolute;left:0;top:848px;width:1440px;height:52px;display:flex;align-items:center;gap:var(--space-6);padding:0 12px 0 var(--space-8);background:var(--color-panel)}
@@ -134,6 +149,10 @@ body{margin:0}
 .r1t-sw{display:flex;flex-direction:column;gap:10px;padding:2px 0}
 .r1t-cat{display:flex;flex-direction:column;gap:2px}
 .r1t-cat .dj-code{padding-left:44px;color:var(--color-text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r1t-cath{display:flex;align-items:center;gap:8px}
+.r1t-cath .pk-switch{flex:1;min-width:0}
+.r1t-more{flex:none;width:26px;padding:0;justify-content:center}
+.r1t-days .pk-field.r1t-wide{width:96px}
 .r1t-days{display:flex;align-items:center;gap:8px}
 .r1t-days .pk-field{flex:none;width:76px}
 .r1t-days .pk-field-value{font:900 17px/17px var(--font-dots);letter-spacing:0}
@@ -165,17 +184,7 @@ body{margin:0}
 <span class="dj-win"><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="最小化"><svg width="12" height="12" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M1 6h6v1H1z"></path></svg></button><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="最大化"><svg width="12" height="12" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M1 1h6v1H1zM1 2h1v5H1zM6 2h1v5H6zM2 6h4v1H2z"></path></svg></button><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square dj-win-close" aria-label="关闭"><svg width="12" height="12" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M1 1h1v1H1zM6 1h1v1H6zM2 2h1v1H2zM5 2h1v1H5zM3 3h2v2H3zM2 5h1v1H2zM5 5h1v1H5zM1 6h1v1H1zM6 6h1v1H6z"></path></svg></button></span>
 </header>
 <div class="dj-stage">
-<div class="r1t-col"><section class="pk-mod" aria-label="Agent">
-<p class="pk-mod-head"><span class="pk-mod-label">AGENT</span><span class="pk-who"><i class="pk-dot pk-dot--api"></i>DEEPSEEK</span></p>
-<div class="r1t-row"><span class="dj-name">Key</span><div class="r1t-ctl"><div class="r1t-key"><label class="pk-field"><span class="pk-prompt">›</span><span class="pk-field-value">sk-••••••••••••3f2a</span><span class="dj-sp"></span><span class="r1t-ok t-small"><i class="pk-i pk-i--check pk-i--12"></i>已连接</span></label></div>
-<div class="r1t-line">
-<button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--play pk-i--12"></i>TEST</button>
-<button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--pen pk-i--12"></i>REPLACE</button>
-<button type="button" class="pk-btn pk-btn--danger pk-btn--sm"><i class="pk-i pk-i--trash pk-i--12"></i>REMOVE</button><span class="dj-sp"></span></div>
-<p class="r1t-hint t-small"><i class="pk-i pk-i--lock pk-i--12"></i>存在 Windows 凭据管理器</p></div></div>
-<div class="r1t-row"><span class="dj-name">模型</span><div class="r1t-ctl"><div class="r1t-line"><div class="pk-seg pk-seg--sm" role="group" aria-label="模型"><button type="button" class="is-on">CHAT</button><button type="button">REASONER</button></div><span class="dj-code r1t-model">deepseek-chat</span></div></div></div>
-<div class="r1t-row"><span class="dj-name">说明</span><div class="r1t-ctl"><div class="r1t-line"><span class="dj-code">SKILL.md</span><em class="pk-tag">DEFAULT</em><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--sm"><i class="pk-i pk-i--pen pk-i--12"></i>EDIT</button></div></div></div>
-</section><section class="pk-mod" aria-label="外观">
+<div class="r1t-col"><section class="pk-mod" aria-label="外观">
 <p class="pk-mod-head"><span class="pk-mod-label">LOOK</span></p>
 <div class="r1t-opts" role="radiogroup" aria-label="深色、浅色">
 <button type="button" class="pk-opt" role="radio" aria-checked="true"><span class="pk-radio"></span><span><b class="pk-opt-name">跟随系统 <em class="pk-tag pk-tag--rec">DEFAULT</em></b></span><span class="pk-opt-key"></span></button>
@@ -186,15 +195,17 @@ body{margin:0}
 <div class="r1t-col"><section class="pk-mod" aria-label="一键清理">
 <p class="pk-mod-head"><span class="pk-mod-label">CLEAN</span><span class="pk-mod-note">一键清理</span></p>
 <div class="r1t-row"><span class="dj-name">清哪几类</span><div class="r1t-ctl"><div class="r1t-sw">
-<div class="r1t-cat"><button type="button" class="pk-switch" role="switch" aria-checked="true"><span class="pk-switch-track"><i></i></span>项目依赖和构建产物</button><span class="dj-code">node_modules · .venv · __pycache__ · target · dist</span></div>
-<div class="r1t-cat"><button type="button" class="pk-switch" role="switch" aria-checked="true"><span class="pk-switch-track"><i></i></span>下载缓存</button><span class="dj-code">npm · pnpm · pip · uv · cargo · NuGet · Gradle · Go …</span></div>
-<div class="r1t-cat"><button type="button" class="pk-switch" role="switch" aria-checked="false"><span class="pk-switch-track"><i></i></span>App 缓存</button><span class="dj-code">Edge · Chrome · VS Code · JetBrains · Slack …</span></div>
-<div class="r1t-cat"><button type="button" class="pk-switch" role="switch" aria-checked="true"><span class="pk-switch-track"><i></i></span>系统</button><span class="dj-code">Temp · Windows Update · 崩溃转储 · 缩略图 · 回收站</span></div>
+<div class="r1t-cat"><div class="r1t-cath"><button type="button" class="pk-switch" role="switch" aria-checked="true"><span class="pk-switch-track"><i></i></span>项目依赖和构建产物</button><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1t-more" aria-expanded="false" aria-label="逐项开关" title="逐项开关"><i class="pk-i pk-i--triR pk-i--12"></i></button></div><span class="dj-code">node_modules · .venv · __pycache__ · target · dist · .next · …</span></div>
+<div class="r1t-cat"><div class="r1t-cath"><button type="button" class="pk-switch" role="switch" aria-checked="true"><span class="pk-switch-track"><i></i></span>下载缓存</button><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1t-more" aria-expanded="false" aria-label="逐项开关" title="逐项开关"><i class="pk-i pk-i--triR pk-i--12"></i></button></div><span class="dj-code">npm · pnpm · Yarn · Bun · pip · uv · Poetry · Gradle · cargo · NuGet · …</span></div>
+<div class="r1t-cat"><div class="r1t-cath"><button type="button" class="pk-switch" role="switch" aria-checked="true"><span class="pk-switch-track"><i></i></span>App 缓存</button><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1t-more" aria-expanded="false" aria-label="逐项开关" title="逐项开关"><i class="pk-i pk-i--triR pk-i--12"></i></button></div><span class="dj-code">Edge · Chrome · Firefox · VS Code · Cursor · JetBrains · Slack · …</span></div>
+<div class="r1t-cat"><div class="r1t-cath"><button type="button" class="pk-switch" role="switch" aria-checked="true"><span class="pk-switch-track"><i></i></span>系统</button><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm r1t-more" aria-expanded="false" aria-label="逐项开关" title="逐项开关"><i class="pk-i pk-i--triR pk-i--12"></i></button></div><span class="dj-code">用户 Temp · 崩溃转储 · 缩略图缓存 · 回收站 · 系统 Temp · Windows 更新缓存</span></div>
 </div>
+<p class="r1t-hint t-small"><i class="pk-i pk-i--shield pk-i--12"></i>要管理员权限的几项只列大小，交给 Windows</p>
 <p class="r1t-hint t-small"><i class="pk-i pk-i--bang pk-i--12"></i>回收站清了就找不回</p></div></div>
 <div class="r1t-row"><span class="dj-name">很久没动</span><div class="r1t-ctl"><div class="r1t-days"><label class="pk-field"><span class="pk-prompt">›</span><span class="pk-field-value">30</span></label><span class="dj-name">天</span></div>
 <p class="r1t-hint t-small">超过这么久的项目，依赖和构建产物默认勾上</p></div></div>
-<div class="r1t-row"><span class="dj-name">Agent 加的</span><div class="r1t-ctl"><div class="r1t-list"><div class="r1t-item"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1t-two"><span class="dj-name">构建缓存</span><span class="dj-code"><em>C:\Users\me\Projects\</em>*\.turbo</span></span><span class="dj-code r1t-date">12-03</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="移除 构建缓存"><i class="pk-i pk-i--x pk-i--12"></i></button></div><div class="r1t-item"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1t-two"><span class="dj-name">测试缓存</span><span class="dj-code"><em>C:\Users\me\Projects\</em>*\.pytest_cache</span></span><span class="dj-code r1t-date">12-05</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="移除 测试缓存"><i class="pk-i pk-i--x pk-i--12"></i></button></div><div class="r1t-item"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1t-two"><span class="dj-name">VS Code 装扩展留下的包</span><span class="dj-code"><em>C:\Users\me\AppData\Roaming\</em>Code\CachedExtensionVSIXs</span></span><span class="dj-code r1t-date">12-06</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="移除 VS Code 装扩展留下的包"><i class="pk-i pk-i--x pk-i--12"></i></button></div></div></div></div>
+<div class="r1t-row"><span class="dj-name">大文件</span><div class="r1t-ctl"><div class="r1t-days"><span class="dj-name">≥</span><label class="pk-field r1t-wide"><span class="pk-prompt">›</span><span class="pk-field-value">500</span></label><span class="dj-name">MB</span></div>
+<div class="r1t-days"><label class="pk-field"><span class="pk-prompt">›</span><span class="pk-field-value">90</span></label><span class="dj-name">天没改过的标出来</span></div></div></div>
 </section></div>
 <div class="r1t-col"><section class="pk-mod" aria-label="隐私文件夹">
 <p class="pk-mod-head"><span class="pk-mod-label">PRIVACY</span><span class="pk-mod-note">3 个文件夹</span></p>

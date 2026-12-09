@@ -544,7 +544,7 @@ pub(crate) mod tests {
             r"Users\me\AppData\Roaming\Microsoft\Windows\Recent\a.lnk",
             r"Users\me\AppData\Local\Microsoft\Credentials\c",
             r"Users\me\AppData\Local\Microsoft\Edge\User Data\x",
-            r"Users\me\AppData\Local\DevJanitor\scan.db",
+            r"Users\me\AppData\Local\com.elenskye.devjanitor\scan.db",
             r"Users\me\Downloads\x.iso",
             r"Users\Public\Videos\v.mp4",
             r"ProgramData\Microsoft\Windows\WER\r.wer",
@@ -554,7 +554,8 @@ pub(crate) mod tests {
             r"bootmgr",
             r"Games\x.exe",
         ]);
-        let paths = crate::paths::Paths::at(r"C:\Users\me\AppData\Local\DevJanitor", crate::mode::Mode::Real);
+        let paths =
+            crate::paths::Paths::at(r"C:\Users\me\AppData\Local\com.elenskye.devjanitor", crate::mode::Mode::Real);
         for p in [Protect::base(), Protect::for_drive(&paths, "C:")] {
             let l = Labels::compute(&t, &p);
             for id in t.ids() {
@@ -562,11 +563,11 @@ pub(crate) mod tests {
             }
         }
         let l = Labels::compute(&t, &Protect::for_drive(&paths, "C:"));
-        assert!(l.lock(t.find(r"Users\me\AppData\Local\DevJanitor\scan.db").unwrap()));
+        assert!(l.lock(t.find(r"Users\me\AppData\Local\com.elenskye.devjanitor\scan.db").unwrap()));
         assert!(l.lock(t.find(r"Users\me\AppData\Local").unwrap()));
         assert!(!l.lock(t.find(r"Users\me\AppData\Local\Microsoft\Edge").unwrap()));
         let l = Labels::compute(&t, &Protect::base());
-        assert!(!l.lock(t.find(r"Users\me\AppData\Local\DevJanitor\scan.db").unwrap()));
+        assert!(!l.lock(t.find(r"Users\me\AppData\Local\com.elenskye.devjanitor\scan.db").unwrap()));
     }
 
     /// The rules against the design: scan the sandbox C: and compare with what the design says of each

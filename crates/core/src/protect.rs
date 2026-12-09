@@ -121,13 +121,14 @@ impl Protect {
         Protect { pats }
     }
 
-    /// The rules for drive `letter` (`C`, `C:`): the fixed ones, plus DevJanitor's own data dir when it is
-    /// on that drive. In sandbox mode the scanned drive is the fake one inside the data dir, which holds
+    /// The rules for drive `letter` (`C`, `C:`): the fixed ones, plus DevJanitor's own data dir and installed
+    /// program when they are on that drive. In sandbox mode the scanned drive is the fake one inside the data dir, which holds
     /// no data dir of its own: nothing is added (the fake drive as a whole is not locked).
     pub fn for_drive(paths: &Paths, letter: &str) -> Protect {
         let mut p = Protect::base();
         if paths.mode() == Mode::Real {
-            if let Some(rel) = rel_on_drive(&paths.data_dir().to_string_lossy(), letter) {
+            let own = std::iter::once(paths.data_dir()).chain(paths.program_dir());
+            for rel in own.filter_map(|d| rel_on_drive(&d.to_string_lossy(), letter)) {
                 if !rel.is_empty() {
                     p.pats.push(Pat::new(&rel, Act::Lock(Lock::Tree)));
                 }
@@ -329,10 +330,12 @@ mod tests {
 
     #[test]
     fn data_dir_on_its_drive() {
-        let real = Paths::at(r"C:\Users\me\AppData\Local\DevJanitor", Mode::Real);
+        let real = Paths::at(r"C:\Users\me\AppData\Local\com.elenskye.devjanitor", Mode::Real)
+            .with_program_dir(r"C:\Users\me\AppData\Local\DevJanitor");
         let c = Protect::for_drive(&real, "C:");
-        assert!(c.is_protected(r"Users\me\AppData\Local\DevJanitor"));
-        assert!(c.is_protected(r"users\ME\appdata\local\devjanitor\scan.db"));
+        assert!(c.is_protected(r"Users\me\AppData\Local\com.elenskye.devjanitor"));
+        assert!(c.is_protected(r"users\ME\appdata\local\COM.elenskye.devjanitor\scan.db"));
+        assert!(c.is_protected(r"Users\me\AppData\Local\DevJanitor\devjanitor.exe"), "the installed program");
         assert!(!c.is_protected(r"Users\me\AppData\Local\DevJanitorX"));
         assert!(!c.is_protected(r"Users\me\AppData\Local\Temp"));
         let d = Protect::for_drive(&real, "D");

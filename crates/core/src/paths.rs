@@ -1,7 +1,7 @@
 //! Where DevJanitor keeps its data.
 //!
 //! ```text
-//! <base>                      DEVJANITOR_DATA_DIR, else %LOCALAPPDATA%\DevJanitor (dev on other OS: XDG)
+//! <base>                      DEVJANITOR_DATA_DIR, else %LOCALAPPDATA%\com.elenskye.devjanitor (dev on other OS: XDG)
 //! ├── app.db                  real mode
 //! ├── scan.db                 latest scan per drive (derived; deleted when stale or corrupt)
 //! └── sandbox\                sandbox mode: its own app.db, and nothing outside this folder is touched
@@ -10,6 +10,10 @@
 //!     ├── drives\C\           the fake C: drive (+ C.manifest.json beside it; also D, E), see `sandbox`
 //!     └── recycle\<ms>\…      what the sandbox "recycled" (never the real Recycle Bin)
 //! ```
+//!
+//! The base is the app identifier's folder (tauri.conf.json), where WebView2 keeps its own data too, so the
+//! uninstaller's "delete app data" removes everything. The installer puts the program elsewhere
+//! (`%LOCALAPPDATA%\DevJanitor`); in real mode that folder is protected as well ([`Paths::program_dir`]).
 
 use crate::error::{Error, Result};
 use crate::mode::Mode;
@@ -17,7 +21,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 pub const DATA_DIR_ENV: &str = "DEVJANITOR_DATA_DIR";
-pub const APP_DIR: &str = "DevJanitor";
+/// Same as `identifier` in src-tauri/tauri.conf.json.
+pub const APP_DIR: &str = "com.elenskye.devjanitor";
 pub const SANDBOX_DIR: &str = "sandbox";
 pub const DRIVES_DIR: &str = "drives";
 pub const RECYCLE_DIR: &str = "recycle";
@@ -29,13 +34,25 @@ pub struct Paths {
     mode: Mode,
     /// `app.db` and everything else of this mode lives here.
     data: PathBuf,
+    /// Real mode: the folder of the running exe (the installed program), protected like the data.
+    program: Option<PathBuf>,
 }
 
 impl Paths {
     /// Resolves from the real environment. Does not create anything (see [`Paths::ensure`]).
     pub fn resolve(mode: Mode) -> Result<Paths> {
         let base = base_dir(|k| std::env::var_os(k))?;
-        Ok(Paths::at(base, mode))
+        let mut p = Paths::at(base, mode);
+        if mode == Mode::Real {
+            p.program = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+        }
+        Ok(p)
+    }
+
+    /// With the installed program's folder (real mode; tests and callers that know it).
+    pub fn with_program_dir(mut self, dir: impl Into<PathBuf>) -> Paths {
+        self.program = Some(dir.into());
+        self
     }
 
     /// Paths under an explicit base directory (tests, or a caller that resolved the base itself).
@@ -45,11 +62,16 @@ impl Paths {
             Mode::Real => base,
             Mode::Sandbox => base.join(SANDBOX_DIR),
         };
-        Paths { mode, data }
+        Paths { mode, data, program: None }
     }
 
     pub fn mode(&self) -> Mode {
         self.mode
+    }
+
+    /// The folder the running program was installed in (real mode only).
+    pub fn program_dir(&self) -> Option<&Path> {
+        self.program.as_deref()
     }
 
     /// The directory of this mode (in sandbox mode: `<base>\sandbox`).
@@ -155,9 +177,9 @@ mod tests {
     #[test]
     fn xdg_then_home() {
         let got = base_dir(env(&[("XDG_DATA_HOME", "/x/data"), ("HOME", "/home/me")])).unwrap();
-        assert_eq!(got, PathBuf::from("/x/data/DevJanitor"));
+        assert_eq!(got, PathBuf::from("/x/data/com.elenskye.devjanitor"));
         let got = base_dir(env(&[("XDG_DATA_HOME", "relative"), ("HOME", "/home/me")])).unwrap();
-        assert_eq!(got, PathBuf::from("/home/me/.local/share/DevJanitor"));
+        assert_eq!(got, PathBuf::from("/home/me/.local/share/com.elenskye.devjanitor"));
         assert!(matches!(base_dir(env(&[])), Err(Error::NoDataDir)));
     }
 
@@ -165,7 +187,7 @@ mod tests {
     #[test]
     fn localappdata() {
         let got = base_dir(env(&[("LOCALAPPDATA", r"C:\Users\me\AppData\Local")])).unwrap();
-        assert_eq!(got, PathBuf::from(r"C:\Users\me\AppData\Local\DevJanitor"));
+        assert_eq!(got, PathBuf::from(r"C:\Users\me\AppData\Local\com.elenskye.devjanitor"));
         assert!(matches!(base_dir(env(&[])), Err(Error::NoDataDir)));
     }
 

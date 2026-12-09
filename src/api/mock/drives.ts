@@ -36,6 +36,12 @@ const A = { recent: true } as const;
 /** The 100 k-file folder that proves the tree stays smooth. */
 export const CAMERA_ROLL = ['Users', 'me', 'Pictures', 'camera-roll'];
 
+const MB = (n: number) => n / 1024;
+// What the ENV page's demo (design r1/env-data.mjs) adds to the user folder and to Program Files: taken out of the media
+// folders, Downloads' 其他, Program Files' 其他 and Games, so C:'s used total stays as it was (design data.mjs ENV_USER, ENV_PF).
+const ENV_USER = 4.2 + 2.6 + 0.9 + 1.5 + 6.3 + 2.8 + MB(752 + 374 + 214 + 306 + 712);
+const ENV_PF = MB(338 + 301 + 276 + 236 + 418 + 262 + 358 + 47 + 34);
+
 const C_SPEC = (flatCount: number): Spec => d('C:', [
   d('Users', [
     d('me', [
@@ -47,13 +53,24 @@ const C_SPEC = (flatCount: number): Spec => d('C:', [
           g('npm-cache', 6.4, 40, { cat: 'cache', ...A }),
           g('Temp', 4.9, 50, { cat: 'cache', ...A }),
           d('Google', [d('Chrome', [g('User Data', 3.8, 24, A)])], { cat: 'cache' }),
-          g('Programs', 3.1, 16, { cat: 'app' }),
+          d('Programs', [
+            d('Python', [g('Python313', MB(212), 10)]),
+            g('Microsoft VS Code', MB(412), 10),
+            g('Ollama', 1.4, 6),
+            g('其他', 3.1 - MB(212) - MB(412) - 1.4, 10),
+          ], { cat: 'app' }),
           g('JetBrains', 2.9, 14, { cat: 'cache', ...A }),
           d('Microsoft', [g('Edge', 2.4, 16, A)], { cat: 'cache' }),
           d('pip', [g('cache', 1.4, 12, A)], { cat: 'cache' }),
+          d('Android', [d('Sdk', [d('platforms', [g('android-36', 1.2, 8)]), g('system-images', 3.0, 6)])], { cat: 'dev' }),
           g('DevJanitor', 0.05, 2, { cat: 'app', lock: 'tree' }),
         ], { lock: 'self' }),
-        d('Roaming', [g('Code', 2.2, 12), g('Slack', 1.3, 8), g('discord', 1.1, 8), g('npm', 0.6, 6), g('其他', 4.4, 30)], { cat: 'app', lock: 'self' }),
+        d('Roaming', [
+          g('Code', 2.2, 12), g('Slack', 1.3, 8), g('discord', 1.1, 8), g('npm', 0.6, 6),
+          d('nvm', [g('v24.12.0', MB(96), 8), g('v22.21.1', MB(91), 8), g('v18.20.8', MB(81), 8)], { cat: 'dev' }),
+          g('DBeaverData', MB(138), 6), g('GitHub CLI', MB(1), 1),
+          g('其他', 4.4 - MB(96 + 91 + 81) - MB(138) - MB(1), 30),
+        ], { cat: 'app', lock: 'self' }),
         g('LocalLow', 2.1, 12, { cat: 'app' }),
       ], { lock: 'self' }),
       d('Projects', [
@@ -71,31 +88,44 @@ const C_SPEC = (flatCount: number): Spec => d('C:', [
         f('ubuntu-26.04-desktop-amd64.iso', 6.1, { cat: 'pack', days: 213 }),
         f('论文终稿.pdf', 0.047, { cat: 'doc', days: 199 }),
         f('node-v24.11.0-x64.msi', 0.0303, { cat: 'pack', days: 36 }),
-        g('其他', 5.0227, 30, { cat: 'doc' }),
+        g('其他', 5.0227 - (ENV_USER - 18), 30, { cat: 'doc' }),
       ]),
       d('Videos', [
         f('2025-12 年会.mp4', 4.2, { days: 372 }),
         d('2026-08 海边', [f('GX010231.MP4', 3.6, { days: 116 }), g('clips', 1.0, 6, { kind: 'videos' })]),
-        g('clips', 9.1, 10, { kind: 'videos' }),
+        g('clips', 9.1 - 7, 10, { kind: 'videos' }),
       ], { cat: 'media' }),
       d('Pictures', [
-        { t: 'flat', name: CAMERA_ROLL[3], gb: 14.2, count: flatCount, cat: 'media', kind: 'camera' },
+        { t: 'flat', name: CAMERA_ROLL[3], gb: 14.2 - 7, count: flatCount, cat: 'media', kind: 'camera' },
         g('Screenshots', 1.6, 20, { kind: 'shots' }),
         f('2026 相册导出.zip', 1.2, { cat: 'pack', days: 66 }),
         g('2025', 0.8, 14),
         g('家里', 0.6, 8),
       ], { cat: 'media' }),
       d('Documents', [
-        g('工作', 4.0, 14),
+        g('工作', 4.0 - 3, 14),
         d('论文', [f('论文终稿.pdf', 0.047, { days: 200 }), g('drafts', 2.053, 9)]),
         d('Zoom', [f('2025-03 组会录屏.mp4', 1.9, { cat: 'media', days: 640 }), g('rec', 0.6, 4, { cat: 'media', kind: 'videos' })]),
         d('备份', [f('ml-dataset-v3.zip', 2.4, { cat: 'pack', days: 233 }), g('phone', 0.2, 4)]),
         d('装机', [f('node-v24.11.0-x64.msi', 0.0303, { cat: 'pack', days: 35 }), g('drivers', 0.3697, 4)]),
-        g('私人', 1.3, 8),
+        g('私人', 1.3 - 1, 8),
       ], { cat: 'doc' }),
       d('.gradle', [g('caches', 5.2, 30, A), g('其他', 0.7, 6)], { cat: 'cache' }),
       d('.cargo', [g('registry', 4.1, 30, A), g('bin', 0.7, 6)], { cat: 'cache' }),
-      g('.rustup', 3.6, 14, { cat: 'dev' }),
+      d('.rustup', [d('toolchains', [
+        g('stable-x86_64-pc-windows-msvc', 1.7, 8),
+        g('nightly-2026-08-02-x86_64-pc-windows-msvc', 1.9, 8),
+      ])], { cat: 'dev' }),
+      d('.ollama', [g('models', 6.3, 12)], { cat: 'other' }),
+      d('.cache', [d('huggingface', [g('hub', 2.8, 10, { cat: 'other' })])], { cat: 'cache' }),
+      d('.android', [g('avd', 2.6, 6)], { cat: 'other' }),
+      d('scoop', [d('apps', [d('nodejs-lts', [g('20.19.5', MB(88), 6)]), g('其他', 1.1 - MB(88), 12, { cat: 'other' })]), g('cache', 0.4, 8, { cat: 'other' })], { cat: 'app' }),
+      d('go', [d('pkg', [g('mod', 0.9, 20, A)])], { cat: 'cache' }),
+      d('.bun', [g('bin', MB(112), 4), d('install', [g('cache', MB(640), 20, { cat: 'cache', ...A })])], { cat: 'dev' }),
+      g('.wdm', MB(712), 23, { cat: 'other' }),
+      d('.pyenv', [d('pyenv-win', [d('versions', [g('3.12.10', MB(198), 10), g('3.10.11', MB(176), 10)])])], { cat: 'dev' }),
+      g('.claude', MB(306), 12, { cat: 'other' }),
+      d('.local', [d('share', [d('claude', [d('versions', [f('2.3.1', MB(214))])])])], { cat: 'other' }),
       g('.nuget', 3.2, 20, { cat: 'cache', ...A }),
       g('.vscode', 1.1, 10, { cat: 'app' }),
       d('Desktop', [f('论文终稿.pdf', 0.047, { days: 198 }), f('node-v24.11.0-x64.msi', 0.0303, { cat: 'pack', days: 35 }), g('其他', 0.8227, 10)], { cat: 'doc' }),
@@ -103,8 +133,15 @@ const C_SPEC = (flatCount: number): Spec => d('C:', [
     g('Public', 1.2, 8, { cat: 'doc' }),
   ], { lock: 'self' }),
   d('Program Files', [
-    g('Microsoft Visual Studio', 14.9, 40), g('JetBrains', 6.8, 24), g('Games', 5.2, 10), g('Microsoft Office', 4.1, 20),
-    g('Docker', 3.2, 12), g('dotnet', 2.3, 14), g('其他', 2.1, 20),
+    d('Microsoft Visual Studio', [d('18', [g('Community', 10.6, 30)]), d('2022', [g('BuildTools', 14.9 - 10.6, 12)])]),
+    d('JetBrains', [g('IntelliJ IDEA 2026.3', 4.1, 14), g('PyCharm 2025.2', 6.8 - 4.1, 10)]),
+    g('Games', 5.2 - (ENV_PF - 1.6), 10), g('Microsoft Office', 4.1, 20), g('Docker', 3.2, 12),
+    d('dotnet', [d('sdk', [g('10.0.100', 1.2, 8), g('8.0.416', 2.3 - 1.2, 6)])]),
+    d('Eclipse Adoptium', [g('jdk-25.0.1.8-hotspot', MB(338), 8), g('jdk-17.0.17.10-hotspot', MB(301), 8)]),
+    d('PostgreSQL', [g('17', MB(418), 8)]),
+    g('Git', MB(358), 10), g('Go', MB(276), 8), g('DBeaver', MB(262), 6), g('WSL', MB(236), 4), g('GitHub CLI', MB(47), 2),
+    d('WindowsApps', [g('Microsoft.DesktopAppInstaller_1.27.350.0_x64', MB(34), 4)]),
+    g('其他', 2.1 - 1.6, 20),
   ], { cat: 'app', lock: 'tree' }),
   d('Windows', [
     g('WinSxS', 11.8, 80), g('System32', 6.9, 60), g('Installer', 4.2, 24),
@@ -114,7 +151,7 @@ const C_SPEC = (flatCount: number): Spec => d('C:', [
   f('pagefile.sys', 16.0, { cat: 'sys', lock: 'tree', recent: true }),
   f('hiberfil.sys', 12.7, { cat: 'sys', lock: 'tree', recent: true }),
   d('ProgramData', [g('Microsoft', 5.6, 30), g('Package Cache', 4.4, 20, { cat: 'cache' }), g('Docker', 1.1, 6), g('其他', 1.2, 12)], { cat: 'app', lock: 'tree' }),
-  d('Program Files (x86)', [g('Windows Kits', 4.9, 24), g('Microsoft', 3.1, 16), g('其他', 1.7, 14)], { cat: 'app', lock: 'tree' }),
+  d('Program Files (x86)', [d('Windows Kits', [g('10', 4.9, 24)]), g('Microsoft', 3.1, 16), g('其他', 1.7, 14)], { cat: 'app', lock: 'tree' }),
   g('System Volume Information', 9.4, 5, { cat: 'sys', lock: 'tree', kind: 'sysvol' }),
   g('$Recycle.Bin', 3.1, 12, { cat: 'cache', lock: 'tree', kind: 'recycle', ...A }),
   // NTFS metadata files at the root (the design's「NTFS 元数据」block); 0.4 GB less than the design so a 差额 shows

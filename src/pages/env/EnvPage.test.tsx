@@ -48,9 +48,11 @@ describe('mock report', () => {
     expect(node.data.map((d) => d.bytes!)).toEqual([...node.data.map((d) => d.bytes!)].sort((a, b) => b - a));
     expect(r.unknown).toHaveLength(1);
     expect(r.unknown[0]).toMatchObject({ name: '.wdm', path: 'C:\\Users\\me\\.wdm' });
-    // a folder that exists on the fake C: has a ref, an invented one has none
+    // every path is a folder of the fake C: (sizes and refs come from the tree)
     expect(node.data.find((d) => d.name === 'npm 全局')!.ref).toMatchObject({ driveId: 'C:' });
-    expect(node.versions[0].ref).toBeNull();
+    expect(node.versions[0].ref).toMatchObject({ driveId: 'C:' });
+    expect(r.unknown[0].ref).toMatchObject({ driveId: 'C:' });
+    expect(r.groups.flatMap((g) => g.tools).every((t) => t.versions.every((v) => v.ref && v.bytes! > 0) && t.data.every((d) => d.ref && d.bytes! > 0))).toBe(true);
   });
 
   it('C: not scanned: every size is null, no unknown folders, C: listed as unscanned', () => {
@@ -79,7 +81,7 @@ describe('EnvPage', () => {
     expect(within(node).getByText('两个管理器')).toBeTruthy();
   });
 
-  it('clicking a row selects it: the strip shows path, size, OLD, COPY PATH; no SHOW IN DISK without a ref', async () => {
+  it('clicking a row selects it: the strip shows path, size, OLD, COPY PATH; SHOW IN DISK', async () => {
     await setup();
     const row = (await screen.findAllByRole('button', { name: /18\.20\.8/ }))[0];
     fireEvent.click(row);
@@ -88,7 +90,7 @@ describe('EnvPage', () => {
     expect(s.getByText('v18.20.8').tagName).toBe('B');
     expect(s.getByText('81 MB')).toBeTruthy();
     expect(s.getByText('OLD')).toBeTruthy();
-    expect(s.queryByRole('button', { name: /SHOW IN DISK/ })).toBeNull();
+    expect(s.getByRole('button', { name: /SHOW IN DISK/ })).toBeTruthy();
     const write = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: write }, configurable: true });
     fireEvent.click(s.getByRole('button', { name: /COPY PATH/ }));

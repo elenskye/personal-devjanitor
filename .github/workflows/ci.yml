@@ -20,7 +20,7 @@ env:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 60
     # Default shell on the runner is PowerShell; steps that need POSIX behaviour say `shell: bash` (Git Bash).
     steps:
       - uses: actions/checkout@v4
@@ -106,13 +106,22 @@ jobs:
           node scripts/icon.mjs
           git diff --exit-code --stat src-tauri/icons
 
-      # Unsigned: no TAURI_SIGNING_PRIVATE_KEY is set, which is fine as long as bundle.createUpdaterArtifacts is off.
+      # A throwaway updater key for this run: the installer below is signed with it, and the update test's old build
+      # trusts its public key. Releases are signed with the real key instead (release.yml).
+      - name: Throwaway updater key
+        shell: bash
+        run: pnpm tauri signer generate --ci -w "$RUNNER_TEMP/ci-updater.key" -p ""
+
+      # Not code-signed (Windows says "unknown publisher"); signed for the updater with the key above (.exe.sig).
       - name: Build installer (NSIS)
-        run: pnpm tauri build
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ runner.temp }}/ci-updater.key
+        run: pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
 
       - name: Installer size
         shell: bash
-        run: ls -l target/release/bundle/nsis/*.exe
+        run: ls -l target/release/bundle/nsis/
 
       - uses: actions/upload-artifact@v4
         with:
@@ -120,3 +129,28 @@ jobs:
           path: target/release/bundle/nsis/*.exe
           retention-days: 14
           if-no-files-found: error
+
+      # Self-update, end to end: an "old" 0.9.9 build that trusts the throwaway key and asks http://127.0.0.1:8765
+      # instead of GitHub is installed, started, and updated to the installer above by clicking UPDATE → INSTALL
+      # (over WebView2's remote debugging). Steps and checks: scripts/ci/update-test.mjs.
+      - name: Old build for the update test
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="$(node -p "require('./package.json').version")"
+          mkdir -p "$RUNNER_TEMP/new"
+          cp "target/release/bundle/nsis/DevJanitor_${V}_x64-setup.exe" "target/release/bundle/nsis/DevJanitor_${V}_x64-setup.exe.sig" "$RUNNER_TEMP/new/"
+          PUB="$(cat "$RUNNER_TEMP/ci-updater.key.pub")" node -e '
+            const c = { version: "0.9.9", bundle: { createUpdaterArtifacts: false },
+              plugins: { updater: { endpoints: ["http://127.0.0.1:8765/latest.json"], pubkey: process.env.PUB,
+                dangerousInsecureTransportProtocol: true } } };
+            process.stdout.write(JSON.stringify(c));' > "$RUNNER_TEMP/update-old.json"
+          pnpm tauri build --config "$RUNNER_TEMP/update-old.json"
+          echo "NEW_VERSION=$V" >> "$GITHUB_ENV"
+      - name: Update test (0.9.9 → this build, through the UI)
+        shell: bash
+        timeout-minutes: 12
+        run: >-
+          node scripts/ci/update-test.mjs --old target/release/bundle/nsis/DevJanitor_0.9.9_x64-setup.exe
+          --new "$RUNNER_TEMP/new/DevJanitor_${NEW_VERSION}_x64-setup.exe" --new-version "$NEW_VERSION"
+          --summary "$GITHUB_STEP_SUMMARY"

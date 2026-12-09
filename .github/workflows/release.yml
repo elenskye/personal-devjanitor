@@ -1,0 +1,94 @@
+name: Release
+
+# Pushing a tag vX.Y.Z publishes that version: the signed NSIS installer, its .sig and latest.json (what installed
+# apps read, see src-tauri/tauri.conf.json plugins.updater.endpoints) on a GitHub Release. Steps for the owner:
+# docs/architecture.md「正式版」.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      # Fail before the long build: versions agree with the tag, the public key is in the config, the private key
+      # is in the repository's secrets.
+      - name: Release check
+        shell: bash
+        env:
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          node scripts/ci/release-check.mjs "$GITHUB_REF_NAME"
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::error::secret TAURI_SIGNING_PRIVATE_KEY is missing (Settings → Secrets and variables → Actions)"
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+
+      # The tagged commit went through ci.yml on main; these are the quick ones again, so a tag on an untested
+      # commit can't ship something that doesn't even pass its unit tests.
+      - name: Web checks
+        run: pnpm check
+      - name: Web build
+        run: pnpm build
+      - name: Rust tests
+        run: cargo test --workspace
+
+      - name: Build installer (signed for the updater)
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
+
+      # Release notes = the annotated tag's message (git tag -a vX.Y.Z -m "…"); a lightweight tag gets a one-liner.
+      - name: Release notes and latest.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${GITHUB_REF_NAME#v}"
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          NOTES="$RUNNER_TEMP/notes.md"
+          if [ "$(git cat-file -t "$GITHUB_REF_NAME")" = "tag" ]; then
+            git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > "$NOTES"
+            [ -s "$NOTES" ] || git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME" > "$NOTES"
+          fi
+          [ -s "$NOTES" ] || echo "DevJanitor $V" > "$NOTES"
+          EXE="target/release/bundle/nsis/DevJanitor_${V}_x64-setup.exe"
+          test -f "$EXE" && test -f "$EXE.sig"
+          NAME="$(basename "$EXE")"
+          node scripts/ci/latest-json.mjs --version "$V" --sig "$EXE.sig" \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$NAME" \
+            --notes-file "$NOTES" --out "$RUNNER_TEMP/latest.json"
+          cat "$RUNNER_TEMP/latest.json"
+          echo "EXE=$EXE" >> "$GITHUB_ENV"
+          echo "NOTES=$NOTES" >> "$GITHUB_ENV"
+
+      - name: Publish the GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$EXE" "$EXE.sig" "$RUNNER_TEMP/latest.json" \
+            --title "DevJanitor ${GITHUB_REF_NAME#v}" --notes-file "$NOTES" --verify-tag

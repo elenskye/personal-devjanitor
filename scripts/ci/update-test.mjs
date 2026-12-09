@@ -134,10 +134,10 @@ try {
   // The installer starts the app when it is done; that instance owns WebView2's user data folder, and a second one
   // with the debugging port would join its browser process (and its flags). Stop it first.
   await sleep(3000);
-  ps(`Get-Process | Where-Object { $_.Path -eq '${exe}' } | Stop-Process -Force`);
+  ps(`Get-Process | Where-Object { $_.Path -eq '${exe}' } | Stop-Process -Force -ErrorAction SilentlyContinue; exit 0`);
   await until('the installer-started app to exit', 30_000, () => !running(exe));
   // WebView2's own processes follow their host; the runner runs no other WebView2 app, so make sure.
-  ps(`Stop-Process -Name msedgewebview2 -Force -ErrorAction SilentlyContinue`);
+  ps(`Stop-Process -Name msedgewebview2 -Force -ErrorAction SilentlyContinue; exit 0`); // some may already be gone
   await sleep(2000);
 
   const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}` };

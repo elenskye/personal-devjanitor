@@ -2,7 +2,7 @@
 // 20 000 blocks). Sizes with the stage (ResizeObserver), sharp on any devicePixelRatio, colours re-read on theme change.
 // Click = pick a block, double-click = drill, arrows move between sibling blocks, Enter drills.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
-import { hitTest, layoutMap, type MapLayout } from '../../lib/treemap';
+import { hitTest, layoutMap, type LayoutOpts, type MapLayout } from '../../lib/treemap';
 import { drawMap, drawOverlay, readPalette, type Look, type Palette } from './mapDraw';
 import type { MapModel } from './mapModel';
 
@@ -14,6 +14,10 @@ export interface TreemapProps {
   theme: string;
   /** Colour by category (TYPE) or by what can be cleaned (CLEAN). */
   look?: Look;
+  /** Blocks to outline amber (AGENT: what its cards touch), once laid out. */
+  marks?: (L: MapLayout) => number[];
+  /** Layout options (AGENT's small map: `{ head: 0 }`, no header strips). Keep the object stable. */
+  layoutOpts?: LayoutOpts;
   onPick: (i: number) => void;
   onDrill: (i: number) => void;
   label: string;
@@ -45,7 +49,7 @@ function useFontsReady() {
   return ready;
 }
 
-export function Treemap({ model, sel, lit, theme, look = 'cat', onPick, onDrill, label }: TreemapProps) {
+export function Treemap({ model, sel, lit, theme, look = 'cat', marks, layoutOpts, onPick, onDrill, label }: TreemapProps) {
   const box = useRef<HTMLDivElement>(null);
   const base = useRef<HTMLCanvasElement>(null);
   const over = useRef<HTMLCanvasElement>(null);
@@ -57,14 +61,16 @@ export function Treemap({ model, sel, lit, theme, look = 'cat', onPick, onDrill,
   const layout: MapLayout | null = useMemo(() => {
     if (!w || !h) return null;
     performance.mark('dj-layout-start');
-    const L = layoutMap(model.parent, model.value, w, h);
+    const L = layoutMap(model.parent, model.value, w, h, layoutOpts);
     performance.measure('dj-map-layout', 'dj-layout-start');
     return L;
-  }, [model, w, h]);
+  }, [model, w, h, layoutOpts]);
   // colours are the theme's tokens, read from the DOM after the theme attribute is committed (hence a layout effect)
   const [palette, setPalette] = useState<Palette | null>(null);
   useLayoutEffect(() => { if (box.current && fonts) setPalette(readPalette(box.current)); }, [theme, fonts]);
   const selIndex = layout ? sel(layout) : -1;
+  const markIdx = layout && marks ? marks(layout) : undefined;
+  const markKey = markIdx?.join(',') ?? '';
 
   useLayoutEffect(() => {
     const c = base.current, ctx = c?.getContext('2d');
@@ -79,8 +85,8 @@ export function Treemap({ model, sel, lit, theme, look = 'cat', onPick, onDrill,
     const c = over.current, ctx = c?.getContext('2d');
     if (!c || !ctx || !layout || !palette) return;
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
-    drawOverlay(ctx, layout, palette, { dpr, w, h, sel: selIndex, hover });
-  }, [layout, palette, selIndex, hover, w, h, dpr]);
+    drawOverlay(ctx, layout, palette, { dpr, w, h, sel: selIndex, hover, marks: markIdx });
+  }, [layout, palette, selIndex, hover, w, h, dpr, markKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const at = (e: MouseEvent) => {
     if (!layout) return -1;

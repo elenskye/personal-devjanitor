@@ -1,7 +1,10 @@
 // SET (design/src/r1/set.mjs): LOOK (theme), CLEAN (one-click rules, idle days, big files), PRIVACY (folders), ABOUT
-// (version, mode). AGENT comes in Phase 7; ABOUT's update check (CHECK, 已是最新) with the updater in Phase 8.
-import { useRef, type KeyboardEvent } from 'react';
-import type { Api, AppInfo, Mode, Settings, ThemePref } from '../api/types';
+// (version, mode), AGENT (Key, model, SKILL → the editor view; the rules the Agent added). ABOUT's update check (CHECK, 已是最新) with the updater in Phase 8.
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import type { AgentSkill, Api, AppInfo, Mode, Settings, ThemePref } from '../api/types';
+import type { AgentStore } from './agent/store';
+import { AgentRules, AgentSettings } from './set/AgentSettings';
+import { SkillEditor } from './set/SkillEditor';
 import { CleanSettings, type Save } from './set/CleanSettings';
 import { Privacy } from './set/Privacy';
 import './set.css';
@@ -64,14 +67,28 @@ export interface SetPageProps {
   settings: Settings | null;
   save: Save;
   api: Api;
+  agent: AgentStore;
 }
 
-export function SetPage({ pref, setPref, info, settings, save, api }: SetPageProps) {
+export function SetPage({ pref, setPref, info, settings, save, api, agent }: SetPageProps) {
+  const [skill, setSkill] = useState<AgentSkill | null>(null);
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api.agent.skillGet().then((s) => { if (live) setSkill(s); }, (e) => console.warn('agent_skill_get', e));
+    return () => { live = false; };
+  }, [api]);
+  if (editing && skill) {
+    return (
+      <SkillEditor key={skill.text} skill={skill} close={() => setEditing(false)}
+        save={async (text) => setSkill(await api.agent.skillSet(text))} reset={async () => setSkill(await api.agent.skillSet(null))} />
+    );
+  }
   return (
     <div className="dj-set">
-      <div className="dj-set-col"><Look pref={pref} setPref={setPref} /></div>
+      <div className="dj-set-col"><AgentSettings agent={agent} settings={settings} save={save} skill={skill} editSkill={() => setEditing(true)} /><Look pref={pref} setPref={setPref} /></div>
       <div className="dj-set-col"><CleanSettings api={api} settings={settings} save={save} /></div>
-      <div className="dj-set-col"><Privacy api={api} settings={settings} save={save} inline={info?.mode === 'mock'} /><About info={info} /></div>
+      <div className="dj-set-col"><Privacy api={api} settings={settings} save={save} inline={info?.mode === 'mock'} /><AgentRules agent={agent} /><About info={info} /></div>
     </div>
   );
 }

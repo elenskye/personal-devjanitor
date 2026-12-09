@@ -97,8 +97,8 @@ export function OneClick({ store, drive, idleDays }: { store: CleanStore; drive:
   else {
     const g = (id: CleanGroup) => <Group key={id} store={store} driveId={d} g={id} items={items!} picks={picks} idleDays={idleDays} done={!!report} />;
     body = report
-      ? <><Result store={store} report={report} drive={drive} /><div className="dj-cl-cols"><div className="dj-cl-col">{g('proj')}</div><div className="dj-cl-col">{g('dl')}{g('app')}{g('sys')}</div></div></>
-      : <><Band items={items!} picks={picks} /><div className="dj-cl-cols"><div className="dj-cl-col">{g('proj')}{g('sys')}</div><div className="dj-cl-col">{g('dl')}{g('app')}</div></div></>;
+      ? <><Result store={store} report={report} drive={drive} /><div className="dj-cl-cols"><div className="dj-cl-col">{g('proj')}</div><div className="dj-cl-col">{g('dl')}{g('app')}{g('sys')}{g('agent')}</div></div></>
+      : <><Band items={items!} picks={picks} /><div className="dj-cl-cols"><div className="dj-cl-col">{g('proj')}{g('sys')}</div><div className="dj-cl-col">{g('dl')}{g('app')}{g('agent')}</div></div></>;
   }
 
   const t = totals(items ?? [], picks);

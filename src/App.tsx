@@ -14,7 +14,9 @@ import { CleanStore } from './pages/clean/store';
 import { EnvPage } from './pages/env/EnvPage';
 import { EnvStore } from './pages/env/store';
 import { SetPage } from './pages/SetPage';
-import { Later } from './pages/Later';
+import { AgentPage } from './pages/agent/AgentPage';
+import { AgentPanel } from './pages/agent/Panel';
+import { AgentStore, selectPending, useAgent } from './pages/agent/store';
 
 export function App({ api = defaultApi }: { api?: Api }) {
   const [page, go] = useHashPage();
@@ -25,6 +27,8 @@ export function App({ api = defaultApi }: { api?: Api }) {
   const [disk] = useState(() => new DiskStore(api));
   const [clean] = useState(() => new CleanStore(api, disk));
   const [env] = useState(() => new EnvStore(api));
+  const [agent] = useState(() => new AgentStore(api));
+  const pending = useAgent(agent, selectPending);
   const [settings, setSettings] = useState<Settings | null>(null);
   const drives = useDisk(disk, (s) => s.drives);
   const current = useDisk(disk, (s) => s.current);
@@ -37,10 +41,11 @@ export function App({ api = defaultApi }: { api?: Api }) {
   useEffect(() => {
     let live = true;
     disk.start();
+    void agent.start();
     api.settingsGet().then((s) => { if (live) { setSettings(s); setPrefState(s.theme); cachePref(s.theme); } }, (e) => console.warn('settings_get', e));
     api.appInfo().then((i) => { if (live) setInfo(i); }, (e) => console.warn('app_info', e));
     return () => { live = false; };
-  }, [api, disk]);
+  }, [api, disk, agent]);
 
   const setPref = useCallback((p: ThemePref) => {
     setPrefState(p);
@@ -56,19 +61,19 @@ export function App({ api = defaultApi }: { api?: Api }) {
   }, [api, disk]);
 
   const stage: Record<Page, ReactNode> = {
-    disk: <DiskPage store={disk} theme={theme} />,
+    disk: <DiskPage store={disk} agent={agent} theme={theme} />,
     clean: <CleanPage store={clean} disk={disk} settings={settings} toDisk={() => go('disk')} />,
-    env: <EnvPage store={env} disk={disk} go={go} />,
-    agent: <Later label="AGENT" phase={7} />,
-    set: <SetPage pref={pref} setPref={setPref} info={info} settings={settings} save={saveSettings} api={api} />,
+    env: <EnvPage store={env} disk={disk} agent={agent} go={go} />,
+    agent: <AgentPage agent={agent} disk={disk} theme={theme} go={go} />,
+    set: <SetPage pref={pref} setPref={setPref} info={info} settings={settings} save={saveSettings} api={api} agent={agent} />,
   };
 
   return (
     <div className="pk pk-dots dj" data-theme={theme}>
       <SlotContext.Provider value={slots}>
-        <TopBar page={page} go={go} drives={anyScan ? drives : []} drive={current} pickDrive={(id) => { disk.pickDrive(id); if (page !== 'clean') go('disk'); }} rightRef={topRight} />
-        <main className="dj-stage" id={STAGE_ID} role="tabpanel" aria-labelledby={tabId(page)}>{stage[page]}</main>
-        <Strip leftRef={stripLeft} />
+        <TopBar page={page} go={go} drives={anyScan ? drives : []} drive={current} pickDrive={(id) => { disk.pickDrive(id); if (page !== 'clean') go('disk'); }} rightRef={topRight} pending={pending} />
+        <main className="dj-stage" id={STAGE_ID} role="tabpanel" aria-labelledby={tabId(page)}>{stage[page]}{page !== 'agent' && page !== 'set' && <AgentPanel agent={agent} go={go} />}</main>
+        <Strip leftRef={stripLeft} agent={agent} page={page} go={go} />
       </SlotContext.Provider>
     </div>
   );

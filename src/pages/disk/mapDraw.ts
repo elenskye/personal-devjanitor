@@ -10,7 +10,7 @@ import { cleanKey, MAP_GAP, type CleanKey, type MapModel } from './mapModel';
 export type Look = 'cat' | 'clean';
 
 export interface Palette {
-  bg: string; frame: string; text: string; text2: string; text3: string; onCat: string; cyan: string; glow: boolean;
+  bg: string; frame: string; text: string; text2: string; text3: string; onCat: string; cyan: string; warn: string; glow: boolean;
   hatch: string; lock: string; cats: string[]; clean: Record<Exclude<CleanKey, 'lock'>, string>; font: string;
 }
 
@@ -19,7 +19,7 @@ export function readPalette(el: Element): Palette {
   const v = (n: string) => cs.getPropertyValue(n).trim();
   return {
     bg: v('--color-panel-2'), frame: v('--color-panel'), text: v('--color-text'), text2: v('--color-text-2'), text3: v('--color-text-3'),
-    onCat: v('--dj-on-cat'), cyan: v('--color-cyan-block'), glow: v('--shadow-glow-block') !== 'none' && v('--shadow-glow-block') !== '',
+    onCat: v('--dj-on-cat'), cyan: v('--color-cyan-block'), warn: v('--color-warn'), glow: v('--shadow-glow-block') !== 'none' && v('--shadow-glow-block') !== '',
     hatch: v('--dj-hatch'), lock: v('--dj-clean-lock'), cats: CATS.map((c) => v(`--dj-cat-${c}`)),
     clean: { auto: v('--dj-clean-auto'), ask: v('--dj-clean-ask'), none: v('--dj-clean-none') },
     font: `11px ${v('--font-code') || 'monospace'}`,
@@ -117,9 +117,15 @@ export function drawMap(ctx: CanvasRenderingContext2D, L: MapLayout, M: MapModel
 }
 
 /** The overlay: hover outline (1 px) and the selection (2 px cyan + glow in dark, like .dj-tm .is-sel). */
-export function drawOverlay(ctx: CanvasRenderingContext2D, L: MapLayout, P: Palette, o: { dpr: number; w: number; h: number; sel: number; hover: number }) {
+export function drawOverlay(ctx: CanvasRenderingContext2D, L: MapLayout, P: Palette, o: { dpr: number; w: number; h: number; sel: number; hover: number; marks?: readonly number[] }) {
   ctx.setTransform(o.dpr, 0, 0, o.dpr, 0, 0);
   ctx.clearRect(0, 0, o.w, o.h);
+  // AGENT: what its cards touch, outlined amber (2 px)
+  if (o.marks?.length) {
+    ctx.strokeStyle = P.warn;
+    ctx.lineWidth = 2;
+    for (const i of o.marks) if (i > 0 && L.w[i] >= 3 && L.h[i] >= 3) ctx.strokeRect(L.x[i] + 1, L.y[i] + 1, L.w[i] - 2, L.h[i] - 2);
+  }
   if (o.hover > 0 && o.hover !== o.sel && L.w[o.hover]) {
     ctx.strokeStyle = P.text3;
     ctx.lineWidth = 1;

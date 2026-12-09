@@ -1,7 +1,8 @@
 // ENV's state outside React (like DiskStore / CleanStore): the report, a load in flight, the selected row.
 // The report is read-only data: reloaded when a scan changes what the sizes come from; the old one stays on screen meanwhile.
 import { useSyncExternalStore } from 'react';
-import type { Api, CmdError, EnvRef, EnvReport } from '../../api/types';
+import type { AgentContext, Api, CmdError, EnvRef, EnvReport } from '../../api/types';
+import { chipLabel } from '../agent/store';
 
 /** What the strip shows for the selected row (looked up in the report by path, so a reload refreshes it). */
 export interface EnvSel { path: string; bytes: number | null; old: boolean; ref: EnvRef | null }
@@ -16,6 +17,23 @@ export function findSel(report: EnvReport | null, path: string | null): EnvSel |
   }
   const u = report.unknown.find((x) => x.path === path);
   return u ? { path, bytes: u.bytes, old: false, ref: u.ref } : null;
+}
+
+const major = (label: string) => { const p = label.split('.'); return p[0].length >= 2 || p.length < 2 ? p[0] : `${p[0]}.${p[1]}`; };
+const isNum = (s: string) => /^[v\d]/.test(s);
+
+/** What the prompt's chip says about the selected row ('NODE 18' · 'MODELS' · '.WDM') and where it is, for the Agent. */
+export function envContext(report: EnvReport | null, path: string | null): AgentContext | null {
+  if (!report || !path) return null;
+  const ctx = (label: string, ref: EnvRef | null): AgentContext => ({ label: chipLabel(label), path, driveId: ref?.driveId ?? null, nodeId: ref?.nodeId ?? null });
+  for (const g of report.groups) for (const t of g.tools) {
+    const v = t.versions.find((x) => x.path === path);
+    if (v) return ctx(`${t.name.replace(/\.js$/i, '')} ${isNum(v.label) ? major(v.label.replace(/^v/, '')) : v.label}`, v.ref);
+    const d = t.data.find((x) => x.path === path);
+    if (d) return ctx(d.name, d.ref);
+  }
+  const u = report.unknown.find((x) => x.path === path);
+  return u ? ctx(u.name, u.ref) : null;
 }
 
 export interface EnvState {

@@ -1,6 +1,6 @@
 // ENV (R1-Env, -More, -None): what languages and tools are installed, how big, which version is the default. Read-only.
 // Top row pinned (total + legend), below it three columns that scroll. A click selects a version row / data chip / unknown
-// folder; the strip then offers SHOW IN DISK and COPY PATH. ASK on an unknown folder arrives with the Agent (Phase 7).
+// folder; the strip then offers SHOW IN DISK and COPY PATH. ASK on an unknown folder asks the Agent 「这是什么」 with that folder as context.
 import { useEffect, useMemo, type KeyboardEvent, type ReactNode } from 'react';
 import type { EnvData, EnvTool, EnvUnknown, EnvVersion } from '../../api/types';
 import { formatSize } from '../../lib/size';
@@ -9,7 +9,8 @@ import { Slot } from '../../shell/Slots';
 import { copyText } from '../disk/clipboard';
 import { useDisk, type DiskStore } from '../disk/store';
 import { bodyOf, cacheOf, groupBytes, halves, hasSize, LABEL, layoutEnv, scaleOf, short, sum, type Group } from './layout';
-import { findSel, useEnv, type EnvStore } from './store';
+import { chipLabel, useAgent, useAgentContext, type AgentStore } from '../agent/store';
+import { envContext, findSel, useEnv, type EnvStore } from './store';
 import './env.css';
 
 const sz = (b: number | null) => (b === null ? '—' : formatSize(b));
@@ -17,7 +18,7 @@ const sz = (b: number | null) => (b === null ? '—' : formatSize(b));
 const scanKey = (summaries: Record<string, { finishedAt: number }>, version: Record<string, number>) =>
   Object.keys(summaries).sort().map((d) => `${d}:${summaries[d].finishedAt}:${version[d] ?? 0}`).join(',');
 
-export function EnvPage({ store, disk, go }: { store: EnvStore; disk: DiskStore; go: (p: Page) => void }) {
+export function EnvPage({ store, disk, agent, go }: { store: EnvStore; disk: DiskStore; agent: AgentStore; go: (p: Page) => void }) {
   const report = useEnv(store, (s) => s.report);
   const loading = useEnv(store, (s) => s.loading);
   const error = useEnv(store, (s) => s.error);
@@ -40,6 +41,12 @@ export function EnvPage({ store, disk, go }: { store: EnvStore; disk: DiskStore;
   }, [mode, report, selPath, store]);
 
   const sel = useMemo(() => findSel(report, selPath), [report, selPath]);
+  const keySet = useAgent(agent, (s) => s.keySet);
+  useAgentContext(agent, useMemo(() => envContext(report, selPath), [report, selPath]));
+  const ask = (u: EnvUnknown) => {
+    if (!keySet) { go('set'); return; }
+    void agent.ask('这是什么', { context: { label: chipLabel(u.name), path: u.path, driveId: u.ref.driveId, nodeId: u.ref.nodeId }, panel: true });
+  };
   const scale = useMemo(() => scaleOf(report?.groups ?? []), [report]);
   const layout = useMemo(() => layoutEnv(report?.groups ?? [], !!report?.unknown.length), [report]);
 
@@ -77,7 +84,7 @@ export function EnvPage({ store, disk, go }: { store: EnvStore; disk: DiskStore;
   };
   const scanThem = () => { disk.scan(letters); go('disk'); };
   const col = (c: number) => layout.cols[c].map((s) => s.kind === 'unknown'
-    ? <UnknownMod key="unknown" items={report.unknown} sel={selPath} scale={scale} pick={pick} />
+    ? <UnknownMod key="unknown" items={report.unknown} sel={selPath} scale={scale} pick={pick} ask={ask} keySet={keySet} />
     : <GroupMod key={s.group.id} g={s.group} sel={selPath} scale={scale} pick={pick} />);
 
   return (
@@ -182,7 +189,7 @@ function Chip({ d, on, pick }: { d: EnvData; on: boolean; pick: (p: string) => v
   );
 }
 
-function UnknownMod({ items, sel, scale, pick }: { items: EnvUnknown[] } & Common) {
+function UnknownMod({ items, sel, scale, pick, ask, keySet }: { items: EnvUnknown[]; ask: (u: EnvUnknown) => void; keySet: boolean } & Common) {
   const onKey = (e: KeyboardEvent, path: string) => {
     if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(path); }
   };
@@ -198,8 +205,7 @@ function UnknownMod({ items, sel, scale, pick }: { items: EnvUnknown[] } & Commo
             <span className="dj-code dj-env-date">{date(u.modified)}</span>
             <span className="dj-env-bar" aria-hidden="true"><i className="dj-env-q" style={{ width: scale(u.bytes) || 1 }} /></span>
             <span className="dj-code dj-env-sz">{formatSize(u.bytes)}</span>
-            {/* the Agent is Phase 7: until then ASK is disabled rather than faked */}
-            <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm" disabled title="问 Agent 这是什么：Agent 做好后（Phase 7）才能用" aria-label={`ASK ${u.name}`} onClick={(e) => e.stopPropagation()}><i className="pk-i pk-i--ask" />ASK</button>
+            <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm" title={keySet ? '问 Agent 这是什么' : '先配 Key'} aria-label={`ASK ${u.name}`} onClick={(e) => { e.stopPropagation(); ask(u); }}><i className="pk-i pk-i--ask" />ASK</button>
           </div>
         ))}
       </div>

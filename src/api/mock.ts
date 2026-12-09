@@ -1,6 +1,6 @@
 // Browser-only backend (?mock, or any page outside Tauri): no Rust. Drives are the design's invented ones;
 // settings live in localStorage so a reload keeps them.
-import type { Api, AppInfo, CleanApi, Drive, EnvApi, ItemApi, ListApi, ScanApi, Settings } from './types';
+import type { AgentApi, Api, AppInfo, CleanApi, Drive, EnvApi, ItemApi, ListApi, ScanApi, Settings } from './types';
 
 const GiB = 1024 ** 3;
 const gib = (n: number) => Math.round(n * GiB);
@@ -78,6 +78,25 @@ const env: EnvApi = {
   },
 };
 
+// Phase 7: the scripted Agent (./mock/agent) over the same backend; loaded on first use like the backend itself.
+const ag = () => Promise.all([import('./mock/agent'), be()]).then(([m, b]) => m.mockAgent(b));
+const agent: AgentApi = {
+  state: () => ag().then((a) => a.state()),
+  ask: (text, ctx) => ag().then((a) => a.ask(text, ctx)),
+  stop: () => ag().then((a) => a.stop()),
+  retry: (id) => ag().then((a) => a.retry(id)),
+  fresh: () => ag().then((a) => a.fresh()),
+  card: (id, action) => ag().then((a) => a.card(id, action)),
+  keySet: (key) => ag().then((a) => a.keySet(key)),
+  keyClear: () => ag().then((a) => a.keyClear()),
+  skillGet: () => ag().then((a) => a.skillGet()),
+  skillSet: (text) => ag().then((a) => a.skillSet(text)),
+  rules: () => ag().then((a) => a.rules()),
+  ruleRemove: (id) => ag().then((a) => a.ruleRemove(id)),
+  openBin: async () => {},
+  onEvent: (cb) => ag().then((a) => a.onEvent(cb)),
+};
+
 export const mockApi: Api = {
   appInfo: async (): Promise<AppInfo> => ({ version: __APP_VERSION__, mode: 'mock', dataDir: 'C:\\Users\\me\\AppData\\Local\\DevJanitor' }),
   settingsGet: async () => load(),
@@ -92,7 +111,6 @@ export const mockApi: Api = {
   clean,
   list,
   env,
-  // Phase 7: the scripted mock Agent replaces this stub
-  agent: new Proxy({} as Api['agent'], { get: () => () => Promise.reject(new Error('agent: no mock yet')) }),
+  agent,
   win: { minimize: noop, toggleMaximize: noop, close: noop, isMaximized: async () => false, onResized: async () => () => {} },
 };

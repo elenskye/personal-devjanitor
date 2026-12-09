@@ -17,6 +17,7 @@ import { useDisk, type DiskStore } from './store';
 import { Treemap } from './Treemap';
 import { TreePanel } from './TreePanel';
 import { MAP_PRIVATE, MAP_REST } from '../../api/types';
+import { chipLabel, useAgentContext, type AgentStore } from '../agent/store';
 import './disk.css';
 
 /** Blocks asked of scan_map: enough texture for a full-screen map, still < 50 ms to draw. */
@@ -24,7 +25,7 @@ export const MAX_BLOCKS = 16_000;
 
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-export function DiskPage({ store, theme }: { store: DiskStore; theme: string }) {
+export function DiskPage({ store, agent, theme }: { store: DiskStore; agent: AgentStore; theme: string }) {
   const loaded = useDisk(store, (s) => s.loaded);
   const drives = useDisk(store, (s) => s.drives);
   const current = useDisk(store, (s) => s.current);
@@ -103,6 +104,11 @@ export function DiskPage({ store, theme }: { store: DiskStore; theme: string }) 
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
   }, [store, current, summary, busy]);
+
+  // the Agent's context chip: the selected node (privacy folders are never named to the model)
+  const info = view.selInfo;
+  useAgentContext(agent, summary && current && !busy && !showPicker && view.sel?.kind === 'node' && info && !info.row.private
+    ? { label: chipLabel(info.row.name), path: info.path, driveId: current, nodeId: info.row.id } : null);
 
   if (!loaded) return null;
   const unscanned = !summary && busy;

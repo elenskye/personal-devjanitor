@@ -65,12 +65,21 @@ impl Env {
     }
 }
 
+/// An Agent rule as one-click cleaning uses it (`rules::agent_rule`).
+#[derive(Clone, Copy, Debug)]
+pub struct AgentClean {
+    pub rule: &'static Rule,
+    pub default_on: bool,
+}
+
 /// One drive's view: which rules apply here and with which settings.
 #[derive(Clone, Copy, Debug)]
 pub struct Scope<'a> {
     pub letter: char,
     pub env: &'a Env,
     pub settings: &'a Settings,
+    /// The Agent's rules (group `agent`), after the table's.
+    pub agent: &'a [AgentClean],
 }
 
 impl Scope<'_> {
@@ -90,6 +99,11 @@ impl Scope<'_> {
 
     pub fn skipped(&self, rule: &Rule) -> bool {
         self.settings.skip_rules.iter().any(|s| s == rule.id)
+    }
+
+    /// The table's rules, then the Agent's.
+    pub fn rules(&self) -> impl Iterator<Item = &'static Rule> + '_ {
+        RULES.iter().chain(self.agent.iter().map(|a| a.rule))
     }
 }
 
@@ -162,7 +176,7 @@ pub fn find(tree: &Tree, labels: &Labels, scope: &Scope) -> Vec<Found> {
     if tree.is_empty() || labels.private(0) {
         return out;
     }
-    for rule in RULES {
+    for rule in scope.rules() {
         let Find::Paths { base, paths, how, show } = rule.find else { continue };
         let start = match base {
             Base::Profile => scope.profile().and_then(|p| find_below(tree, 0, p)),
@@ -408,6 +422,7 @@ pub fn items(tree: &Tree, scope: &Scope, drive_id: &str, found: &[Found], snap: 
                 && match f.rule.group {
                     Group::Dl => true,
                     Group::Proj => f.idle_days.is_some_and(|d| d >= scope.settings.idle_days),
+                    Group::Agent => scope.agent.iter().any(|a| std::ptr::eq(a.rule, f.rule) && a.default_on),
                     _ => false,
                 };
             CleanItem {

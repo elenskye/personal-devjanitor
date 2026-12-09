@@ -1,0 +1,352 @@
+[
+  {
+    "function": {
+      "description": "看扫描结果：每块盘多大、用了多少、扫没扫过，最大的几个文件夹，一键清理现在能清多少。只读。",
+      "name": "scan",
+      "parameters": {
+        "properties": {
+          "drive": {
+            "description": "只看这块盘，如 C:；不写就是全部",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "看一个文件夹里有什么（从扫描结果里取：名字、大小、文件数、改于何时、是否受保护、一键清理清不清）。只读，看不到文件内容。",
+      "name": "folder",
+      "parameters": {
+        "properties": {
+          "limit": {
+            "description": "最多列多少项，默认 30，最多 100",
+            "type": "number"
+          },
+          "path": {
+            "description": "完整路径，或用户文件夹下的相对路径（如 Downloads、Projects\\old-experiments）",
+            "type": "string"
+          },
+          "sort": {
+            "description": "size 从大到小（默认）；time 最近改的在前",
+            "enum": [
+              "size",
+              "time"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "在一个文件夹下面按条件找文件（从扫描结果里找）。条件都可选，写了的都要满足。只读。",
+      "name": "find",
+      "parameters": {
+        "properties": {
+          "dirs": {
+            "description": "也找文件夹（默认只找文件）",
+            "type": "boolean"
+          },
+          "ext": {
+            "description": "扩展名，如 iso；几个用逗号隔开",
+            "type": "string"
+          },
+          "limit": {
+            "description": "最多列多少个，默认 30",
+            "type": "number"
+          },
+          "minMb": {
+            "description": "至少多少 MB",
+            "type": "number"
+          },
+          "name": {
+            "description": "名字里有这些字，可用 * 和 ?",
+            "type": "string"
+          },
+          "olderDays": {
+            "description": "至少这么多天没改过",
+            "type": "number"
+          },
+          "path": {
+            "description": "在哪找：完整路径或用户文件夹下的相对路径；不写就是用户文件夹",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "看装了的开发环境和工具：版本、位置、大小、谁装的、默认用哪个、是否已停止支持，以及各自的缓存和数据；还有认不出来的大文件夹。只读。",
+      "name": "env",
+      "parameters": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "看一键清理现在会清哪些（每项多大、在哪、默认勾不勾、正被谁用着），以及只列出来等用户挑的：大文件、安装包和压缩包、系统占用。只读。",
+      "name": "clean",
+      "parameters": {
+        "properties": {
+          "drive": {
+            "description": "哪块盘，默认 C:",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "跑一条只读命令看情况（不改任何东西），马上拿到输出。只认只读清单里的：dir、where、winget list/show、scoop list/info/cache show、choco list、docker system df / images / ps -a / volume ls / info / version、wsl --list --verbose / --status、npm ls -g / config get cache / cache ls、pnpm store path、pip cache dir / list、conda env list / info、rustup toolchain list / show、dotnet --list-sdks / --list-runtimes / nuget locals all --list、go env、git -C <文件夹> status / count-objects -vH、各语言的 --version、Get-ChildItem（-Recurse 要带 -Depth）、Get-Item、Get-PSDrive、Get-Volume。一条普通命令：不接管道、重定向、变量。会改东西的用 propose_command。",
+      "name": "command",
+      "parameters": {
+        "properties": {
+          "command": {
+            "description": "一条只读命令（不换行）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "记下「一共能腾出多少」和它由哪几块组成（页面上的大数字）。how：clean 一键清理、command 跑命令、card 某张卡片（写 cardId）、bin 进回收站的、note 只是提一句不算数。直接腾出的和进回收站的程序会分开加。",
+      "name": "tally",
+      "parameters": {
+        "properties": {
+          "parts": {
+            "items": {
+              "properties": {
+                "bytes": {
+                  "description": "多少字节",
+                  "type": "number"
+                },
+                "cardId": {
+                  "description": "how 是 card 时：哪张卡片",
+                  "type": "string"
+                },
+                "how": {
+                  "enum": [
+                    "clean",
+                    "card",
+                    "bin",
+                    "command",
+                    "note"
+                  ],
+                  "type": "string"
+                },
+                "label": {
+                  "description": "这一块叫什么，如「缓存和构建产物」",
+                  "type": "string"
+                },
+                "note": {
+                  "description": "补一句，如「要跑命令，说一声」",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label",
+                "bytes",
+                "how"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "parts"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "提议把一些文件或文件夹移到回收站（用户在卡片上勾选、点了才移；回收站里能还原，清空后才腾出空间）。路径要在扫描结果里或盘上。",
+      "name": "propose_trash",
+      "parameters": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "path": {
+                  "description": "完整路径，或用户文件夹下的相对路径",
+                  "type": "string"
+                },
+                "why": {
+                  "description": "为什么能删，短：「系统镜像 · 2026-05-08 下的」",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "why"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "提议跑一条会改东西的 PowerShell 命令（一张卡片一条；用户点了才跑，普通权限，从用户文件夹跑）。要管理员权限的写上 admin: true，卡片只给复制。",
+      "name": "propose_command",
+      "parameters": {
+        "properties": {
+          "admin": {
+            "description": "要管理员权限",
+            "type": "boolean"
+          },
+          "command": {
+            "description": "一条 PowerShell 命令（不换行）",
+            "type": "string"
+          },
+          "frees": {
+            "description": "大概腾出多少、在哪，如「12.3 GB · 在 Docker 的虚拟磁盘里」",
+            "type": "string"
+          },
+          "risk": {
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "type": "string"
+          },
+          "undo": {
+            "description": "能不能恢复、怎么恢复；不涉及就不写",
+            "type": "string"
+          },
+          "what": {
+            "description": "做什么、会删掉什么",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "what",
+          "risk"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "提议给一键清理加一条规则：一类以后每次都能直接删、删了会自己重建的文件夹（某个工具的缓存）。只能在用户文件夹下、至少两层，不能是 Documents、Downloads、Desktop、Pictures、Videos、Music 里的。",
+      "name": "propose_rule",
+      "parameters": {
+        "properties": {
+          "defaultOn": {
+            "description": "在一键清理里默认勾上",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "这一类叫什么，如「Turborepo 的缓存」",
+            "type": "string"
+          },
+          "pattern": {
+            "description": "用户文件夹下的路径，* 代表一个文件夹，如 Projects\\*\\.turbo",
+            "type": "string"
+          },
+          "rebuild": {
+            "description": "删了怎么回来，如「下次 turbo build 自己生成」",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "pattern",
+          "rebuild"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "拿不准时问用户：一个问题，几个选项（用户点了，答案会告诉你）。",
+      "name": "ask_me",
+      "parameters": {
+        "properties": {
+          "detail": {
+            "description": "为什么问，补一句",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "properties": {
+                "hint": {
+                  "description": "选了会怎样",
+                  "type": "string"
+                },
+                "isDefault": {
+                  "type": "boolean"
+                },
+                "label": {
+                  "description": "选项",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "question": {
+            "description": "问什么，短",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "options"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  }
+]

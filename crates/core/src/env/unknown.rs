@@ -56,7 +56,7 @@ pub(crate) fn find(c: &Ctx, claims: &[String], clean_env: &clean::Env, settings:
         if tree.is_empty() {
             continue;
         }
-        let scope = Scope { letter: d.letter, env: clean_env, settings };
+        let scope = Scope { letter: d.letter, env: clean_env, settings, agent: &[] };
         let mut claimed: HashSet<NodeId> = HashSet::new();
         let on_drive = |full: &str, claimed: &mut HashSet<NodeId>| {
             let Some(rel) = crate::protect::rel_on_drive(full, &d.letter.to_string()) else { return };

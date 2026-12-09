@@ -54,7 +54,7 @@ impl Sandbox {
     fn report(&mut self, settings: &Settings) -> EnvReport {
         let env = clean::Env::for_mode(Mode::Sandbox);
         for (_, letter, tree, labels) in &mut self.scans {
-            clean::mark(tree, labels, &clean::Scope { letter: *letter, env: &env, settings });
+            clean::mark(tree, labels, &clean::Scope { letter: *letter, env: &env, settings, agent: &[] });
         }
         let drives: Vec<DriveTree> = self
             .scans

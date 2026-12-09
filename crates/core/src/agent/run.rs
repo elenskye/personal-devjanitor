@@ -1,0 +1,1014 @@
+//! The Agent: the one conversation, its turns and cards.
+//!
+//! A turn runs on its own thread: the model is called with the system prompt (the SKILL, then the fixed
+//! part, then the situation), the conversation so far and the question; read-only tool calls run at once
+//! (steps), proposals become cards, and the results go back, at most [`MAX_ROUNDS`] model calls a turn.
+//! The page gets the whole turn (`agent://turn`, at most every [`EMIT_EVERY`] while text streams) and
+//! every card change (`agent://card`). A card's click runs on its own thread too; when the card is
+//! finished its result goes to the model as a turn of its own (`fromCard`), queued while a turn runs.
+//! A skipped card is not told at once: the next turn's history shows it.
+
+use super::cards::{self, Do};
+use super::key::{Key, KeyStore};
+use super::mock::MockModel;
+use super::provider::{DeepSeek, Event, Model, Msg, Request, ToolCall};
+use super::store;
+use super::tools::{self, Ctx, Outcome};
+use super::types::*;
+use super::{full, now_ms, resolve, short, size, user_folder, Privacy, World};
+use crate::clean::AgentClean;
+use crate::error::{Error, Result};
+use crate::mode::Mode;
+use rusqlite::Connection;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+/// Model calls a turn may make (each but the last asking for tools); then the turn fails `rounds`.
+pub const MAX_ROUNDS: usize = 12;
+/// Whole-turn snapshots while text streams: at most this often.
+pub const EMIT_EVERY: Duration = Duration::from_millis(50);
+/// Earlier turns sent with a question.
+const HISTORY: usize = 20;
+
+/// The SKILL the app ships (`agent_skill_get().defaultText`).
+pub const DEFAULT_SKILL: &str = include_str!("skill.md");
+
+/// The fixed part's sections (`AgentSkill.fixed`): always sent after the SKILL, and they win.
+pub const FIXED: [&str; 5] = ["工具和三种卡片", "受保护的地方", "隐私文件夹", "只读命令清单", "不读文件内容"];
+
+/// What the page hears.
+pub trait Sink: Send + Sync {
+    fn turn(&self, turn: &AgentTurn);
+    fn card(&self, card: &AgentCard);
+}
+
+/// Who answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Brain {
+    /// The scripted model (sandbox).
+    Mock,
+    /// DeepSeek with the owner's Key.
+    DeepSeek,
+}
+
+impl Brain {
+    /// Real mode: DeepSeek. Sandbox: the mock, unless `DEVJANITOR_MODEL=deepseek` (the real API against
+    /// the fake drives).
+    pub fn choose(mode: Mode, model_env: Option<&str>) -> Brain {
+        match (mode, model_env.map(str::trim)) {
+            (Mode::Real, _) => Brain::DeepSeek,
+            (Mode::Sandbox, Some(m)) if m.eq_ignore_ascii_case("deepseek") => Brain::DeepSeek,
+            (Mode::Sandbox, _) => Brain::Mock,
+        }
+    }
+
+    pub fn from_env(mode: Mode) -> Brain {
+        Brain::choose(mode, std::env::var("DEVJANITOR_MODEL").ok().as_deref())
+    }
+}
+
+/// How an [`Agent`] is made.
+pub struct Options {
+    pub brain: Brain,
+    /// The mock's typing pace and the sandbox's command output pace (0 in tests).
+    pub pace: Duration,
+    /// Tests: this model answers, whatever the brain.
+    pub model: Option<Arc<dyn Model>>,
+}
+
+impl Options {
+    pub fn app(mode: Mode) -> Options {
+        Options { brain: Brain::from_env(mode), pace: Duration::from_millis(15), model: None }
+    }
+}
+
+#[derive(Clone)]
+pub struct Agent {
+    sh: Arc<Shared>,
+}
+
+struct Shared {
+    world: Arc<dyn World>,
+    sink: Arc<dyn Sink>,
+    db: Mutex<Connection>,
+    keys: Box<dyn KeyStore>,
+    opts: Options,
+    st: Mutex<St>,
+}
+
+struct Running {
+    turn_id: String,
+    stop: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct St {
+    turns: Vec<AgentTurn>,
+    cards: Vec<AgentCard>,
+    rules: Vec<AgentRule>,
+    running: Option<Running>,
+    /// Finished cards whose result waits for the running turn to end.
+    queue: VecDeque<String>,
+    /// Running COMMAND cards' stop flags.
+    cmd_stops: HashMap<String, Arc<AtomicBool>>,
+    /// Bumped by NEW: threads of the old conversation drop what they still write.
+    epoch: u64,
+    next: u64,
+}
+
+impl St {
+    fn id(&mut self, prefix: &str) -> String {
+        self.next += 1;
+        format!("{prefix}{}", self.next)
+    }
+
+    fn turn_mut(&mut self, id: &str) -> Option<&mut AgentTurn> {
+        self.turns.iter_mut().find(|t| t.id == id)
+    }
+
+    fn card_mut(&mut self, id: &str) -> Option<&mut AgentCard> {
+        self.cards.iter_mut().find(|c| c.id == id)
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The number at the end of `t12` / `c3`.
+fn serial(id: &str) -> u64 {
+    id.trim_start_matches(|c: char| c.is_ascii_alphabetic()).parse().unwrap_or(0)
+}
+
+impl Agent {
+    /// The conversation and rules from `db` (its own connection to app.db); the rules go to the world.
+    pub fn new(
+        world: Arc<dyn World>,
+        sink: Arc<dyn Sink>,
+        db: Connection,
+        keys: Box<dyn KeyStore>,
+        opts: Options,
+    ) -> Result<Agent> {
+        let (turns, cards) = store::load(&db)?;
+        let rules = store::rules(&db)?;
+        let next = turns.iter().map(|t| serial(&t.id)).chain(cards.iter().map(|c| serial(&c.id))).max().unwrap_or(0);
+        world.rules_changed(&store::cleans(&rules));
+        let st = St { turns, cards, rules, next, ..St::default() };
+        Ok(Agent { sh: Arc::new(Shared { world, sink, db: Mutex::new(db), keys, opts, st: Mutex::new(st) }) })
+    }
+
+    /// The Agent's rules as one-click cleaning takes them.
+    pub fn cleans(&self) -> Vec<AgentClean> {
+        store::cleans(&lock(&self.sh.st).rules)
+    }
+
+    pub fn state(&self) -> AgentState {
+        let st = lock(&self.sh.st);
+        AgentState {
+            key_set: self.key_set(),
+            model: self.model_label(),
+            turns: st.turns.clone(),
+            cards: st.cards.clone(),
+            busy: st.running.is_some(),
+        }
+    }
+
+    fn key_set(&self) -> bool {
+        matches!(self.sh.keys.get(), Ok(Some(_)))
+    }
+
+    /// 'mock' for the scripted model, else the DeepSeek model in the settings.
+    fn model_label(&self) -> String {
+        match self.sh.opts.brain {
+            Brain::Mock => "mock".into(),
+            Brain::DeepSeek => self.sh.world.settings().agent_model,
+        }
+    }
+
+    fn model(&self) -> Result<Arc<dyn Model>> {
+        if let Some(m) = &self.sh.opts.model {
+            return Ok(m.clone());
+        }
+        match self.sh.opts.brain {
+            Brain::Mock => Ok(Arc::new(MockModel::demo(self.sh.opts.pace))),
+            Brain::DeepSeek => {
+                let key = self.sh.keys.get()?.ok_or(Error::NoKey)?;
+                Ok(Arc::new(DeepSeek::new(key, &self.sh.world.settings().agent_model)))
+            }
+        }
+    }
+
+    /// A question. `busy` while a turn runs; `noKey` without a Key (DeepSeek).
+    pub fn ask(&self, text: &str, context: Option<AgentContext>) -> Result<AgentTurn> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(Error::Refused("empty question".into()));
+        }
+        let mut st = lock(&self.sh.st);
+        if st.running.is_some() {
+            return Err(Error::Busy("a turn is running".into()));
+        }
+        let model = self.model()?;
+        let id = st.id("t");
+        let turn = AgentTurn {
+            id,
+            ask: Some(text.chars().take(4000).collect()),
+            context,
+            from_card: None,
+            at: now_ms(),
+            steps: Vec::new(),
+            answer: String::new(),
+            tally: None,
+            card_ids: Vec::new(),
+            state: TurnState::Running,
+            error: None,
+            took_ms: 0,
+        };
+        st.turns.push(turn.clone());
+        Ok(self.start(st, turn, model))
+    }
+
+    /// Stops the running turn (it ends `stopped` now; the model's late words are dropped).
+    pub fn stop(&self) {
+        let mut st = lock(&self.sh.st);
+        let Some(run) = st.running.take() else { return };
+        run.stop.store(true, Ordering::SeqCst);
+        let snap = st.turn_mut(&run.turn_id).map(|t| {
+            t.state = TurnState::Stopped;
+            for s in t.steps.iter_mut().filter(|s| s.state == StepState::Running) {
+                s.state = StepState::Failed;
+            }
+            t.took_ms = (now_ms() - t.at).max(0) as u64;
+            t.clone()
+        });
+        if let Some(t) = &snap {
+            self.save_turn(t);
+        }
+        let next = self.next_queued(&mut st);
+        drop(st);
+        if let Some(t) = snap {
+            self.sh.sink.turn(&t);
+        }
+        if let Some(n) = next {
+            self.sh.sink.turn(&n);
+        }
+    }
+
+    /// A failed / stopped turn again, in place (same question; its cards stay).
+    pub fn retry(&self, turn_id: &str) -> Result<AgentTurn> {
+        let mut st = lock(&self.sh.st);
+        if st.running.is_some() {
+            return Err(Error::Busy("a turn is running".into()));
+        }
+        let t =
+            st.turns.iter().find(|t| t.id == turn_id).ok_or_else(|| Error::Refused(format!("no turn {turn_id}")))?;
+        if !matches!(t.state, TurnState::Failed | TurnState::Stopped) {
+            return Err(Error::Refused("only a failed or stopped turn is asked again".into()));
+        }
+        let model = self.model()?;
+        let t = st.turn_mut(turn_id).expect("found above");
+        t.steps.clear();
+        t.answer.clear();
+        t.tally = None;
+        t.error = None;
+        t.state = TurnState::Running;
+        t.took_ms = 0;
+        t.at = now_ms();
+        let turn = t.clone();
+        Ok(self.start(st, turn, model))
+    }
+
+    /// NEW: the old conversation is gone (running turn and commands stopped, waiting cards dropped).
+    pub fn fresh(&self) -> Result<AgentState> {
+        {
+            let mut st = lock(&self.sh.st);
+            if let Some(run) = st.running.take() {
+                run.stop.store(true, Ordering::SeqCst);
+            }
+            for s in st.cmd_stops.values() {
+                s.store(true, Ordering::SeqCst);
+            }
+            st.cmd_stops.clear();
+            st.queue.clear();
+            st.turns.clear();
+            st.cards.clear();
+            st.epoch += 1;
+            store::clear(&lock(&self.sh.db))?;
+        }
+        Ok(self.state())
+    }
+
+    /// A click on a card. `busy` while it runs (but STOP); `refused` for what the card doesn't take.
+    pub fn card(&self, card_id: &str, action: CardAction) -> Result<AgentCard> {
+        let mut st = lock(&self.sh.st);
+        let mut card = st
+            .cards
+            .iter()
+            .find(|c| c.id == card_id)
+            .cloned()
+            .ok_or_else(|| Error::Refused(format!("no card {card_id}")))?;
+        let todo = cards::act(&mut card, &action)?;
+        let epoch = st.epoch;
+        match &todo {
+            Do::StopCommand => {
+                if let Some(s) = st.cmd_stops.get(card_id) {
+                    s.store(true, Ordering::SeqCst);
+                }
+                return Ok(card);
+            }
+            Do::AddRule => {
+                let CardBody::Rule(r) = &mut card.body else { unreachable!("act: rule cards only") };
+                let at = now_ms();
+                let mut id = format!("r{at}");
+                while st.rules.iter().any(|x| x.id == id) {
+                    id = format!("r{at}-{}", st.next);
+                    st.next += 1;
+                }
+                let rule = AgentRule {
+                    id: id.clone(),
+                    name: r.name.clone(),
+                    pattern: r.pattern.clone(),
+                    rebuild: r.rebuild.clone(),
+                    default_on: r.default_on,
+                    added_at: at,
+                };
+                store::add_rule(&lock(&self.sh.db), &rule)?;
+                st.rules.push(rule);
+                r.rule_id = Some(id);
+                card.state = CardState::Done;
+                self.sh.world.rules_changed(&store::cleans(&st.rules));
+            }
+            Do::RemoveRule(id) => {
+                store::remove_rule(&lock(&self.sh.db), id)?;
+                st.rules.retain(|r| &r.id != id);
+                if let CardBody::Rule(r) = &mut card.body {
+                    r.rule_id = None;
+                }
+                card.state = CardState::Waiting;
+                self.sh.world.rules_changed(&store::cleans(&st.rules));
+            }
+            Do::RunCommand => {
+                if let CardBody::Command(c) = &mut card.body {
+                    c.started_at = Some(now_ms());
+                    c.output.clear();
+                    c.exit_code = None;
+                    c.took_ms = None;
+                }
+            }
+            Do::Show | Do::RunTrash => {}
+        }
+        *st.card_mut(card_id).expect("found above") = card.clone();
+        self.save_card(&card);
+        // a rule card's result goes to the model when added; an undo doesn't
+        let tell = card.state.is_final() && card.state != CardState::Skipped;
+        let next = if tell { self.tell(&mut st, card_id) } else { None };
+        match todo {
+            Do::RunTrash => self.spawn_trash(&mut st, epoch, card_id),
+            Do::RunCommand => self.spawn_command(&mut st, epoch, card_id),
+            _ => {}
+        }
+        drop(st);
+        self.sh.sink.card(&card);
+        if let Some(t) = next {
+            self.sh.sink.turn(&t);
+        }
+        Ok(card)
+    }
+
+    pub fn key_set_text(&self, text: &str) -> Result<()> {
+        self.sh.keys.set(&Key::new(text)?)
+    }
+
+    pub fn key_clear(&self) -> Result<()> {
+        self.sh.keys.clear()
+    }
+
+    pub fn skill_get(&self) -> Result<AgentSkill> {
+        let text = store::skill(&lock(&self.sh.db))?;
+        Ok(AgentSkill {
+            is_default: text.is_none(),
+            text: text.unwrap_or_else(|| DEFAULT_SKILL.to_owned()),
+            default_text: DEFAULT_SKILL.to_owned(),
+            fixed: FIXED.iter().map(|s| (*s).to_owned()).collect(),
+        })
+    }
+
+    /// The edited SKILL; None (or the default's text, or empty) = back to the default.
+    pub fn skill_set(&self, text: Option<&str>) -> Result<AgentSkill> {
+        let text = text.filter(|t| !t.trim().is_empty() && t.trim() != DEFAULT_SKILL.trim());
+        if text.is_some_and(|t| t.len() > 64 * 1024) {
+            return Err(Error::Refused("SKILL too long".into()));
+        }
+        store::set_skill(&lock(&self.sh.db), text)?;
+        self.skill_get()
+    }
+
+    pub fn rules(&self) -> Vec<AgentRule> {
+        lock(&self.sh.st).rules.clone()
+    }
+
+    /// Removes an Agent rule (SET); its rule card waits again.
+    pub fn rule_remove(&self, id: &str) -> Result<Vec<AgentRule>> {
+        let mut st = lock(&self.sh.st);
+        store::remove_rule(&lock(&self.sh.db), id)?;
+        st.rules.retain(|r| r.id != id);
+        let mut changed = Vec::new();
+        for c in &mut st.cards {
+            if let CardBody::Rule(r) = &mut c.body {
+                if r.rule_id.as_deref() == Some(id) {
+                    r.rule_id = None;
+                    c.state = CardState::Waiting;
+                    changed.push(c.clone());
+                }
+            }
+        }
+        for c in &changed {
+            self.save_card(c);
+        }
+        self.sh.world.rules_changed(&store::cleans(&st.rules));
+        let rules = st.rules.clone();
+        drop(st);
+        for c in &changed {
+            self.sh.sink.card(c);
+        }
+        Ok(rules)
+    }
+
+    /// No turn running and no card running (tests wait on this).
+    pub fn idle(&self) -> bool {
+        let st = lock(&self.sh.st);
+        st.running.is_none() && st.queue.is_empty() && !st.cards.iter().any(|c| c.state == CardState::Running)
+    }
+
+    // ---- turns ----
+
+    fn save_turn(&self, t: &AgentTurn) {
+        let _ = store::save_turn(&lock(&self.sh.db), t);
+    }
+
+    fn save_card(&self, c: &AgentCard) {
+        let _ = store::save_card(&lock(&self.sh.db), c);
+    }
+
+    /// Marks `turn` running, saves it and starts its thread; returns it (the page shows it at once).
+    fn start(&self, mut st: MutexGuard<'_, St>, turn: AgentTurn, model: Arc<dyn Model>) -> AgentTurn {
+        let stop = Arc::new(AtomicBool::new(false));
+        st.running = Some(Running { turn_id: turn.id.clone(), stop: stop.clone() });
+        let epoch = st.epoch;
+        self.save_turn(&turn);
+        drop(st);
+        let me = self.clone();
+        let id = turn.id.clone();
+        std::thread::Builder::new()
+            .name("agent-turn".into())
+            .spawn(move || me.run_turn(&id, epoch, &stop, model.as_ref()))
+            .expect("spawn agent turn");
+        turn
+    }
+
+    /// A finished card's result: a turn now, or queued behind the running one. Returns the turn started.
+    fn tell(&self, st: &mut MutexGuard<'_, St>, card_id: &str) -> Option<AgentTurn> {
+        if st.running.is_some() {
+            if !st.queue.iter().any(|c| c == card_id) {
+                st.queue.push_back(card_id.to_owned());
+            }
+            return None;
+        }
+        self.card_turn(st, card_id)
+    }
+
+    /// Starts the next queued card result, if any (the running turn just ended).
+    fn next_queued(&self, st: &mut MutexGuard<'_, St>) -> Option<AgentTurn> {
+        while let Some(id) = st.queue.pop_front() {
+            if let Some(t) = self.card_turn(st, &id) {
+                return Some(t);
+            }
+        }
+        None
+    }
+
+    fn card_turn(&self, st: &mut MutexGuard<'_, St>, card_id: &str) -> Option<AgentTurn> {
+        st.cards.iter().find(|c| c.id == card_id)?;
+        let id = st.id("t");
+        let mut turn = AgentTurn {
+            id,
+            ask: None,
+            context: None,
+            from_card: Some(card_id.to_owned()),
+            at: now_ms(),
+            steps: Vec::new(),
+            answer: String::new(),
+            tally: None,
+            card_ids: Vec::new(),
+            state: TurnState::Running,
+            error: None,
+            took_ms: 0,
+        };
+        match self.model() {
+            Ok(model) => {
+                st.turns.push(turn.clone());
+                let stop = Arc::new(AtomicBool::new(false));
+                st.running = Some(Running { turn_id: turn.id.clone(), stop: stop.clone() });
+                let epoch = st.epoch;
+                self.save_turn(&turn);
+                let me = self.clone();
+                let tid = turn.id.clone();
+                std::thread::Builder::new()
+                    .name("agent-turn".into())
+                    .spawn(move || me.run_turn(&tid, epoch, &stop, model.as_ref()))
+                    .expect("spawn agent turn");
+                Some(turn)
+            }
+            Err(_) => {
+                // no Key: the result can't reach the model; the turn says so
+                turn.state = TurnState::Failed;
+                turn.error =
+                    Some(AgentError::new(AgentErrorCode::NoKey, "没有 DeepSeek 的 Key：卡片的结果没告诉 Agent。"));
+                st.turns.push(turn.clone());
+                self.save_turn(&turn);
+                Some(turn)
+            }
+        }
+    }
+
+    /// Changes the running turn `id` of conversation `epoch` (dropped when it was stopped or NEW came),
+    /// returning a snapshot.
+    fn with_turn(&self, epoch: u64, id: &str, f: impl FnOnce(&mut AgentTurn)) -> Option<AgentTurn> {
+        let mut st = lock(&self.sh.st);
+        if st.epoch != epoch || st.running.as_ref().is_none_or(|r| r.turn_id != id) {
+            return None;
+        }
+        let t = st.turn_mut(id)?;
+        f(t);
+        Some(t.clone())
+    }
+
+    fn emit_turn(&self, t: Option<AgentTurn>, save: bool) {
+        if let Some(t) = t {
+            if save {
+                self.save_turn(&t);
+            }
+            self.sh.sink.turn(&t);
+        }
+    }
+
+    /// Ends the turn (done / failed) and starts the next queued card result.
+    fn finish(&self, epoch: u64, id: &str, error: Option<AgentError>) {
+        let mut st = lock(&self.sh.st);
+        if st.epoch != epoch || st.running.as_ref().is_none_or(|r| r.turn_id != id) {
+            return;
+        }
+        st.running = None;
+        let snap = st.turn_mut(id).map(|t| {
+            t.state = if error.is_some() { TurnState::Failed } else { TurnState::Done };
+            t.error = error;
+            t.took_ms = (now_ms() - t.at).max(0) as u64;
+            t.clone()
+        });
+        if let Some(t) = &snap {
+            self.save_turn(t);
+        }
+        let next = self.next_queued(&mut st);
+        drop(st);
+        for t in [snap, next].into_iter().flatten() {
+            self.sh.sink.turn(&t);
+        }
+    }
+
+    fn run_turn(&self, id: &str, epoch: u64, stop: &AtomicBool, model: &dyn Model) {
+        let world = self.sh.world.as_ref();
+        let settings = world.settings();
+        let env = world.clean_env();
+        let privacy = Privacy::new(&settings);
+        let user = user_folder(&env);
+        let (mut msgs, agent) = {
+            let st = lock(&self.sh.st);
+            let skill = store::skill(&lock(&self.sh.db)).ok().flatten().unwrap_or_else(|| DEFAULT_SKILL.to_owned());
+            let mut msgs = vec![Msg::new("system", system_prompt(&skill, world, &settings, &env, &st.rules, &privacy))];
+            let Some(pos) = st.turns.iter().position(|t| t.id == id) else { return };
+            let from = pos.saturating_sub(HISTORY);
+            for t in &st.turns[from..pos] {
+                msgs.push(Msg::new("user", user_text(t, &st.cards, &privacy, user.as_deref())));
+                msgs.push(Msg::new("assistant", answer_text(t, &st.cards)));
+            }
+            msgs.push(Msg::new("user", user_text(&st.turns[pos], &st.cards, &privacy, user.as_deref())));
+            (msgs, store::cleans(&st.rules))
+        };
+        let schemas = tools::schemas();
+        let t0 = Instant::now();
+        for round in 0..MAX_ROUNDS {
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
+            let mut text = String::new();
+            let mut reasoning = String::new();
+            let mut calls: Vec<ToolCall> = Vec::new();
+            let mut last = Instant::now();
+            let mut pending = false;
+            let sep = round > 0;
+            let r = model.stream(&Request { messages: &msgs, tools: &schemas }, stop, &mut |e| match e {
+                Event::Text(t) => {
+                    let first = text.is_empty();
+                    text.push_str(&t);
+                    let snap = self.with_turn(epoch, id, |turn| {
+                        if first && sep && !turn.answer.is_empty() && !turn.answer.ends_with("\n\n") {
+                            turn.answer.push_str("\n\n");
+                        }
+                        turn.answer.push_str(&t);
+                        turn.took_ms = t0.elapsed().as_millis() as u64;
+                    });
+                    pending = true;
+                    if last.elapsed() >= EMIT_EVERY {
+                        last = Instant::now();
+                        pending = false;
+                        self.emit_turn(snap, false);
+                    }
+                }
+                Event::Reasoning(r) => reasoning.push_str(&r),
+                Event::ToolCalls(c) => calls.extend(c),
+                Event::Usage { .. } | Event::Done(_) => {}
+            });
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
+            if pending {
+                self.emit_turn(self.with_turn(epoch, id, |_| {}), false);
+            }
+            if let Err(e) = r {
+                self.finish(epoch, id, Some(e));
+                return;
+            }
+            if calls.is_empty() {
+                self.finish(epoch, id, None);
+                return;
+            }
+            msgs.push(Msg {
+                role: "assistant".into(),
+                content: text,
+                tool_calls: calls.clone(),
+                tool_call_id: None,
+                reasoning: Some(reasoning),
+            });
+            for call in &calls {
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                let result = self.run_call(epoch, id, call, &settings, &env, &agent, &privacy, stop);
+                let Some(result) = result else { return };
+                msgs.push(Msg::tool(&call.id, result));
+            }
+            self.emit_turn(self.with_turn(epoch, id, |t| t.took_ms = t0.elapsed().as_millis() as u64), true);
+        }
+        let mut e = AgentError::new(AgentErrorCode::Rounds, format!("查了 {MAX_ROUNDS} 轮还没说完，先停在这里。"));
+        e.detail = Some(format!("{MAX_ROUNDS} tool rounds"));
+        self.finish(epoch, id, Some(e));
+    }
+
+    /// One tool call: a step (read-only), the tally or a card. The result for the model; None when the
+    /// turn is gone.
+    #[allow(clippy::too_many_arguments)]
+    fn run_call(
+        &self,
+        epoch: u64,
+        id: &str,
+        call: &ToolCall,
+        settings: &crate::settings::Settings,
+        env: &crate::clean::Env,
+        agent: &[AgentClean],
+        privacy: &Privacy,
+        stop: &AtomicBool,
+    ) -> Option<String> {
+        let user = user_folder(env);
+        let step = tools::describe(call, user.as_deref()).map(|(kind, title, code)| {
+            let code = code.map(|c| if privacy.mentions(&c) { "（隐私文件夹）".to_owned() } else { c });
+            (kind, title, code)
+        });
+        let mut step_id = None;
+        if let Some((kind, title, code)) = &step {
+            let snap = self.with_turn(epoch, id, |t| {
+                let sid = format!("{id}.s{}", t.steps.len() + 1);
+                t.steps.push(AgentStep {
+                    id: sid.clone(),
+                    kind: *kind,
+                    title: title.clone(),
+                    code: code.clone(),
+                    detail: String::new(),
+                    state: StepState::Running,
+                    ms: 0,
+                });
+                step_id = Some(sid);
+            });
+            snap.as_ref()?;
+            self.emit_turn(snap, false);
+        }
+        let cards_now = lock(&self.sh.st).cards.clone();
+        let ctx = Ctx { world: self.sh.world.as_ref(), settings, env, agent, privacy, stop, cards: &cards_now };
+        let t0 = Instant::now();
+        let out = tools::run(&ctx, call);
+        let ms = t0.elapsed().as_millis() as u64;
+        match out {
+            Outcome::Step { detail, ok, result } => {
+                let snap = self.with_turn(epoch, id, |t| {
+                    if let Some(s) = t.steps.iter_mut().find(|s| Some(&s.id) == step_id.as_ref()) {
+                        s.detail = detail;
+                        s.state = if ok { StepState::Ok } else { StepState::Failed };
+                        s.ms = ms;
+                    }
+                });
+                snap.as_ref()?;
+                self.emit_turn(snap, false);
+                Some(result)
+            }
+            Outcome::Tally { tally, result } => {
+                let snap = self.with_turn(epoch, id, |t| t.tally = Some(tally));
+                snap.as_ref()?;
+                self.emit_turn(snap, false);
+                Some(result)
+            }
+            Outcome::Card(body) => {
+                let mut st = lock(&self.sh.st);
+                if st.epoch != epoch || st.running.as_ref().is_none_or(|r| r.turn_id != id) {
+                    return None;
+                }
+                let card_id = st.id("c");
+                let card = AgentCard {
+                    id: card_id.clone(),
+                    turn_id: id.to_owned(),
+                    state: CardState::Waiting,
+                    at: now_ms(),
+                    body,
+                };
+                st.cards.push(card.clone());
+                let t = st.turn_mut(id).map(|t| {
+                    t.card_ids.push(card_id);
+                    t.clone()
+                });
+                drop(st);
+                self.save_card(&card);
+                self.sh.sink.card(&card);
+                self.emit_turn(t, true);
+                Some(tools::proposed(&card))
+            }
+            Outcome::Refused(why) => {
+                if let Some(sid) = &step_id {
+                    // a read-only call refused before running (bad arguments): the step says so
+                    let snap = self.with_turn(epoch, id, |t| {
+                        if let Some(s) = t.steps.iter_mut().find(|s| &s.id == sid) {
+                            s.detail = why.clone();
+                            s.state = StepState::Failed;
+                        }
+                    });
+                    self.emit_turn(snap, false);
+                }
+                Some(serde_json::json!({ "refused": why }).to_string())
+            }
+        }
+    }
+
+    // ---- cards ----
+
+    /// Changes card `id` of conversation `epoch`; a snapshot.
+    fn with_card(&self, epoch: u64, id: &str, f: impl FnOnce(&mut AgentCard)) -> Option<AgentCard> {
+        let mut st = lock(&self.sh.st);
+        if st.epoch != epoch {
+            return None;
+        }
+        let c = st.card_mut(id)?;
+        f(c);
+        Some(c.clone())
+    }
+
+    /// The card ran to its end: saved, shown, told to the model.
+    fn card_done(&self, epoch: u64, id: &str, f: impl FnOnce(&mut AgentCard)) {
+        let mut st = lock(&self.sh.st);
+        if st.epoch != epoch {
+            return;
+        }
+        st.cmd_stops.remove(id);
+        let Some(c) = st.card_mut(id) else { return };
+        f(c);
+        let card = c.clone();
+        self.save_card(&card);
+        let next = self.tell(&mut st, id);
+        drop(st);
+        self.sh.sink.card(&card);
+        if let Some(t) = next {
+            self.sh.sink.turn(&t);
+        }
+    }
+
+    fn spawn_trash(&self, _st: &mut MutexGuard<'_, St>, epoch: u64, card_id: &str) {
+        let me = self.clone();
+        let id = card_id.to_owned();
+        std::thread::Builder::new()
+            .name("agent-trash".into())
+            .spawn(move || {
+                let Some(card) = me.with_card(epoch, &id, |_| {}) else { return };
+                let CardBody::Trash(body) = &card.body else { return };
+                let privacy = Privacy::new(&me.sh.world.settings());
+                cards::run_trash(me.sh.world.as_ref(), &privacy, body, &mut |item, state, detail| {
+                    let snap = me.with_card(epoch, &id, |c| {
+                        if let CardBody::Trash(t) = &mut c.body {
+                            if let Some(i) = t.items.iter_mut().find(|i| i.id == item) {
+                                i.state = state;
+                                i.detail = detail;
+                            }
+                        }
+                    });
+                    if let Some(c) = snap {
+                        me.sh.sink.card(&c);
+                    }
+                });
+                me.card_done(epoch, &id, |c| {
+                    if let CardBody::Trash(t) = &c.body {
+                        c.state = cards::trash_result(t);
+                    }
+                });
+            })
+            .expect("spawn agent trash");
+    }
+
+    fn spawn_command(&self, st: &mut MutexGuard<'_, St>, epoch: u64, card_id: &str) {
+        let stop = Arc::new(AtomicBool::new(false));
+        st.cmd_stops.insert(card_id.to_owned(), stop.clone());
+        let me = self.clone();
+        let id = card_id.to_owned();
+        std::thread::Builder::new()
+            .name("agent-command".into())
+            .spawn(move || {
+                let Some(card) = me.with_card(epoch, &id, |_| {}) else { return };
+                let CardBody::Command(body) = &card.body else { return };
+                let privacy = Privacy::new(&me.sh.world.settings());
+                let started = Instant::now();
+                let ran =
+                    cards::run_command(me.sh.world.as_ref(), &privacy, body, &stop, me.sh.opts.pace * 8, &mut |out| {
+                        let snap = me.with_card(epoch, &id, |c| {
+                            if let CardBody::Command(b) = &mut c.body {
+                                b.output = out.to_owned();
+                                b.took_ms = Some(started.elapsed().as_millis() as u64);
+                            }
+                        });
+                        if let Some(c) = snap {
+                            me.sh.sink.card(&c);
+                        }
+                    });
+                me.card_done(epoch, &id, |c| {
+                    if let CardBody::Command(b) = &mut c.body {
+                        b.exit_code = ran.exit_code;
+                        b.output = ran.output;
+                        b.took_ms = Some(ran.took_ms);
+                    }
+                    c.state = ran.state;
+                });
+            })
+            .expect("spawn agent command");
+    }
+}
+
+// ---- what the model is told ----
+
+/// The fixed part: after the SKILL, every time; it wins over anything the SKILL says.
+fn fixed_part(privacy: &Privacy) -> String {
+    let mut s = String::from(
+        "# 程序定的规矩（改不了；和上面的说明冲突时以这里为准）\n\n\
+## 工具和三种卡片\n\
+- 只读的工具随便用：scan、folder、find、env、clean、command（只读命令）。它们不改任何东西，结果是名字、路径、大小、时间。\n\
+- 会改东西的只能提议，做成卡片，用户点了才执行：propose_trash（移到回收站，能还原）、propose_command（一条 PowerShell 命令）、propose_rule（给一键清理加一条规则）。拿不准时用 ask_me 问。\n\
+- 卡片被拒绝时会告诉你原因：照原因改，或者换个说法告诉用户。\n\
+- 卡片的结果会作为「[卡片结果]」告诉你：一两句话回应就行。\n\
+- 用 tally 记「一共能腾出多少」：直接腾出的和进回收站的分开（进回收站的清空后才腾出）。\n\
+- 每一问最多查 12 轮。\n\n\
+## 受保护的地方\n\
+- Windows、Program Files、ProgramData 里的系统部分、Windows\\Installer、凭据和系统数据：不提议删；真要提，卡片上会标出来、默认不勾，用户要再确认一次。\n\
+- 盘的根目录、整个用户文件夹不能移走。\n\
+- 要管理员权限的命令（改系统、服务、虚拟磁盘、Windows 文件夹）：写 admin，App 不跑，只给用户复制。\n\n\
+## 隐私文件夹\n\
+- 用户设了隐私文件夹：你看不到它们（名字也看不到），也不能提议动它们或它们里面的东西，命令也不能碰。\n\n\
+## 只读命令清单\n\
+- command 工具只认只读清单里的命令（见工具说明），一条一条跑：不接管道、重定向、变量、分号。清单外的、会改东西的用 propose_command。\n\n\
+## 不读文件内容\n\
+- 你只看得到名字、路径、大小、时间，看不到也不要猜文件里写了什么；不要提议打开、读取、上传文件内容的命令。\n",
+    );
+    if privacy.count() > 0 {
+        s += &format!("- 现在有 {} 个隐私文件夹。\n", privacy.count());
+    }
+    s
+}
+
+fn system_prompt(
+    skill: &str,
+    world: &dyn World,
+    settings: &crate::settings::Settings,
+    env: &crate::clean::Env,
+    rules: &[AgentRule],
+    privacy: &Privacy,
+) -> String {
+    let mut s = String::new();
+    s += skill.trim();
+    s += "\n\n";
+    s += &fixed_part(privacy);
+    s += "\n# 现在的情况\n";
+    s += &format!("- 今天：{}\n", super::date(env.now_ms));
+    if world.mode() == Mode::Sandbox {
+        s += "- 这是沙盒：一台假电脑，命令不会真的跑。\n";
+    }
+    if let Some(u) = user_folder(env) {
+        s += &format!("- 用户文件夹：{u}\n");
+    }
+    let scanned = world.scanned();
+    for d in world.drives() {
+        if privacy.covers(&full(&d.id, "")) {
+            continue;
+        }
+        s += &format!(
+            "- {} {}：共 {}，已用 {}，{}\n",
+            d.id,
+            d.label,
+            size(d.total_bytes),
+            size(d.used_bytes),
+            if scanned.contains(&d.id) { "扫过" } else { "没扫过" }
+        );
+    }
+    if !settings.skip_rules.is_empty() {
+        s += &format!("- 一键清理里用户关掉了 {} 条规则。\n", settings.skip_rules.len());
+    }
+    for r in rules {
+        s += &format!("- 已加的规则：{}（{}）\n", r.name, r.pattern);
+    }
+    s
+}
+
+/// The user message of a turn: the question and its chip, or a card's result.
+fn user_text(t: &AgentTurn, cards: &[AgentCard], privacy: &Privacy, user: Option<&str>) -> String {
+    if let Some(card) = t.from_card.as_ref().and_then(|id| cards.iter().find(|c| &c.id == id)) {
+        return privacy.scrub(&cards::result_text(card));
+    }
+    let mut s = t.ask.clone().unwrap_or_default();
+    if let Some(c) = &t.context {
+        let path = c.path.as_deref().map(|p| match resolve(p, user) {
+            Some((d, rel)) => full(&d, &rel),
+            None => p.to_owned(),
+        });
+        if path.as_deref().is_some_and(|p| privacy.covers(p)) || privacy.mentions(&c.label) {
+            s += "\n（选中的是一个隐私文件夹：不能看）";
+        } else {
+            match path {
+                Some(p) => s += &format!("\n（问的是：{} · {}）", c.label, short(&p, user)),
+                None => s += &format!("\n（问的是：{}）", c.label),
+            }
+        }
+    }
+    s
+}
+
+/// An earlier turn's answer as the model said it, with what became of its cards.
+fn answer_text(t: &AgentTurn, cards: &[AgentCard]) -> String {
+    let mut s = if t.answer.trim().is_empty() {
+        match t.state {
+            TurnState::Stopped => "（用户停了这一问）".to_owned(),
+            TurnState::Failed => "（这一问没答完）".to_owned(),
+            _ => "（没说话）".to_owned(),
+        }
+    } else {
+        t.answer.clone()
+    };
+    for id in &t.card_ids {
+        if let Some(c) = cards.iter().find(|c| &c.id == id) {
+            let st = match c.state {
+                CardState::Waiting => "等用户点",
+                CardState::Confirm => "等用户再确认",
+                CardState::Running => "正在跑",
+                CardState::Done => "做完了",
+                CardState::Partial => "做了一部分",
+                CardState::Failed => "没成",
+                CardState::Skipped => "用户跳过了",
+            };
+            s += &format!("\n（卡片 {}：{}，{st}）", c.id, c.kind());
+        }
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn brain_by_mode() {
+        assert_eq!(Brain::choose(Mode::Real, None), Brain::DeepSeek);
+        assert_eq!(Brain::choose(Mode::Sandbox, None), Brain::Mock);
+        assert_eq!(Brain::choose(Mode::Sandbox, Some("deepseek")), Brain::DeepSeek);
+        assert_eq!(Brain::choose(Mode::Sandbox, Some("mock")), Brain::Mock);
+    }
+
+    #[test]
+    fn default_skill_and_fixed_part() {
+        assert!(DEFAULT_SKILL.contains("只能提议"));
+        let f = fixed_part(&Privacy::default());
+        for name in FIXED {
+            assert!(f.contains(&format!("## {name}")), "{name}");
+        }
+    }
+}

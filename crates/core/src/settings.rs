@@ -22,6 +22,8 @@ pub const DEFAULT_BIG_MIN_BYTES: u64 = 500 * MIB;
 pub const DEFAULT_BIG_OLD_DAYS: u32 = 90;
 /// Day settings: 1 ..= this.
 pub const MAX_DAYS: u32 = 3650;
+/// The DeepSeek models the Agent may use; the first is the default.
+pub const AGENT_MODELS: [&str; 2] = ["deepseek-flash", "deepseek-v4-pro"];
 
 /// What the page sees (`Settings` in `src/api/types.ts`). Add a field: its key constant, a line in `get`,
 /// in `patch` and in `SettingsPatch`.
@@ -39,6 +41,8 @@ pub struct Settings {
     pub skip_rules: Vec<String>,
     /// Privacy folders, full paths (`D:\Diary`), normalised (see [`normalize_folder`]).
     pub privacy: Vec<String>,
+    /// The Agent's DeepSeek model, one of [`AGENT_MODELS`]. The Key is never here (`agent::key`).
+    pub agent_model: String,
 }
 
 impl Default for Settings {
@@ -50,6 +54,7 @@ impl Default for Settings {
             big_old_days: DEFAULT_BIG_OLD_DAYS,
             skip_rules: Vec::new(),
             privacy: Vec::new(),
+            agent_model: AGENT_MODELS[0].to_owned(),
         }
     }
 }
@@ -65,6 +70,7 @@ pub struct SettingsPatch {
     pub big_old_days: Option<u32>,
     pub skip_rules: Option<Vec<String>>,
     pub privacy: Option<Vec<String>>,
+    pub agent_model: Option<String>,
 }
 
 const THEME: &str = "theme";
@@ -73,6 +79,7 @@ const BIG_MIN_BYTES: &str = "bigMinBytes";
 const BIG_OLD_DAYS: &str = "bigOldDays";
 const SKIP_RULES: &str = "skipRules";
 const PRIVACY: &str = "privacy";
+const AGENT_MODEL: &str = "agentModel";
 
 fn days_ok(d: u32) -> bool {
     (1..=MAX_DAYS).contains(&d)
@@ -87,6 +94,9 @@ pub fn get(conn: &Connection) -> Result<Settings> {
         big_old_days: read(conn, BIG_OLD_DAYS)?.filter(|&v| days_ok(v)).unwrap_or(d.big_old_days),
         skip_rules: read::<Vec<String>>(conn, SKIP_RULES)?.and_then(|v| skip_rules(v).ok()).unwrap_or_default(),
         privacy: read::<Vec<String>>(conn, PRIVACY)?.and_then(|v| privacy(v).ok()).unwrap_or_default(),
+        agent_model: read::<String>(conn, AGENT_MODEL)?
+            .filter(|m| AGENT_MODELS.contains(&m.as_str()))
+            .unwrap_or(d.agent_model),
     })
 }
 
@@ -101,6 +111,9 @@ pub fn patch(conn: &Connection, patch: SettingsPatch) -> Result<Settings> {
     }
     if patch.big_min_bytes.is_some_and(|b| b < MIB) {
         return Err(Error::Refused("bigMinBytes must be at least 1 MiB".into()));
+    }
+    if let Some(m) = patch.agent_model.as_deref().filter(|m| !AGENT_MODELS.contains(m)) {
+        return Err(Error::Refused(format!("agentModel must be one of {AGENT_MODELS:?}, not {m:?}")));
     }
     let skip = patch.skip_rules.map(skip_rules).transpose()?;
     let priv_ = patch.privacy.map(privacy).transpose()?;
@@ -124,15 +137,18 @@ pub fn patch(conn: &Connection, patch: SettingsPatch) -> Result<Settings> {
     if let Some(v) = priv_ {
         write(&tx, PRIVACY, &v)?;
     }
+    if let Some(v) = patch.agent_model {
+        write(&tx, AGENT_MODEL, &v)?;
+    }
     tx.commit()?;
     get(conn)
 }
 
-/// Known rule ids only, deduplicated, in the given order.
+/// Known rule ids (or Agent rule ids, `agent:<id>`) only, deduplicated, in the given order.
 fn skip_rules(ids: Vec<String>) -> Result<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for id in ids {
-        if crate::clean::rules::rule(&id).is_none() {
+        if crate::clean::rules::rule(&id).is_none() && !crate::clean::rules::is_agent_id(&id) {
             return Err(Error::Refused(format!("no clean rule {id:?}")));
         }
         if !out.contains(&id) {
@@ -227,13 +243,15 @@ mod tests {
             idle_days: Some(7),
             big_min_bytes: Some(MIB),
             big_old_days: Some(3650),
-            skip_rules: Some(vec!["npm".into(), "chrome".into(), "npm".into()]),
+            skip_rules: Some(vec!["npm".into(), "chrome".into(), "npm".into(), "agent:r1".into()]),
             privacy: Some(vec![r"d:/Diary//".into(), r"D:\diary".into(), r"C:\".into()]),
+            agent_model: Some("deepseek-v4-pro".into()),
         };
         let s = patch(&conn, p).unwrap();
         assert_eq!(s.theme, ThemePref::Light);
         assert_eq!((s.idle_days, s.big_min_bytes, s.big_old_days), (7, MIB, 3650));
-        assert_eq!(s.skip_rules, ["npm", "chrome"]);
+        assert_eq!(s.skip_rules, ["npm", "chrome", "agent:r1"]);
+        assert_eq!(s.agent_model, "deepseek-v4-pro");
         assert_eq!(s.privacy, [r"D:\Diary", r"C:\"]);
         assert_eq!(get(&conn).unwrap(), s);
     }
@@ -247,6 +265,8 @@ mod tests {
             SettingsPatch { big_old_days: Some(0), ..Default::default() },
             SettingsPatch { big_min_bytes: Some(MIB - 1), ..Default::default() },
             SettingsPatch { skip_rules: Some(vec!["nope".into()]), ..Default::default() },
+            SettingsPatch { skip_rules: Some(vec!["agent:".into()]), ..Default::default() },
+            SettingsPatch { agent_model: Some("deepseek-chat".into()), ..Default::default() },
             SettingsPatch { privacy: Some(vec!["Diary".into()]), ..Default::default() },
             SettingsPatch { privacy: Some(vec![r"\\server\share".into()]), ..Default::default() },
             SettingsPatch { privacy: Some(vec![r"C:\Users\..\Windows".into()]), ..Default::default() },
@@ -290,6 +310,7 @@ mod tests {
         set("bigOldDays", "\"x\"");
         set("skipRules", r#"["npm","bogus"]"#);
         set("privacy", r#"["relative"]"#);
+        set("agentModel", r#""gpt-9""#);
         let s = get(&conn).unwrap();
         assert_eq!(Settings { theme: ThemePref::System, ..s }, Settings::default());
     }
@@ -298,7 +319,7 @@ mod tests {
     fn json_shape_matches_contract() {
         assert_eq!(
             serde_json::to_string(&Settings::default()).unwrap(),
-            r#"{"theme":"system","idleDays":30,"bigMinBytes":524288000,"bigOldDays":90,"skipRules":[],"privacy":[]}"#
+            r#"{"theme":"system","idleDays":30,"bigMinBytes":524288000,"bigOldDays":90,"skipRules":[],"privacy":[],"agentModel":"deepseek-flash"}"#
         );
         let p: SettingsPatch = serde_json::from_str(r#"{"theme":"light","future":1}"#).unwrap();
         assert_eq!(p.theme, Some(ThemePref::Light));

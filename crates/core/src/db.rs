@@ -1,4 +1,4 @@
-//! `app.db`: settings now; the Agent's conversations, cards and rules in later phases.
+//! `app.db`: settings; the Agent's conversation (turns and cards), its rules and the edited SKILL.
 //!
 //! Schema changes are an ordered list of migrations, applied by `PRAGMA user_version`
 //! (= how many migrations this database has). Each runs in its own transaction together with the
@@ -18,13 +18,40 @@ pub struct Migration {
 /// RULE: once a migration has shipped in a release it is NEVER edited, reordered or removed; schema
 /// changes only APPEND a new migration (`version` = previous + 1). `tests::shipped_migrations_are_frozen`
 /// pins the text of every shipped one; add the new migration's checksum there when it ships.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    sql: "CREATE TABLE settings (
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        sql: "CREATE TABLE settings (
             key   TEXT PRIMARY KEY NOT NULL,
             value TEXT NOT NULL            -- JSON
           ) STRICT;",
-}];
+    },
+    // v2 AGENT (`agent::store`): the conversation as JSON rows in order (rowid), the rules the owner added
+    // from rule cards, the edited SKILL (key `skill`; no row = the default).
+    Migration {
+        version: 2,
+        sql: "CREATE TABLE agent_turns (
+            id   TEXT PRIMARY KEY NOT NULL,
+            body TEXT NOT NULL             -- AgentTurn JSON
+          ) STRICT;
+          CREATE TABLE agent_cards (
+            id   TEXT PRIMARY KEY NOT NULL,
+            body TEXT NOT NULL             -- AgentCard JSON
+          ) STRICT;
+          CREATE TABLE agent_rules (
+            id         TEXT PRIMARY KEY NOT NULL,
+            name       TEXT NOT NULL,
+            pattern    TEXT NOT NULL,      -- below the user folder, `*` = one folder
+            rebuild    TEXT NOT NULL,
+            default_on INTEGER NOT NULL,
+            added_at   INTEGER NOT NULL    -- Unix ms
+          ) STRICT;
+          CREATE TABLE agent_kv (
+            key   TEXT PRIMARY KEY NOT NULL,
+            value TEXT NOT NULL
+          ) STRICT;",
+    },
+];
 
 /// Opens (creating if missing) `app.db` at `path` and brings its schema up to date.
 pub fn open(path: &Path) -> Result<Connection> {
@@ -108,6 +135,8 @@ mod tests {
         const SHIPPED: &[u64] = &[
             // v1 settings: not shipped yet (pre-1.0.0); pinned now so the first release freezes it.
             0xde3e_2022_251d_d8a4,
+            // v2 agent: not shipped yet either.
+            0x617e_7f9b_dc52_94f3,
         ];
         for m in MIGRATIONS {
             println!("v{}: {:#018x}", m.version, checksum(m.sql));

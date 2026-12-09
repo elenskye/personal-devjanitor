@@ -8,6 +8,8 @@
 //!   the system drive's root or every drive's root. Cache folders lose their contents (the folder stays);
 //!   file patterns (`thumbcache_*.db`) are deleted file by file.
 //! - admin rules are listed with their size and never cleaned by the app.
+//! - agent: rules the Agent added (RULE cards, `agent::store`): a pattern below the user profile, each
+//!   match deleted whole. Made at run time ([`agent_rule`]) and handed to [`super::Scope::agent`].
 
 use serde::{Deserialize, Serialize};
 
@@ -18,10 +20,12 @@ pub enum Group {
     Dl,
     App,
     Sys,
+    /// Rules the Agent added (RULE cards).
+    Agent,
 }
 
 impl Group {
-    pub const ALL: [Group; 4] = [Group::Proj, Group::Dl, Group::App, Group::Sys];
+    pub const ALL: [Group; 5] = [Group::Proj, Group::Dl, Group::App, Group::Sys, Group::Agent];
 }
 
 /// Where a path rule's paths start.
@@ -332,6 +336,45 @@ pub fn rule(id: &str) -> Option<&'static Rule> {
     RULES.iter().find(|r| r.id == id)
 }
 
+/// `CleanRule.id` prefix of the Agent's rules: `agent:<id>`.
+pub const AGENT_PREFIX: &str = "agent:";
+
+/// Whether `id` is shaped like an Agent rule's (`agent:` + letters, digits, `-`, `_`).
+pub fn is_agent_id(id: &str) -> bool {
+    id.strip_prefix(AGENT_PREFIX).is_some_and(|r| {
+        !r.is_empty() && r.len() <= 64 && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
+}
+
+/// The rule for an Agent rule (`agent:<id>`, `pattern` below the user profile, `\`-separated, one `*` per
+/// segment). Interned: one leaked `Rule` per distinct (id, name, pattern), so `Found` keeps its
+/// `&'static Rule` (a handful of rules a session, a few hundred bytes each).
+pub fn agent_rule(id: &str, name: &str, pattern: &str) -> &'static Rule {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock, PoisonError};
+    type Key = (String, String, String);
+    static MADE: OnceLock<Mutex<HashMap<Key, &'static Rule>>> = OnceLock::new();
+    let full = format!("{AGENT_PREFIX}{id}");
+    let key = (full, name.to_owned(), pattern.to_owned());
+    let mut made = MADE.get_or_init(Default::default).lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(r) = made.get(&key) {
+        return r;
+    }
+    let leak = |s: &str| -> &'static str { Box::leak(s.to_owned().into_boxed_str()) };
+    let paths: &'static [&'static str] = Box::leak(vec![leak(pattern)].into_boxed_slice());
+    let rule: &'static Rule = Box::leak(Box::new(Rule {
+        id: leak(&key.0),
+        group: Group::Agent,
+        name: leak(name),
+        admin: false,
+        in_protected: false,
+        find: Find::Paths { base: Base::Profile, paths, how: How::Whole, show: None },
+        holders: NONE,
+    }));
+    made.insert(key, rule);
+    rule
+}
+
 /// A name against a glob with at most one `*` (ASCII-case-insensitive).
 pub fn name_matches(pat: &str, name: &str) -> bool {
     let eq = |a: &str, b: &str| a.len() == b.len() && a.as_bytes().eq_ignore_ascii_case(b.as_bytes());
@@ -359,8 +402,16 @@ pub struct CleanRule {
 
 /// Every rule, in group order (`clean_rules`).
 pub fn list() -> Vec<CleanRule> {
-    let mut out: Vec<CleanRule> =
-        RULES.iter().map(|r| CleanRule { id: r.id, group: r.group, name: r.name, admin: r.admin }).collect();
+    list_with(&[])
+}
+
+/// Every rule and the Agent's (`agent`, last), in group order.
+pub fn list_with(agent: &[&'static Rule]) -> Vec<CleanRule> {
+    let mut out: Vec<CleanRule> = RULES
+        .iter()
+        .chain(agent.iter().copied())
+        .map(|r| CleanRule { id: r.id, group: r.group, name: r.name, admin: r.admin })
+        .collect();
     out.sort_by_key(|r| Group::ALL.iter().position(|&g| g == r.group));
     out
 }
@@ -393,6 +444,21 @@ mod tests {
             let at = |g: &str| ["proj", "dl", "app", "sys"].iter().position(|x| *x == g).unwrap();
             at(w[0]) <= at(w[1])
         }));
+    }
+
+    #[test]
+    fn agent_rules_are_interned_and_listed_last() {
+        let a = agent_rule("r1", "Turborepo 的缓存", r"Projects\*\.turbo");
+        assert!(std::ptr::eq(a, agent_rule("r1", "Turborepo 的缓存", r"Projects\*\.turbo")));
+        assert!(!std::ptr::eq(a, agent_rule("r1", "改了名", r"Projects\*\.turbo")));
+        assert_eq!((a.id, a.group, a.admin), ("agent:r1", Group::Agent, false));
+        let l = list_with(&[a]);
+        assert_eq!(l.last().unwrap().id, "agent:r1");
+        assert_eq!(serde_json::to_value(l.last().unwrap()).unwrap()["group"], "agent");
+        assert!(is_agent_id("agent:r1") && is_agent_id("agent:a-b_9"));
+        for bad in ["agent:", "r1", "agent:a b", "agent:a:b"] {
+            assert!(!is_agent_id(bad), "{bad}");
+        }
     }
 
     #[test]

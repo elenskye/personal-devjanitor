@@ -63,7 +63,7 @@ impl Drive {
     }
 
     fn scope<'a>(&'a self, settings: &'a Settings) -> Scope<'a> {
-        Scope { letter: self.letter, env: &self.env, settings }
+        Scope { letter: self.letter, env: &self.env, settings, agent: &[] }
     }
 
     fn place(&self) -> Place {
@@ -96,13 +96,13 @@ impl Drive {
         progress: &mut dyn FnMut(run::CleanProgress),
     ) -> run::Cleaned {
         let place = self.place();
-        let scope = Scope { letter: self.letter, env: &self.env, settings };
+        let scope = Scope { letter: self.letter, env: &self.env, settings, agent: &[] };
         run::clean(&mut self.tree, &self.labels, &self.protect, &scope, &place, snap, ids, progress)
     }
 
     /// Marks the labels for `settings` and returns the items.
     fn items(&mut self, settings: &Settings) -> (Vec<Found>, Vec<CleanItem>) {
-        let scope = Scope { letter: self.letter, env: &self.env, settings };
+        let scope = Scope { letter: self.letter, env: &self.env, settings, agent: &[] };
         let found = mark(&self.tree, &mut self.labels, &scope);
         let items = items(&self.tree, &scope, &format!("{}:", self.letter), &found, &Snapshot::take(Mode::Sandbox));
         (found, items)
@@ -285,7 +285,7 @@ fn protected_places_are_left_out() {
     let mut l = Labels::compute(&t, &p);
     let env = Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: 0 };
     let s = Settings::default();
-    let found = mark(&t, &mut l, &Scope { letter: 'C', env: &env, settings: &s });
+    let found = mark(&t, &mut l, &Scope { letter: 'C', env: &env, settings: &s, agent: &[] });
     let mut got: Vec<String> = found.iter().map(|f| t.path(f.node)).collect();
     got.sort();
     assert_eq!(
@@ -505,7 +505,7 @@ fn clean_fixture(t: &TempDir, links: &dyn Fn(&Path, &Path)) {
     let env =
         Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: crate::scan::engine::now_ms() };
     let s = Settings::default();
-    let scope = Scope { letter: 'C', env: &env, settings: &s };
+    let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
     let found = mark(&tree, &mut labels, &scope);
     let ids: Vec<String> = found.iter().map(Found::id).collect();
     let mut rules: Vec<&str> = found.iter().map(|f| f.rule.id).collect();
@@ -589,7 +589,7 @@ fn a_target_that_is_a_link_is_refused() {
     let labels = Labels::compute(&tree, &protect);
     let env = Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: 0 };
     let s = Settings::default();
-    let scope = Scope { letter: 'C', env: &env, settings: &s };
+    let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
     // whatever the walk made of the link, a hand-made job on it must not reach outside
     let npm = tree.find(r"Users\me\AppData\Local\npm-cache").unwrap();
     let job = run::Job {
@@ -860,9 +860,9 @@ fn env_from_windows_variables() {
     let e = Env::from_vars(vars, 5);
     assert_eq!(e, Env { profile: Some(('D', r"Users\Me".into())), system: Some('C'), now_ms: 5 });
     let s = Settings::default();
-    let on_d = Scope { letter: 'd', env: &e, settings: &s };
+    let on_d = Scope { letter: 'd', env: &e, settings: &s, agent: &[] };
     assert_eq!((on_d.profile(), on_d.is_system()), (Some(r"Users\Me"), false));
-    let on_c = Scope { letter: 'C', env: &e, settings: &s };
+    let on_c = Scope { letter: 'C', env: &e, settings: &s, agent: &[] };
     assert_eq!((on_c.profile(), on_c.is_system()), (None, true));
     assert_eq!(Env::from_vars(|_| None, 0), Env { profile: None, system: None, now_ms: 0 });
     let sb = Env::for_mode(Mode::Sandbox);

@@ -207,7 +207,7 @@ export class MockAgent implements AgentApi {
           s.state = 'ok';
           t.tookMs = Date.now() - t0;
           this.touchTurn(t);
-          if (this.failNext && i === 0 && p.failable) { this.failNext = false; this.fail(t); return; }
+          if (this.failNext && i === 0) { this.failNext = false; this.fail(t); return; }
           next(i + 1);
         });
       };
@@ -285,8 +285,8 @@ export class MockAgent implements AgentApi {
       ],
     };
     const answer = items.length
-      ? `**直接能腾出 ${formatSize(auto)}**：一键清理里勾的缓存和构建产物。\n\n另外有 ${items.length} 样像是用不上了，我放进了下面的卡片，移到回收站后 **清空回收站才腾出** ${formatSize(bin)}。\n\n- Docker 的镜像和构建缓存约 12.3 GB，要跑一条命令，说一声。`
-      : `**直接能腾出 ${formatSize(auto)}**：一键清理里勾的缓存和构建产物。\n\n- Docker 的镜像和构建缓存约 12.3 GB，要跑一条命令，说一声。`;
+      ? `**直接能腾出的**是一键清理里的缓存和构建产物。另外 ${items.length} 样像是用不上了，我放进了下面的卡片。`
+      : '**直接能腾出的**是一键清理里的缓存和构建产物。';
     return {
       steps, answer, tally, tookMs: 9000,
       cards: items.length ? [(turnId) => this.trashCard(turnId, items.map((x) => ({ ...x, why: x.path === ISO_PATH ? `系统镜像 · ${new Date(x.modified).toISOString().slice(0, 10)} 下的` : `${months} 个月没动 · 没有 .git`, protectedWhy: null })))] : [],
@@ -539,13 +539,18 @@ interface Plan {
 }
 
 let inst: { b: MockBackend; agent: MockAgent; ready: Promise<void> } | null = null;
+function make(b: MockBackend, opts?: MockAgentOpts) {
+  const flag = opts?.flag ?? (typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('agent') ?? '');
+  const agent = new MockAgent(b, { speed: opts?.speed ?? b.cfg.speed, flag });
+  return (inst = { b, agent, ready: agent.preload(flag) });
+}
 /** The one mock Agent of this backend (a fresh backend, as tests make with resetMockBackend, gets a fresh Agent). */
-export function mockAgent(b: MockBackend, opts?: MockAgentOpts & { preload?: string }): Promise<MockAgent> {
-  if (!inst || inst.b !== b) {
-    const flag = opts?.flag ?? (typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('agent') ?? '');
-    const agent = new MockAgent(b, { speed: opts?.speed ?? b.cfg.speed, flag });
-    inst = { b, agent, ready: agent.preload(flag) };
-  }
-  const cur = inst;
+export function mockAgent(b: MockBackend, opts?: MockAgentOpts): Promise<MockAgent> {
+  const cur = inst && inst.b === b ? inst : make(b, opts);
+  return cur.ready.then(() => cur.agent);
+}
+/** Tests: start the Agent of `b` over with another switch (`flag`: nokey · error · cards · done). */
+export function resetMockAgent(b: MockBackend, opts?: MockAgentOpts): Promise<MockAgent> {
+  const cur = make(b, opts);
   return cur.ready.then(() => cur.agent);
 }

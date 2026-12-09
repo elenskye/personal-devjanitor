@@ -9,6 +9,7 @@ import { Treemap } from '../disk/Treemap';
 import { WAITING } from './store';
 
 const MAP_BLOCKS = 4000;
+const FLAT = { head: 0 } as const; // the design's map has no folder headers (tm(…, head: 0))
 const Sw = ({ cls }: { cls: string }) => <i className={`dj-sw ${cls}`} aria-hidden="true" />;
 
 /** Node ids the cards still touch (trash items not yet moved), per drive. */
@@ -66,7 +67,7 @@ export function AgentMap({ disk, cards, theme }: { disk: DiskStore; cards: reado
       <p className="pk-mod-head"><span className="pk-mod-label">MAP</span><span className="pk-mod-note">{ids.length ? `卡片碰到的 ${ids.length} 项` : current ?? ''}</span></p>
       <div className="dj-ag-mapbox">
         {m
-          ? <Treemap model={m} sel={() => -1} lit={null} theme={theme} look="clean" marks={marks} onPick={() => {}} onDrill={() => {}} label={`${current ?? ''} 的矩形树图：琥珀框是卡片碰到的`} />
+          ? <Treemap model={m} sel={() => -1} lit={null} theme={theme} look="clean" layoutOpts={FLAT} marks={marks} onPick={() => {}} onDrill={() => {}} label={`${current ?? ''} 的矩形树图：琥珀框是卡片碰到的`} />
           : <p className="dj-ag-nomap t-small"><i className="pk-i pk-i--clock pk-i--12" />{current ? '要先在磁盘页扫一遍' : ''}</p>}
       </div>
       <p className="dj-ag-key"><span><Sw cls="dj-ag-sw--auto" />一键能清</span><span><Sw cls="dj-ag-sw--ask" />要你定</span><span><Sw cls="dj-lock" />受保护</span><span><Sw cls="dj-ag-sw--pend" />卡片里的</span></p>

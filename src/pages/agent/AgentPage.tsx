@@ -4,6 +4,7 @@
 import { useEffect, useRef } from 'react';
 import type { AgentCard } from '../../api/types';
 import { Slot } from '../../shell/Slots';
+import { ScanMeta } from '../disk/ScanMeta';
 import { useDisk, type DiskStore } from '../disk/store';
 import { AgentMap } from './AgentMap';
 import { cardRow } from './Cards';
@@ -54,6 +55,7 @@ export function AgentPage({ agent, disk, theme, go }: { agent: AgentStore; disk:
   const notice = useAgent(agent, (s) => s.notice);
   const pending = useAgent(agent, selectPending);
   const toast = useDisk(disk, (s) => s.toast);
+  const current = useDisk(disk, (s) => s.current);
   const end = useRef<HTMLDivElement>(null);
   const tail = turns.length ? `${turns.length}:${turns[turns.length - 1].answer.length}:${turns[turns.length - 1].steps.length}:${cards.length}` : '';
   useEffect(() => { end.current?.scrollIntoView?.({ block: 'end' }); }, [tail]);
@@ -95,6 +97,7 @@ export function AgentPage({ agent, disk, theme, go }: { agent: AgentStore; disk:
           {pending > 0 && <span className="dj-code dj-ag-pend">{pending} 张等你</span>}
         </span>
       </Slot>
+      <ScanMeta store={disk} driveId={current} />
       {(notice || toast) && <div className="dj-toast" role="status" key={notice ?? toast?.id}><p className="pk-toast"><i className={`pk-i pk-i--${notice || toast?.tone === 'bad' ? 'bang' : 'check'}`} />{notice ?? toast?.text}</p></div>}
     </div>
   );

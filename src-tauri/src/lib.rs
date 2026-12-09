@@ -26,10 +26,12 @@ use devjanitor_core::settings::Settings;
 use devjanitor_core::{db, drives, sandbox, settings, Error, Mode, Paths};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
+
+mod update;
 
 /// Error as the page receives it (`invoke` rejects with this object).
 #[derive(Debug, Clone, Serialize)]
@@ -102,6 +104,38 @@ impl AppState {
 
     fn paths(&self) -> CmdResult<Paths> {
         self.paths.clone().ok_or_else(|| Error::NoDataDir.into())
+    }
+
+    /// What quitting now would cut short (update_install waits for none): a scan, a clean or recycle, the
+    /// duplicate search, an Agent turn or a running card.
+    fn busy(&self) -> Option<&'static str> {
+        let scan = &self.scan;
+        if scan.running.load(Ordering::SeqCst) {
+            Some("a scan is running")
+        } else if scan.cleaning.load(Ordering::SeqCst) > 0 {
+            Some("a clean is running")
+        } else if scan.dupes.running.load(Ordering::SeqCst) {
+            Some("the duplicate search is running")
+        } else if self.agent.as_ref().is_ok_and(|a| !a.idle()) {
+            Some("the Agent is working")
+        } else {
+            None
+        }
+    }
+
+    /// Before the process ends (RunEvent::Exit, or the updater's installer taking over): a running scan
+    /// and duplicate search stop, the Agent stops, the helper is told to quit. The helper is skipped
+    /// while a scan holds it: it then exits by itself when our end of the pipe closes with this process.
+    fn shutdown(&self) {
+        let scan = &self.scan;
+        scan.cancel.store(true, Ordering::SeqCst);
+        scan.dupes.cancel.store(true, Ordering::SeqCst);
+        if let Ok(a) = &self.agent {
+            a.stop();
+        }
+        if let Ok(mut helper) = scan.helper.try_lock() {
+            helper.take();
+        };
     }
 }
 
@@ -286,6 +320,8 @@ struct ScanState {
     found: Mutex<HashMap<String, Vec<Found>>>,
     last_items: Mutex<Option<String>>,
     dupes: DupeState,
+    /// Cleans and recycles running now (see [`Cleaning`]).
+    cleaning: AtomicUsize,
 }
 
 /// What CLEAN reads besides a drive's scan.
@@ -444,6 +480,23 @@ struct Busy(Arc<ScanState>);
 impl Drop for Busy {
     fn drop(&mut self) {
         self.0.running.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Counts a clean or recycle as running while alive (moved into its blocking closure, so it lasts as long as
+/// the disk work, even if the command's future is dropped).
+struct Cleaning(Arc<ScanState>);
+
+impl Cleaning {
+    fn start(scan: &Arc<ScanState>) -> Cleaning {
+        scan.cleaning.fetch_add(1, Ordering::SeqCst);
+        Cleaning(scan.clone())
+    }
+}
+
+impl Drop for Cleaning {
+    fn drop(&mut self) {
+        self.0.cleaning.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -715,7 +768,9 @@ async fn item_recycle(
 ) -> CmdResult<RecycleResult> {
     let (paths, scan) = (state.paths()?, state.scan.clone());
     let owner = owner_window(&app);
+    let cleaning = Cleaning::start(&scan);
     blocking(move || {
+        let _cleaning = cleaning;
         let d = scan.need(&paths, &drive_id)?;
         // Checked under the read lock, then released: the disk work can wait on Windows' prompts.
         let (rel, place) = {
@@ -842,7 +897,9 @@ async fn clean_run(
     ids: Vec<String>,
 ) -> CmdResult<CleanReport> {
     let (paths, scan) = (state.paths()?, state.scan.clone());
+    let cleaning = Cleaning::start(&scan);
     blocking(move || {
+        let _cleaning = cleaning;
         clean_drive(&scan, &paths, &drive_id, &ids, &mut |p| {
             let _ = app.emit("clean://progress", p);
         })
@@ -1088,7 +1145,12 @@ async fn items_recycle(
 ) -> CmdResult<RecycleManyResult> {
     let (paths, scan) = (state.paths()?, state.scan.clone());
     let owner = owner_window(&app);
-    blocking(move || Ok(recycle_items(&scan, &paths, items, owner))).await
+    let cleaning = Cleaning::start(&scan);
+    blocking(move || {
+        let _cleaning = cleaning;
+        Ok(recycle_items(&scan, &paths, items, owner))
+    })
+    .await
 }
 
 // ---- env ----
@@ -1304,9 +1366,12 @@ async fn open_bin(state: State<'_, AppState>) -> CmdResult<()> {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(startup())
         .setup(|app| {
-            let _ = app.state::<AppState>().handle.set(app.handle().clone());
+            let state = app.state::<AppState>();
+            let _ = state.handle.set(app.handle().clone());
+            update::setup(app.handle(), state.mode);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1351,24 +1416,17 @@ pub fn run() {
             agent_skill_set,
             agent_rules,
             agent_rule_remove,
-            open_bin
+            open_bin,
+            update::update_status,
+            update::update_check,
+            update::update_install,
+            update::update_later
         ])
         .build(tauri::generate_context!())
         .expect("error while building DevJanitor")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                let state = app.state::<AppState>();
-                let scan = &state.scan;
-                // A running scan stops; tell the helper to quit. Skipped while a scan holds it: the
-                // helper then exits by itself when our end of the pipe closes with this process.
-                scan.cancel.store(true, Ordering::SeqCst);
-                scan.dupes.cancel.store(true, Ordering::SeqCst);
-                if let Ok(a) = &state.agent {
-                    a.stop();
-                }
-                if let Ok(mut helper) = scan.helper.try_lock() {
-                    helper.take();
-                };
+                app.state::<AppState>().shutdown();
             }
         });
 }

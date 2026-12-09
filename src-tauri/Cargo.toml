@@ -19,3 +19,6 @@ devjanitor-core.workspace = true
 tauri = { version = "2", features = [] }
 serde.workspace = true
 serde_json.workspace = true
+# Self-update from GitHub Releases (src/update.rs). native-tls = Windows' SChannel, like our reqwest (no rustls);
+# no zip (only Tauri 1 bundles need it).
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["native-tls", "system-proxy"] }

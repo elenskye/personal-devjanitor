@@ -114,7 +114,10 @@ fn parse(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Option<ExeVersi
     let table = read(lfanew as u64 + 24 + opt_size as u64, sections.min(96) * 40)?;
     // (virtual address, virtual size, raw size, raw offset)
     let secs: Vec<(u32, u32, u32, u32)> = table
-        .chunks_exact(40)
+        .as_chunks::<40>()
+        .0
+        .iter()
+        .map(|s| s.as_slice())
         .filter_map(|s| Some((u32_at(s, 12)?, u32_at(s, 8)?, u32_at(s, 16)?, u32_at(s, 20)?)))
         .collect();
     // file offset of an RVA (inside a section's raw data)
@@ -136,7 +139,12 @@ fn parse(read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Option<ExeVersi
             return None;
         }
         let entries = at(rsrc_rva.checked_add(dir)? + 16, (n * 8) as u32)?;
-        let pick = entries.chunks_exact(8).find(|e| level != 0 || u32_at(e, 0) == Some(RT_VERSION))?;
+        let pick = entries
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|e| e.as_slice())
+            .find(|e| level != 0 || u32_at(e, 0) == Some(RT_VERSION))?;
         let off = u32_at(pick, 4)?;
         let is_dir = off & 0x8000_0000 != 0;
         dir = off & 0x7fff_ffff;
@@ -239,8 +247,10 @@ fn version_info(d: &[u8]) -> Option<ExeVersion> {
                 let units: Vec<u16> = d
                     .get(s.value..end)
                     .unwrap_or(&[])
-                    .chunks_exact(2)
-                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&c| u16::from_le_bytes(c))
                     .collect();
                 let text = String::from_utf16_lossy(&units).trim_end_matches('\0').trim().to_owned();
                 if !text.is_empty() {

@@ -106,18 +106,10 @@ jobs:
           node scripts/icon.mjs
           git diff --exit-code --stat src-tauri/icons
 
-      # A throwaway updater key for this run: the installer below is signed with it, and the update test's old build
-      # trusts its public key. Releases are signed with the real key instead (release.yml).
-      - name: Throwaway updater key
-        shell: bash
-        run: pnpm tauri signer generate --ci -w "$RUNNER_TEMP/ci-updater.key" -p ""
-
-      # Not code-signed (Windows says "unknown publisher"); signed for the updater with the key above (.exe.sig).
+      # Not code-signed (Windows says "unknown publisher"). No updater artifacts here: tauri.conf.json's updater
+      # pubkey stays empty until the owner makes the real key (release.yml then signs with it).
       - name: Build installer (NSIS)
-        shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ runner.temp }}/ci-updater.key
-        run: pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
+        run: pnpm tauri build
 
       - name: Installer size
         shell: bash
@@ -130,18 +122,22 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      # Self-update, end to end: an "old" 0.9.9 build that trusts the throwaway key and asks http://127.0.0.1:8765
-      # instead of GitHub is installed, started, and updated to the installer above by clicking UPDATE → INSTALL
-      # (over WebView2's remote debugging). Steps and checks: scripts/ci/update-test.mjs.
+      # Self-update, end to end: a throwaway key signs the installer above (.sig), and an "old" 0.9.9 build that
+      # trusts its public key and asks http://127.0.0.1:8765 instead of GitHub is installed, started, and updated to
+      # it by clicking UPDATE → INSTALL (over WebView2's remote debugging). Steps and checks: scripts/ci/update-test.mjs.
       - name: Old build for the update test
         shell: bash
         run: |
           set -euo pipefail
           V="$(node -p "require('./package.json').version")"
+          NEW="$RUNNER_TEMP/new/DevJanitor_${V}_x64-setup.exe"
           mkdir -p "$RUNNER_TEMP/new"
-          cp "target/release/bundle/nsis/DevJanitor_${V}_x64-setup.exe" "target/release/bundle/nsis/DevJanitor_${V}_x64-setup.exe.sig" "$RUNNER_TEMP/new/"
+          cp "target/release/bundle/nsis/DevJanitor_${V}_x64-setup.exe" "$NEW"
+          pnpm tauri signer generate --ci -w "$RUNNER_TEMP/ci-updater.key" -p ""
+          pnpm tauri signer sign -f "$RUNNER_TEMP/ci-updater.key" -p "" "$NEW"
+          test -s "$NEW.sig"
           PUB="$(cat "$RUNNER_TEMP/ci-updater.key.pub")" node -e '
-            const c = { version: "0.9.9", bundle: { createUpdaterArtifacts: false },
+            const c = { version: "0.9.9",
               plugins: { updater: { endpoints: ["http://127.0.0.1:8765/latest.json"], pubkey: process.env.PUB,
                 dangerousInsecureTransportProtocol: true } } };
             process.stdout.write(JSON.stringify(c));' > "$RUNNER_TEMP/update-old.json"

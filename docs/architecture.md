@@ -106,6 +106,6 @@
 - **打 tag `vX.Y.Z`**（带说明的 tag，说明就是更新说明）→ `.github/workflows/release.yml`：先 `scripts/ci/release-check.mjs` 查 tag、三处版本号、公钥、Secrets 里的私钥，再测、编、用私钥签安装包，生成 `latest.json`（`scripts/ci/latest-json.mjs`），发 GitHub Release（安装包、`.sig`、`latest.json`）。
 - **App 里的更新**（`src-tauri/src/update.rs`，Tauri 的 updater 插件）：真的那种启动几秒后查 `releases/latest/download/latest.json`；有新版本就在后台下好、用公钥验过，顶栏出 UPDATE 标，设置 ABOUT 里 INSTALL / LATER。INSTALL 跑安装包（`/P /UPDATE /R`：只有进度条、装完自己重开），App 先像关窗口一样收尾再退出；扫描、清理、Agent 在跑时不让装。LATER 只到这次关 App 为止。沙盒不查；公钥是空的版本也不查（ABOUT 写「这一版没配自动更新」）。
 - **签名密钥**：不设密码。公钥在 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，私钥在 GitHub Secrets 的 `TAURI_SIGNING_PRIVATE_KEY`（站主放，步骤见 `testing.md`「正式版和自动更新」）。私钥丢了，装着的版本就不认新版，只能手动重装一次。
-- **Actions 里验更新**（每次推送，`scripts/ci/update-test.mjs`）：这一次运行现生成一对一次性的密钥，正常的安装包用它签；再编一个「旧版」0.9.9（信这把公钥、去 `http://127.0.0.1:8765` 查更新），装上、开起来，经 WebView2 的远程调试等顶栏出 UPDATE、点它、点 INSTALL，然后看旧的退出、注册表里的版本变成新的、新的自己开起来。App 里没有为测试留的后门，走的就是站主点的那条路。
+- **Actions 里验更新**（每次推送，`scripts/ci/update-test.mjs`）：这一次运行现生成一对一次性的密钥，给正常的安装包另签一个 `.sig`；再编一个「旧版」0.9.9（信这把公钥、去 `http://127.0.0.1:8765` 查更新），装上、开起来，经 WebView2 的远程调试等顶栏出 UPDATE、点它、点 INSTALL，然后看旧的退出、注册表里的版本变成新的、新的自己开起来。App 里没有为测试留的后门，走的就是站主点的那条路。
 - 安装包和更新都装到当前用户（`%LOCALAPPDATA%\DevJanitor`），不要管理员；数据在 `%LOCALAPPDATA%\com.elenskye.devjanitor`（见「数据」）。
 - `package.json`、`Cargo.toml` 的 `[workspace.package]`、`src-tauri/tauri.conf.json` 三处版本号一起改。

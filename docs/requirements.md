@@ -146,5 +146,8 @@ DeepSeek 的 Key 和模型、哪些类别不进一键清理、「很久没动」
 | 2026-12-09 | SKILL 里固定的：工具和三种卡片、受保护的地方、隐私文件夹、只读命令清单、不读文件内容 |
 | 2026-12-09 | 调 DeepSeek 加 reqwest（和 Pomelo 一样） |
 | 2026-12-09 | Phase 7 在云端真跑 DeepSeek（Key 存在云端环境的网络密钥里，不进仓库），对着假盘验一遍；App 里的 Key 照旧只进凭据管理器 |
+| 2026-12-09 | 自动更新：打开 App 时自己查，有新版本在后台下好，顶栏出 UPDATE 标；设置 ABOUT 里 INSTALL（装完自己重开）或 LATER（这次不提，下次打开再问） |
+| 2026-12-09 | 更新的签名密钥在 Windows 本机生成：私钥放 GitHub Secrets，公钥进 `tauri.conf.json`；不经过云端会话 |
+| 2026-12-09 | v1.0.0 等 Windows 本机验收完再出（打 tag 由站主或本机 Agent 做） |
 
 Agent 自己定的（没问我，要改随时说）：只做 Windows 10 / 11 x64；界面中文，按钮和标签照 Peck 写英文大写；中文字体用系统的微软雅黑（Peck 在 Mac 上用的苹方 Windows 没有）；不做代码签名；文档照 Pomelo 那样分工；环境页认版本不跑程序（Windows 商店的 python.exe 占位一跑就开商店）。

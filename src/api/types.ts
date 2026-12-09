@@ -1,5 +1,5 @@
 // The command contract, shared with the Rust side (src-tauri commands, snake_case; JSON camelCase). Keep verbatim.
-// Phase 2: app / settings / drives / window. Phase 4: scan, map, tree, search, types, row actions. Phase 5: clean, lists, settings. Phase 6: env. Phase 7: agent.
+// Phase 2: app / settings / drives / window. Phase 4: scan, map, tree, search, types, row actions. Phase 5: clean, lists, settings. Phase 6: env. Phase 7: agent. Phase 8: update.
 export type Mode = 'real' | 'sandbox' | 'mock';
 export interface AppInfo { version: string; mode: Mode; dataDir: string }
 export type ThemePref = 'system' | 'dark' | 'light';
@@ -548,6 +548,43 @@ export interface AgentApi {
   onEvent(cb: (e: { kind: 'turn'; data: AgentTurn } | { kind: 'card'; data: AgentCard }) => void): Promise<() => void>;
 }
 
+// ---------------------------------------------------------------- Phase 8: update
+
+/** Why this build never checks: a dev / sandbox build, or a build without the updater's public key (tauri.conf.json). */
+export type UpdateOff = 'sandbox' | 'noKey';
+/**
+ * Where the self-update is. Real builds check GitHub Releases a few seconds after start; a newer version downloads
+ * in the background (verified against the public key) and waits as `ready` until INSTALL. Times are Unix ms.
+ */
+export type UpdateStatus =
+  | { state: 'off'; reason: UpdateOff }
+  | { state: 'idle' }                                                              // before the first check
+  | { state: 'checking' }
+  | { state: 'latest'; checkedAt: number }
+  | { state: 'downloading'; version: string; got: number; total: number | null; checkedAt: number }
+  | { state: 'ready'; version: string; notes: string; date: number | null; checkedAt: number }
+  | { state: 'installing'; version: string }                                       // the installer runs; the app exits and reopens
+  | { state: 'error'; message: string; checkedAt: number };
+export interface UpdateInfo {
+  status: UpdateStatus;
+  /** LATER pressed: the top bar's UPDATE mark hides until the next start (ABOUT still offers INSTALL). */
+  dismissed: boolean;
+}
+
+// update_status() -> UpdateInfo
+// update_check() -> UpdateInfo          // CHECK: checks now (and downloads a newer one); no-op while checking / downloading / installing / off
+// update_install() -> void              // only from `ready`; errors busy (a scan, a clean or an Agent turn runs) / unsupported; the app then exits
+// update_later() -> UpdateInfo          // dismissed = true
+// events: update://status UpdateInfo   (every state change; downloading at most ~4 per second)
+
+export interface UpdateApi {
+  status(): Promise<UpdateInfo>;
+  check(): Promise<UpdateInfo>;
+  install(): Promise<void>;
+  later(): Promise<UpdateInfo>;
+  onStatus(cb: (u: UpdateInfo) => void): Promise<() => void>;
+}
+
 /** The window the app draws itself in (no system title bar). No-ops in mock. */
 export interface WindowApi {
   minimize(): Promise<void>;
@@ -610,5 +647,6 @@ export interface Api {
   list: ListApi;
   env: EnvApi;
   agent: AgentApi;
+  update: UpdateApi;
   win: WindowApi;
 }

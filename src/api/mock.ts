@@ -83,5 +83,6 @@ export const mockApi: Api = {
   item,
   clean,
   list,
+  env: { report: () => Promise.reject(new Error('env: no mock yet')) },
   win: { minimize: noop, toggleMaximize: noop, close: noop, isMaximized: async () => false, onResized: async () => () => {} },
 };

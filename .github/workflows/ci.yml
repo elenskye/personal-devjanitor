@@ -81,6 +81,12 @@ jobs:
         shell: pwsh
         run: |
           cargo run --release -p devjanitor-core --example scancheck -- C: --compare --summary $env:GITHUB_STEP_SUMMARY
+      # ENV detection on the runner's own tools (Node, Python, Java, .NET, Go, VS, Rust, Android SDK): each found
+      # with a version and an existing folder, one default each. Checks: crates/core/examples/envcheck.rs.
+      - name: ENV check (runner tools)
+        shell: pwsh
+        run: |
+          cargo run --release -p devjanitor-core --example envcheck -- --summary $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         if: always() && steps.fixture.outcome == 'success'
         with:

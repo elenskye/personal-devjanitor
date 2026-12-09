@@ -8,6 +8,7 @@ use devjanitor_core::clean::inuse::Snapshot;
 use devjanitor_core::clean::lists::{self, ListResult, SystemItem};
 use devjanitor_core::clean::run::{self, CleanProgress, DoneItem, SkipReason, SkippedItem};
 use devjanitor_core::clean::{self, rules, CleanItem, Env, Found, Scope};
+use devjanitor_core::env::{self, EnvReport};
 use devjanitor_core::protect::Protect;
 use devjanitor_core::rusqlite::Connection;
 use devjanitor_core::scan::engine::{self, Phase, ScanRequest, ScanSummary, Tick};
@@ -1034,6 +1035,37 @@ async fn items_recycle(
     blocking(move || Ok(recycle_items(&scan, &paths, items, owner))).await
 }
 
+// ---- env ----
+
+/// ENV: installed tools and unrecognised big folders, sized from every drive's latest scan (loaded from
+/// scan.db when needed).
+#[tauri::command]
+async fn env_report(state: State<'_, AppState>) -> CmdResult<EnvReport> {
+    let (paths, scan) = (state.paths()?, state.scan.clone());
+    blocking(move || env_now(&scan, &paths)).await
+}
+
+fn env_now(scan: &ScanState, paths: &Paths) -> CmdResult<EnvReport> {
+    let ctx = scan.ctx();
+    let mut ids: Vec<String> = engine::list(paths)?.into_iter().map(|s| s.drive_id).collect();
+    ids.extend(lock(&scan.drives).keys().cloned());
+    ids.sort();
+    ids.dedup();
+    let mut shared = Vec::new();
+    for id in &ids {
+        if let Some(d) = scan.get(paths, id)? {
+            shared.push(d);
+        }
+    }
+    let guards: Vec<RwLockReadGuard<DriveScan>> = shared.iter().map(|d| read(d)).collect();
+    let drives: Vec<env::DriveTree> = guards
+        .iter()
+        .map(|s| env::DriveTree { drive_id: &s.meta.drive, letter: s.letter, tree: &s.tree, labels: &s.labels })
+        .collect();
+    let sys = env::Sys::for_mode(ctx.mode, paths);
+    Ok(env::report(&sys, &drives, &ctx.env, &ctx.settings))
+}
+
 /// The Windows folder picker; the folder as the app names it (sandbox: a fake drive's folder → `C:\…`).
 #[tauri::command]
 async fn pick_folder(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Option<String>> {
@@ -1073,6 +1105,7 @@ pub fn run() {
             dupes_cancel,
             dupes_result,
             items_recycle,
+            env_report,
             pick_folder
         ])
         .build(tauri::generate_context!())
@@ -1125,6 +1158,26 @@ mod tests {
         };
         let out = engine::scan_drive(&req, &mut None, &AtomicBool::new(false), &mut |_| {}).unwrap();
         Arc::new(RwLock::new(DriveScan::new(paths, out.meta, out.tree, &CleanCtx::default()).unwrap()))
+    }
+
+    #[test]
+    fn env_report_uses_every_stored_scan() {
+        let (_tmp, paths) = sandbox_paths("env");
+        let state = ScanState::default();
+        let r = env_now(&state, &paths).unwrap();
+        assert_eq!(r.unscanned, vec!["C:".to_string()], "nothing scanned: no sizes");
+        let d = scan(&paths, "C:");
+        lock(&state.drives).insert("C:".into(), d.clone());
+        state.save(&paths, &d);
+
+        // a fresh state loads C: from scan.db
+        let fresh = ScanState::default();
+        let r = env_now(&fresh, &paths).unwrap();
+        assert!(r.unscanned.is_empty());
+        let node = r.groups[0].tools.iter().find(|t| t.id == "node").unwrap();
+        assert!(node.versions.iter().all(|v| v.bytes.is_some_and(|b| b > 0)));
+        assert_eq!(r.unknown.len(), 1);
+        assert!(lock(&fresh.drives).contains_key("C:"));
     }
 
     #[test]

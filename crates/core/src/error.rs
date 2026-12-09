@@ -38,6 +38,10 @@ pub enum Error {
     NotScanned(String),
     /// Not available here (e.g. real-mode actions off Windows).
     Unsupported(String),
+    /// `agent_ask` (or a real-mode turn) without a DeepSeek Key.
+    NoKey,
+    /// `agent_ask` while a turn runs, or a card action while that card runs.
+    Busy(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -64,6 +68,8 @@ impl Error {
             Error::Gone(_) => "gone",
             Error::NotScanned(_) => "notScanned",
             Error::Unsupported(_) => "unsupported",
+            Error::NoKey => "noKey",
+            Error::Busy(_) => "busy",
         }
     }
 }
@@ -87,6 +93,8 @@ impl fmt::Display for Error {
             Error::Gone(what) => write!(f, "no longer on disk: {what}"),
             Error::NotScanned(what) => write!(f, "not scanned: {what}"),
             Error::Unsupported(what) => write!(f, "not supported here: {what}"),
+            Error::NoKey => f.write_str("no DeepSeek key"),
+            Error::Busy(what) => write!(f, "busy: {what}"),
         }
     }
 }

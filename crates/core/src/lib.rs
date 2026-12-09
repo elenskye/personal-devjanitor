@@ -2,6 +2,7 @@
 //! Platform-neutral code builds and tests on any OS; Win32 parts are `#[cfg(windows)]` with fallbacks.
 
 pub mod actions;
+pub mod agent;
 pub mod clean;
 pub mod db;
 pub mod drives;

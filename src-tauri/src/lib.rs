@@ -3,11 +3,15 @@
 //! per-drive scan state and moves heavy work off the async workers.
 
 use devjanitor_core::actions::{self, Place};
+use devjanitor_core::agent::run::Options as AgentOptions;
+use devjanitor_core::agent::{
+    self, Agent, AgentCard, AgentContext, AgentRule, AgentSkill, AgentState, AgentTurn, CardAction,
+};
 use devjanitor_core::clean::dupes::{self, DupeProgress, DupeResult};
 use devjanitor_core::clean::inuse::Snapshot;
 use devjanitor_core::clean::lists::{self, ListResult, SystemItem};
 use devjanitor_core::clean::run::{self, CleanProgress, DoneItem, SkipReason, SkippedItem};
-use devjanitor_core::clean::{self, rules, CleanItem, Env, Found, Scope};
+use devjanitor_core::clean::{self, rules, AgentClean, CleanItem, Env, Found, Scope};
 use devjanitor_core::env::{self, EnvReport};
 use devjanitor_core::protect::Protect;
 use devjanitor_core::rusqlite::Connection;
@@ -23,7 +27,7 @@ use devjanitor_core::{db, drives, sandbox, settings, Error, Mode, Paths};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -78,9 +82,17 @@ struct AppState {
     /// A startup failure (no data dir, db from a newer version…) is kept and returned by the commands
     /// that need the db, so the window still opens and can say what is wrong instead of vanishing.
     db: Result<Mutex<Connection>, CmdError>,
+    /// The Agent (its own connection to app.db); a startup failure is kept like `db`'s.
+    agent: Result<Agent, CmdError>,
+    /// The app, once it runs (`setup`): Agent events and the owner window.
+    handle: Arc<OnceLock<AppHandle>>,
 }
 
 impl AppState {
+    fn agent(&self) -> CmdResult<Agent> {
+        self.agent.clone()
+    }
+
     fn with_db<T>(&self, f: impl FnOnce(&Connection) -> devjanitor_core::Result<T>) -> CmdResult<T> {
         let lock = self.db.as_ref().map_err(Clone::clone)?;
         let conn =
@@ -98,7 +110,16 @@ fn startup() -> AppState {
     let paths = match Paths::resolve(mode) {
         Ok(p) => p,
         Err(e) => {
-            return AppState { mode, data_dir: String::new(), paths: None, scan: Arc::default(), db: Err(e.into()) }
+            let err: CmdError = e.into();
+            return AppState {
+                mode,
+                data_dir: String::new(),
+                paths: None,
+                scan: Arc::default(),
+                db: Err(err.clone()),
+                agent: Err(err),
+                handle: Arc::default(),
+            };
         }
     };
     let data_dir = paths.data_dir().display().to_string();
@@ -113,7 +134,18 @@ fn startup() -> AppState {
             eprintln!("devjanitor: sandbox drives not built: {e}");
         }
     }
-    AppState { mode, data_dir, paths: Some(paths), scan, db }
+    let handle: Arc<OnceLock<AppHandle>> = Arc::default();
+    let agent = match &db {
+        Err(e) => Err(e.clone()),
+        Ok(_) => {
+            let world = Arc::new(ShellWorld { mode, paths: paths.clone(), scan: scan.clone(), handle: handle.clone() });
+            let sink = Arc::new(ShellSink(handle.clone()));
+            db::open(&paths.db_file())
+                .and_then(|conn| Agent::new(world, sink, conn, agent::key::system_store(), AgentOptions::app(mode)))
+                .map_err(CmdError::from)
+        }
+    };
+    AppState { mode, data_dir, paths: Some(paths), scan, db, agent, handle }
 }
 
 /// The main window's HWND: owner of Windows' own prompts (UAC for the helper, the Recycle Bin's).
@@ -262,15 +294,17 @@ struct CleanCtx {
     mode: Mode,
     settings: Settings,
     env: Env,
+    /// The Agent's rules (group 'agent').
+    agent: Vec<AgentClean>,
 }
 
 impl CleanCtx {
     fn new(mode: Mode, settings: Settings) -> CleanCtx {
-        CleanCtx { mode, settings, env: Env::for_mode(mode) }
+        CleanCtx { mode, settings, env: Env::for_mode(mode), agent: Vec::new() }
     }
 
     fn scope(&self, letter: char) -> Scope<'_> {
-        Scope { letter, env: &self.env, settings: &self.settings }
+        Scope { letter, env: &self.env, settings: &self.settings, agent: &self.agent }
     }
 }
 
@@ -364,6 +398,27 @@ impl ScanState {
             c.env.now_ms = engine::now_ms();
         }
         c
+    }
+
+    /// The Agent's rules changed: one-click cleaning and the marks follow.
+    fn set_agent_rules(&self, rules: Vec<AgentClean>) {
+        write(&self.ctx).agent = rules;
+        lock(&self.found).clear();
+        let ctx = self.ctx();
+        let loaded: Vec<Shared> = lock(&self.drives).values().cloned().collect();
+        for d in loaded {
+            write(&d).mark(&ctx);
+        }
+    }
+
+    /// Drives with a scan: in memory or in scan.db.
+    fn scanned(&self, paths: &Paths) -> Vec<String> {
+        let mut ids: Vec<String> =
+            engine::list(paths).map(|l| l.into_iter().map(|s| s.drive_id).collect()).unwrap_or_default();
+        ids.extend(lock(&self.drives).keys().cloned());
+        ids.sort();
+        ids.dedup();
+        ids
     }
 
     /// New settings; re-marks the loaded drives when what the marks depend on changed.
@@ -702,8 +757,9 @@ async fn with_clean<T: Send + 'static>(
 }
 
 #[tauri::command]
-fn clean_rules() -> Vec<rules::CleanRule> {
-    rules::list()
+fn clean_rules(state: State<'_, AppState>) -> Vec<rules::CleanRule> {
+    let agent: Vec<&'static rules::Rule> = read(&state.scan.ctx).agent.iter().map(|a| a.rule).collect();
+    rules::list_with(&agent)
 }
 
 /// The drive's one-click items, in-use checked now.
@@ -1047,10 +1103,8 @@ async fn env_report(state: State<'_, AppState>) -> CmdResult<EnvReport> {
 
 fn env_now(scan: &ScanState, paths: &Paths) -> CmdResult<EnvReport> {
     let ctx = scan.ctx();
-    let mut ids: Vec<String> = engine::list(paths)?.into_iter().map(|s| s.drive_id).collect();
-    ids.extend(lock(&scan.drives).keys().cloned());
-    ids.sort();
-    ids.dedup();
+    engine::list(paths)?;
+    let ids = scan.scanned(paths);
     let mut shared = Vec::new();
     for id in &ids {
         if let Some(d) = scan.get(paths, id)? {
@@ -1074,9 +1128,187 @@ async fn pick_folder(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Op
     blocking(move || Ok(actions::pick_folder(owner)?.map(|p| actions::logical_folder(&paths, &p)))).await
 }
 
+// ---- agent ----
+
+/// What the Agent reads and changes: the scan state above.
+struct ShellWorld {
+    mode: Mode,
+    paths: Paths,
+    scan: Arc<ScanState>,
+    handle: Arc<OnceLock<AppHandle>>,
+}
+
+impl agent::World for ShellWorld {
+    fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    fn paths(&self) -> &Paths {
+        &self.paths
+    }
+
+    fn settings(&self) -> Settings {
+        read(&self.scan.ctx).settings.clone()
+    }
+
+    fn clean_env(&self) -> Env {
+        self.scan.ctx().env
+    }
+
+    fn drives(&self) -> Vec<drives::Drive> {
+        match self.mode {
+            Mode::Sandbox => sandbox_drives(&self.paths),
+            Mode::Real => drives::list(self.mode),
+        }
+    }
+
+    fn scanned(&self) -> Vec<String> {
+        self.scan.scanned(&self.paths)
+    }
+
+    fn view(&self, drive_id: &str, f: &mut dyn FnMut(&agent::ScanView)) -> bool {
+        let Ok(Some(d)) = self.scan.get(&self.paths, drive_id) else { return false };
+        let s = read(&d);
+        f(&agent::ScanView {
+            drive_id: &s.meta.drive,
+            letter: s.letter,
+            tree: &s.tree,
+            labels: &s.labels,
+            protect: &s.protect,
+        });
+        true
+    }
+
+    fn prune(&self, drive_id: &str, rel: &str) -> u64 {
+        let Ok(Some(d)) = self.scan.get(&self.paths, drive_id) else { return 0 };
+        let id = {
+            let s = read(&d);
+            s.tree.find(rel).filter(|&n| n != 0 && s.tree.is_live(n))
+        };
+        id.map_or(0, |id| self.scan.drop_node(&self.paths, &d, id).0)
+    }
+
+    fn env_report(&self) -> Option<EnvReport> {
+        env_now(&self.scan, &self.paths).ok()
+    }
+
+    fn owner_window(&self) -> Option<isize> {
+        self.handle.get().and_then(owner_window)
+    }
+
+    fn rules_changed(&self, rules: &[AgentClean]) {
+        self.scan.set_agent_rules(rules.to_vec());
+    }
+}
+
+/// `agent://turn` and `agent://card`.
+struct ShellSink(Arc<OnceLock<AppHandle>>);
+
+impl agent::Sink for ShellSink {
+    fn turn(&self, turn: &AgentTurn) {
+        if let Some(app) = self.0.get() {
+            let _ = app.emit("agent://turn", turn);
+        }
+    }
+
+    fn card(&self, card: &AgentCard) {
+        if let Some(app) = self.0.get() {
+            let _ = app.emit("agent://card", card);
+        }
+    }
+}
+
+#[tauri::command]
+async fn agent_state(state: State<'_, AppState>) -> CmdResult<AgentState> {
+    let a = state.agent()?;
+    blocking(move || Ok(a.state())).await
+}
+
+/// Errors: noKey (DeepSeek without a Key), busy (a turn runs); then `agent://turn`.
+#[tauri::command]
+async fn agent_ask(state: State<'_, AppState>, text: String, context: Option<AgentContext>) -> CmdResult<AgentTurn> {
+    let a = state.agent()?;
+    blocking(move || Ok(a.ask(&text, context)?)).await
+}
+
+#[tauri::command]
+async fn agent_stop(state: State<'_, AppState>) -> CmdResult<()> {
+    let a = state.agent()?;
+    blocking(move || {
+        a.stop();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn agent_retry(state: State<'_, AppState>, turn_id: String) -> CmdResult<AgentTurn> {
+    let a = state.agent()?;
+    blocking(move || Ok(a.retry(&turn_id)?)).await
+}
+
+#[tauri::command]
+async fn agent_new(state: State<'_, AppState>) -> CmdResult<AgentState> {
+    let a = state.agent()?;
+    blocking(move || Ok(a.fresh()?)).await
+}
+
+#[tauri::command]
+async fn agent_card(state: State<'_, AppState>, card_id: String, action: CardAction) -> CmdResult<AgentCard> {
+    let a = state.agent()?;
+    blocking(move || Ok(a.card(&card_id, action)?)).await
+}
+
+/// The Key goes to Windows Credential Manager only (never app.db, logs, events or errors).
+#[tauri::command]
+async fn agent_key_set(state: State<'_, AppState>, key: String) -> CmdResult<()> {
+    let a = state.agent()?;
+    blocking(move || Ok(a.key_set_text(&key)?)).await
+}
+
+#[tauri::command]
+async fn agent_key_clear(state: State<'_, AppState>) -> CmdResult<()> {
+    let a = state.agent()?;
+    blocking(move || Ok(a.key_clear()?)).await
+}
+
+#[tauri::command]
+async fn agent_skill_get(state: State<'_, AppState>) -> CmdResult<AgentSkill> {
+    let a = state.agent()?;
+    blocking(move || Ok(a.skill_get()?)).await
+}
+
+#[tauri::command]
+async fn agent_skill_set(state: State<'_, AppState>, text: Option<String>) -> CmdResult<AgentSkill> {
+    let a = state.agent()?;
+    blocking(move || Ok(a.skill_set(text.as_deref())?)).await
+}
+
+#[tauri::command]
+async fn agent_rules(state: State<'_, AppState>) -> CmdResult<Vec<AgentRule>> {
+    Ok(state.agent()?.rules())
+}
+
+#[tauri::command]
+async fn agent_rule_remove(state: State<'_, AppState>, id: String) -> CmdResult<Vec<AgentRule>> {
+    let a = state.agent()?;
+    blocking(move || Ok(a.rule_remove(&id)?)).await
+}
+
+/// The Recycle Bin in Explorer (sandbox: its own folder).
+#[tauri::command]
+async fn open_bin(state: State<'_, AppState>) -> CmdResult<()> {
+    let paths = state.paths()?;
+    blocking(move || Ok(actions::open_bin(&paths)?)).await
+}
+
 pub fn run() {
     tauri::Builder::default()
         .manage(startup())
+        .setup(|app| {
+            let _ = app.state::<AppState>().handle.set(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             app_info,
             settings_get,
@@ -1106,7 +1338,20 @@ pub fn run() {
             dupes_result,
             items_recycle,
             env_report,
-            pick_folder
+            pick_folder,
+            agent_state,
+            agent_ask,
+            agent_stop,
+            agent_retry,
+            agent_new,
+            agent_card,
+            agent_key_set,
+            agent_key_clear,
+            agent_skill_get,
+            agent_skill_set,
+            agent_rules,
+            agent_rule_remove,
+            open_bin
         ])
         .build(tauri::generate_context!())
         .expect("error while building DevJanitor")
@@ -1118,6 +1363,9 @@ pub fn run() {
                 // helper then exits by itself when our end of the pipe closes with this process.
                 scan.cancel.store(true, Ordering::SeqCst);
                 scan.dupes.cancel.store(true, Ordering::SeqCst);
+                if let Ok(a) = &state.agent {
+                    a.stop();
+                }
                 if let Ok(mut helper) = scan.helper.try_lock() {
                     helper.take();
                 };

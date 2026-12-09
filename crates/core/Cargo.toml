@@ -9,6 +9,7 @@ publish.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+reqwest.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # Same major as Tauri's own (tao/tauri use 0.62), so it is compiled once.
@@ -17,6 +18,8 @@ windows = { version = "0.62", features = [
     "Wdk_System_Threading",
     "Win32_Foundation",
     "Win32_Security",
+    # CredReadW / CredWriteW (the DeepSeek Key, `agent::key`).
+    "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
     # IFileOperation (the Recycle Bin), CoCreateInstance.
     "Win32_System_Com",
@@ -24,6 +27,8 @@ windows = { version = "0.62", features = [
     # CreateToolhelp32Snapshot (the process list, `clean::inuse`).
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
+    # Job objects (`agent::proc`: stopping a command stops its whole tree).
+    "Win32_System_JobObjects",
     "Win32_System_Ioctl",
     "Win32_System_Pipes",
     # SHELLEXECUTEINFOW (ShellExecuteExW, the UAC launch of the scan helper) is gated on it.

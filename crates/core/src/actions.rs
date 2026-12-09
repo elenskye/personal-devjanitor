@@ -197,6 +197,34 @@ pub fn open_storage_settings() -> Result<()> {
     }
 }
 
+/// The Recycle Bin in Explorer (a TRASH card's BIN); sandbox: its own recycle folder.
+pub fn open_bin(paths: &Paths) -> Result<()> {
+    match paths.mode() {
+        Mode::Real => {
+            #[cfg(windows)]
+            {
+                win::open_uri("shell:RecycleBinFolder")
+            }
+            #[cfg(not(windows))]
+            {
+                Err(Error::Unsupported("the Recycle Bin is Windows only".into()))
+            }
+        }
+        Mode::Sandbox => {
+            let bin = paths.sandbox_recycle_dir().ok_or(Error::NoDataDir)?;
+            std::fs::create_dir_all(&bin).map_err(|e| Error::io(&bin, e))?;
+            #[cfg(windows)]
+            {
+                win::open_uri(&bin.display().to_string())
+            }
+            #[cfg(not(windows))]
+            {
+                Err(Error::Unsupported(format!("opening {} needs Windows Explorer", bin.display())))
+            }
+        }
+    }
+}
+
 /// The Windows folder picker (owner = the app window); `None` when cancelled, and off Windows.
 pub fn pick_folder(owner: Option<isize>) -> Result<Option<PathBuf>> {
     #[cfg(windows)]

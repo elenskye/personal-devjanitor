@@ -12,7 +12,7 @@ describe('mock clean: one-click items', () => {
   it('lists the design groups on C: with defaults, in use and admin', async () => {
     const b = fresh();
     const items = await b.clean.items('C:');
-    expect(items.map((i) => i.group)).toEqual([...Array(6).fill('proj'), ...Array(6).fill('dl'), ...Array(3).fill('app'), ...Array(4).fill('sys')]);
+    expect(items.map((i) => i.group)).toEqual([...Array(6).fill('proj'), ...Array(8).fill('dl'), ...Array(3).fill('app'), ...Array(4).fill('sys')]);
     const by = (n: string, item: string | null = null) => items.find((i) => i.name === n && i.item === item)!;
     expect(formatSize(by('notes-sync', 'target').bytes)).toBe('19.8 GB');
     expect(by('notes-sync', 'target').defaultOn).toBe(true);

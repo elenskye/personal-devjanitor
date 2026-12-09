@@ -48,6 +48,8 @@ const SPECS: readonly Spec[] = [
   { rule: 'cargo', path: `${ME}\\.cargo\\registry` },
   { rule: 'nuget', path: `${ME}\\.nuget` },
   { rule: 'pip', path: `${LOC}\\pip\\cache` },
+  { rule: 'go', path: `${ME}\\go\\pkg\\mod` },
+  { rule: 'bun', path: `${ME}\\.bun\\install\\cache` },
   { rule: 'chrome', path: `${LOC}\\Google\\Chrome\\User Data`, use: 'chrome.exe' },
   { rule: 'jetbrains', path: `${LOC}\\JetBrains` },
   { rule: 'edge', path: `${LOC}\\Microsoft\\Edge` },

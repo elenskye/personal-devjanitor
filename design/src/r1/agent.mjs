@@ -1,4 +1,4 @@
-// R1 · Agent：整页对话。问「C 盘还能腾出多少」→ 只读的几步 → 带数字的回答 → 一张等你点的移到回收站卡片。
+// R1 · Agent：整页对话。问「C 盘还能腾出多少」→ 只读的几步 → 带数字的回答（直接腾出的和进回收站的分开报）→ 一张等你点的移到回收站卡片。
 // The conversation is the stage; the strip prompt stays the one input. Right: the map pointing at what the cards touch,
 // and every card of this conversation. Card markup comes from agent-cards.mjs (same parts as the specimen sheet).
 import { board, esc } from '../lib/board.mjs';
@@ -31,6 +31,8 @@ export const AGENT_CSS = SHELL_CSS + CARD_CSS + `
 .r1a-big{display:flex;align-items:baseline;gap:var(--space-5);margin:0 0 var(--space-5)}
 .r1a-big b{font:900 26px/26px var(--font-dots);letter-spacing:.04em;color:var(--color-text)}
 .r1a-big span{color:var(--color-text-2)}
+.r1a-bin{display:flex;align-items:center;gap:var(--space-3);margin:0 0 var(--space-6);font-size:12px;line-height:18px;color:var(--color-text-3)}
+.r1a-bin b{font:900 13px/13px var(--font-dots);letter-spacing:.04em;color:var(--color-text-2)}
 .r1a-parts{display:grid;grid-template-columns:minmax(0,1fr) 96px 168px;align-items:center;margin:0}
 .r1a-parts>*{min-height:32px;display:flex;align-items:center;border-top:1px dotted var(--color-line-strong)}
 .r1a-parts .dj-name{gap:var(--space-4);color:var(--color-text)}
@@ -78,7 +80,7 @@ export const question = (q, at) => `<p class="r1a-me"><span class="pk-prompt">�
 
 const step = (name, time, desc) => `<li class="pk-step pk-step--ok"><span class="pk-step-node"><i class="pk-i pk-i--check pk-i--12"></i></span><div><p class="pk-step-head"><b class="pk-step-name">${name}</b><span class="pk-step-time">${time}</span></p><p class="pk-step-desc">${desc}</p></div></li>`;
 
-const total = auto + ISO.size + OLD.size + DOCKER;
+const direct = auto + DOCKER, bin = ISO.size + OLD.size; // the two are reported apart (owner's decision): bin space is freed only when the Recycle Bin is emptied
 const turn = `<section class="pk-mod r1a-turn" aria-label="Agent 的回答">
 <p class="pk-mod-head"><span class="pk-mod-label">AGENT</span><span class="pk-who"><i class="pk-dot pk-dot--api"></i>DEEPSEEK</span><span class="pk-mod-note dj-code">4 步 · 0:09</span></p>
 <ol class="r1a-steps">
@@ -87,10 +89,11 @@ ${step('看了 <code>Downloads</code>', '0:02', `安装包和压缩包 ${size(pa
 ${step('看了 <code>Projects\\old-experiments</code>', '0:02', `${months(OLD.modified)} 个月没动，里面没有 .git`)}
 ${step('跑了 <code>docker system df</code>', '0:04', `镜像和构建缓存里约 ${size(DOCKER)} 能回收`)}
 </ol>
-<p class="r1a-big"><span class="dj-name">约</span><b>${size(total)}</b><span class="dj-name">能腾出</span></p>
+<p class="r1a-big"><span class="dj-name">约</span><b>${size(direct)}</b><span class="dj-name">能直接腾出</span></p>
+<p class="r1a-bin"><i class="pk-i pk-i--trash pk-i--12"></i>另有 <b>${size(bin)}</b> 移进回收站，清空后才腾出<span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--out pk-i--12"></i>BIN</button></p>
 <div class="r1a-parts">
 <span class="dj-name">${sw('background:var(--dj-clean-auto)')}缓存和构建产物</span><b>${size(auto)}</b><span><a class="pk-btn pk-btn--ghost pk-btn--sm" href="#clean"><i class="pk-i pk-i--out"></i>CLEAN</a></span>
-<span class="dj-name">${sw('background:var(--dj-clean-ask)', 'r1a-pendsw')}两样像是用不上了</span><b>${size(ISO.size + OLD.size)}</b><span class="r1a-note"><i class="pk-i pk-i--triD"></i>下面的卡片</span>
+<span class="dj-name">${sw('background:var(--dj-clean-ask)', 'r1a-pendsw')}两样像是用不上了</span><b>${size(bin)}</b><span class="r1a-note"><i class="pk-i pk-i--triD"></i>下面的卡片 · 回收站</span>
 <span class="dj-name">${sw('background:var(--dj-clean-ask)')}Docker 的虚拟磁盘里</span><b>${size(DOCKER)}</b><span class="r1a-note">要跑命令，说一声</span>
 </div>
 </section>`;

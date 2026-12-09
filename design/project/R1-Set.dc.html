@@ -184,7 +184,17 @@ body{margin:0}
 <span class="dj-win"><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="最小化"><svg width="12" height="12" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M1 6h6v1H1z"></path></svg></button><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="最大化"><svg width="12" height="12" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M1 1h6v1H1zM1 2h1v5H1zM6 2h1v5H6zM2 6h4v1H2z"></path></svg></button><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square dj-win-close" aria-label="关闭"><svg width="12" height="12" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M1 1h1v1H1zM6 1h1v1H6zM2 2h1v1H2zM5 2h1v1H5zM3 3h2v2H3zM2 5h1v1H2zM5 5h1v1H5zM1 6h1v1H1zM6 6h1v1H6z"></path></svg></button></span>
 </header>
 <div class="dj-stage">
-<div class="r1t-col"><section class="pk-mod" aria-label="外观">
+<div class="r1t-col"><section class="pk-mod" aria-label="Agent">
+<p class="pk-mod-head"><span class="pk-mod-label">AGENT</span><span class="pk-who"><i class="pk-dot pk-dot--api"></i>DEEPSEEK</span></p>
+<div class="r1t-row"><span class="dj-name">Key</span><div class="r1t-ctl"><div class="r1t-key"><label class="pk-field"><span class="pk-prompt">›</span><span class="pk-field-value">sk-••••••••••••••••</span><span class="dj-sp"></span><span class="r1t-ok t-small"><i class="pk-i pk-i--check pk-i--12"></i>已存</span></label></div>
+<div class="r1t-line">
+<button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--pen pk-i--12"></i>REPLACE</button>
+<button type="button" class="pk-btn pk-btn--danger pk-btn--sm"><i class="pk-i pk-i--trash pk-i--12"></i>CLEAR</button><span class="dj-sp"></span></div>
+<p class="r1t-hint t-small"><i class="pk-i pk-i--lock pk-i--12"></i>存在 Windows 凭据管理器，App 不显示它</p></div></div>
+<div class="r1t-row"><span class="dj-name">模型</span><div class="r1t-ctl"><div class="r1t-line"><div class="pk-seg pk-seg--sm" role="group" aria-label="模型"><button type="button" class="is-on">FLASH</button><button type="button">V4-PRO</button></div><span class="dj-code r1t-model">deepseek-flash</span></div>
+<p class="r1t-hint t-small">都开思考；PRO 更慢、更贵</p></div></div>
+<div class="r1t-row"><span class="dj-name">SKILL</span><div class="r1t-ctl"><div class="r1t-line"><span class="dj-code">怎么帮我清</span><em class="pk-tag">DEFAULT</em><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--sm"><i class="pk-i pk-i--pen pk-i--12"></i>EDIT</button></div></div></div>
+</section><section class="pk-mod" aria-label="外观">
 <p class="pk-mod-head"><span class="pk-mod-label">LOOK</span></p>
 <div class="r1t-opts" role="radiogroup" aria-label="深色、浅色">
 <button type="button" class="pk-opt" role="radio" aria-checked="true"><span class="pk-radio"></span><span><b class="pk-opt-name">跟随系统 <em class="pk-tag pk-tag--rec">DEFAULT</em></b></span><span class="pk-opt-key"></span></button>
@@ -206,6 +216,8 @@ body{margin:0}
 <p class="r1t-hint t-small">超过这么久的项目，依赖和构建产物默认勾上</p></div></div>
 <div class="r1t-row"><span class="dj-name">大文件</span><div class="r1t-ctl"><div class="r1t-days"><span class="dj-name">≥</span><label class="pk-field r1t-wide"><span class="pk-prompt">›</span><span class="pk-field-value">500</span></label><span class="dj-name">MB</span></div>
 <div class="r1t-days"><label class="pk-field"><span class="pk-prompt">›</span><span class="pk-field-value">90</span></label><span class="dj-name">天没改过的标出来</span></div></div></div>
+<div class="r1t-row"><span class="dj-name">Agent 加的</span><div class="r1t-ctl"><div class="r1t-list"><div class="r1t-item"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1t-two"><span class="dj-name">Turborepo 缓存</span><span class="dj-code"><em>C:\Users\me\Projects\</em>*\.turbo</span></span><span class="dj-code r1t-date">12-03</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="移除 Turborepo 缓存"><i class="pk-i pk-i--x pk-i--12"></i></button></div><div class="r1t-item"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1t-two"><span class="dj-name">测试缓存</span><span class="dj-code"><em>C:\Users\me\Projects\</em>*\.pytest_cache</span></span><span class="dj-code r1t-date">12-05</span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="移除 测试缓存"><i class="pk-i pk-i--x pk-i--12"></i></button></div></div>
+<p class="r1t-hint t-small">在一键清理里归「Agent 加的」</p></div></div>
 </section></div>
 <div class="r1t-col"><section class="pk-mod" aria-label="隐私文件夹">
 <p class="pk-mod-head"><span class="pk-mod-label">PRIVACY</span><span class="pk-mod-note">3 个文件夹</span></p>

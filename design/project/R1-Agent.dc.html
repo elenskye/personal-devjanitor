@@ -202,6 +202,8 @@ body{margin:0}
 .r1a-big{display:flex;align-items:baseline;gap:var(--space-5);margin:0 0 var(--space-5)}
 .r1a-big b{font:900 26px/26px var(--font-dots);letter-spacing:.04em;color:var(--color-text)}
 .r1a-big span{color:var(--color-text-2)}
+.r1a-bin{display:flex;align-items:center;gap:var(--space-3);margin:0 0 var(--space-6);font-size:12px;line-height:18px;color:var(--color-text-3)}
+.r1a-bin b{font:900 13px/13px var(--font-dots);letter-spacing:.04em;color:var(--color-text-2)}
 .r1a-parts{display:grid;grid-template-columns:minmax(0,1fr) 96px 168px;align-items:center;margin:0}
 .r1a-parts>*{min-height:32px;display:flex;align-items:center;border-top:1px dotted var(--color-line-strong)}
 .r1a-parts .dj-name{gap:var(--space-4);color:var(--color-text)}
@@ -247,10 +249,11 @@ body{margin:0}
 <li class="pk-step pk-step--ok"><span class="pk-step-node"><i class="pk-i pk-i--check pk-i--12"></i></span><div><p class="pk-step-head"><b class="pk-step-name">看了 <code>Projects\old-experiments</code></b><span class="pk-step-time">0:02</span></p><p class="pk-step-desc">4 个月没动，里面没有 .git</p></div></li>
 <li class="pk-step pk-step--ok"><span class="pk-step-node"><i class="pk-i pk-i--check pk-i--12"></i></span><div><p class="pk-step-head"><b class="pk-step-name">跑了 <code>docker system df</code></b><span class="pk-step-time">0:04</span></p><p class="pk-step-desc">镜像和构建缓存里约 12.3 GB 能回收</p></div></li>
 </ol>
-<p class="r1a-big"><span class="dj-name">约</span><b>113 GB</b><span class="dj-name">能腾出</span></p>
+<p class="r1a-big"><span class="dj-name">约</span><b>102 GB</b><span class="dj-name">能直接腾出</span></p>
+<p class="r1a-bin"><i class="pk-i pk-i--trash pk-i--12"></i>另有 <b>10.6 GB</b> 移进回收站，清空后才腾出<span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--out pk-i--12"></i>BIN</button></p>
 <div class="r1a-parts">
 <span class="dj-name"><i class="dj-sw" style="background:var(--dj-clean-auto)" aria-hidden="true"></i>缓存和构建产物</span><b>89.8 GB</b><span><a class="pk-btn pk-btn--ghost pk-btn--sm" href="#clean"><i class="pk-i pk-i--out"></i>CLEAN</a></span>
-<span class="dj-name"><i class="dj-sw r1a-pendsw" style="background:var(--dj-clean-ask)" aria-hidden="true"></i>两样像是用不上了</span><b>10.6 GB</b><span class="r1a-note"><i class="pk-i pk-i--triD"></i>下面的卡片</span>
+<span class="dj-name"><i class="dj-sw r1a-pendsw" style="background:var(--dj-clean-ask)" aria-hidden="true"></i>两样像是用不上了</span><b>10.6 GB</b><span class="r1a-note"><i class="pk-i pk-i--triD"></i>下面的卡片 · 回收站</span>
 <span class="dj-name"><i class="dj-sw" style="background:var(--dj-clean-ask)" aria-hidden="true"></i>Docker 的虚拟磁盘里</span><b>12.3 GB</b><span class="r1a-note">要跑命令，说一声</span>
 </div>
 </section>

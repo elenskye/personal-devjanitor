@@ -1,4 +1,4 @@
-// R1 · 设置：一页放下全部设置，按意思分五块（CLEAN · PRIVACY · LOOK · ABOUT；AGENT 块 Phase 7 再加）。没有选中的东西，底栏左边空着。
+// R1 · 设置：一页放下全部设置，按意思分五块（AGENT · LOOK · CLEAN · PRIVACY · ABOUT）。没有选中的东西，底栏左边空着。
 import { board, esc } from '../lib/board.mjs';
 import { W, H, SHELL_CSS, topBar, strip } from '../lib/shell.mjs';
 
@@ -46,6 +46,18 @@ const row = (name, ctl) => `<div class="r1t-row"><span class="dj-name">${name}</
 const x = (what) => `<button type="button" class="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="移除 ${esc(what)}"><i class="pk-i pk-i--x pk-i--12"></i></button>`;
 const sw = (on, name) => `<button type="button" class="pk-switch" role="switch" aria-checked="${on}"><span class="pk-switch-track"><i></i></span>${name}</button>`;
 
+const agent = `<section class="pk-mod" aria-label="Agent">
+<p class="pk-mod-head"><span class="pk-mod-label">AGENT</span><span class="pk-who"><i class="pk-dot pk-dot--api"></i>DEEPSEEK</span></p>
+${row('Key', `<div class="r1t-key"><label class="pk-field"><span class="pk-prompt">›</span><span class="pk-field-value">sk-••••••••••••••••</span><span class="dj-sp"></span><span class="r1t-ok t-small"><i class="pk-i pk-i--check pk-i--12"></i>已存</span></label></div>
+<div class="r1t-line">
+<button type="button" class="pk-btn pk-btn--ghost pk-btn--sm"><i class="pk-i pk-i--pen pk-i--12"></i>REPLACE</button>
+<button type="button" class="pk-btn pk-btn--danger pk-btn--sm"><i class="pk-i pk-i--trash pk-i--12"></i>CLEAR</button><span class="dj-sp"></span></div>
+<p class="r1t-hint t-small"><i class="pk-i pk-i--lock pk-i--12"></i>存在 Windows 凭据管理器，App 不显示它</p>`)}
+${row('模型', `<div class="r1t-line"><div class="pk-seg pk-seg--sm" role="group" aria-label="模型"><button type="button" class="is-on">FLASH</button><button type="button">V4-PRO</button></div><span class="dj-code r1t-model">deepseek-flash</span></div>
+<p class="r1t-hint t-small">都开思考；PRO 更慢、更贵</p>`)}
+${row('SKILL', `<div class="r1t-line"><span class="dj-code">怎么帮我清</span><em class="pk-tag">DEFAULT</em><span class="dj-sp"></span><button type="button" class="pk-btn pk-btn--sm"><i class="pk-i pk-i--pen pk-i--12"></i>EDIT</button></div>`)}
+</section>`;
+
 const look = `<section class="pk-mod" aria-label="外观">
 <p class="pk-mod-head"><span class="pk-mod-label">LOOK</span></p>
 <div class="r1t-opts" role="radiogroup" aria-label="深色、浅色">
@@ -55,6 +67,10 @@ const look = `<section class="pk-mod" aria-label="外观">
 </div>
 </section>`;
 
+const RULES = [
+  ['Turborepo 缓存', 'C:\\Users\\me\\Projects\\', '*\\.turbo', '12-03'],
+  ['测试缓存', 'C:\\Users\\me\\Projects\\', '*\\.pytest_cache', '12-05'],
+];
 const CATS = [
   ['项目依赖和构建产物', 'node_modules · .venv · __pycache__ · target · dist · .next · …'],
   ['下载缓存', 'npm · pnpm · Yarn · Bun · pip · uv · Poetry · Gradle · cargo · NuGet · …'],
@@ -73,6 +89,8 @@ ${row('很久没动', `<div class="r1t-days"><label class="pk-field"><span class
 <p class="r1t-hint t-small">超过这么久的项目，依赖和构建产物默认勾上</p>`)}
 ${row('大文件', `<div class="r1t-days"><span class="dj-name">≥</span><label class="pk-field r1t-wide"><span class="pk-prompt">›</span><span class="pk-field-value">500</span></label><span class="dj-name">MB</span></div>
 <div class="r1t-days"><label class="pk-field"><span class="pk-prompt">›</span><span class="pk-field-value">90</span></label><span class="dj-name">天没改过的标出来</span></div>`)}
+${row('Agent 加的', `<div class="r1t-list">${RULES.map(([n, pre, p, d]) => `<div class="r1t-item"><i class="pk-i pk-i--folder pk-i--12"></i><span class="r1t-two"><span class="dj-name">${esc(n)}</span><span class="dj-code"><em>${esc(pre)}</em>${esc(p)}</span></span><span class="dj-code r1t-date">${d}</span>${x(n)}</div>`).join('')}</div>
+<p class="r1t-hint t-small">在一键清理里归「Agent 加的」</p>`)}
 </section>`;
 
 const PRIV = ['C:\\Users\\me\\Documents\\', '私人', 'C:\\Users\\me\\Pictures\\', '家里', 'D:\\', '报税'];
@@ -92,7 +110,7 @@ const about = `<section class="pk-mod" aria-label="关于和更新">
 
 const body = `${topBar({ tab: 'SET', pending: 1 })}
 <div class="dj-stage">
-<div class="r1t-col">${look}</div>
+<div class="r1t-col">${agent}${look}</div>
 <div class="r1t-col">${clean}</div>
 <div class="r1t-col">${privacy}${about}</div>
 </div>

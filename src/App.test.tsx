@@ -37,10 +37,12 @@ describe('App (mock)', () => {
     expect(screen.queryByRole('region', { name: '扫描' })).toBeNull();
   });
 
-  it('pages not built yet say which phase builds them', async () => {
+  it('AGENT opens on its own page: an empty conversation, the map and the cards list', async () => {
     render(<App />);
     act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '4', ctrlKey: true })); });
-    expect(screen.getByRole('region', { name: 'AGENT' }).textContent).toContain('Phase 7');
+    expect(await screen.findByRole('region', { name: 'Agent' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: '这个对话的卡片' })).toBeTruthy();
+    expect(screen.getByRole('tabpanel').textContent).not.toContain('Phase');
   });
 
   it('ENV opens on its own page (modules from the mock report)', async () => {

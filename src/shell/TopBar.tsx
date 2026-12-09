@@ -37,7 +37,7 @@ function DriveChip({ d, on, onPick }: { d: Drive; on: boolean; onPick: () => voi
 export const tabId = (p: Page) => `dj-tab-${p}`;
 export const STAGE_ID = 'dj-stage';
 
-function Tabs({ page, go }: { page: Page; go: (p: Page) => void }) {
+function Tabs({ page, go, pending }: { page: Page; go: (p: Page) => void; pending: number }) {
   const refs = useRef<Partial<Record<Page, HTMLButtonElement | null>>>({});
   const onKey = (e: KeyboardEvent) => {
     const i = PAGES.indexOf(page);
@@ -54,7 +54,7 @@ function Tabs({ page, go }: { page: Page; go: (p: Page) => void }) {
         <button key={p} ref={(el) => { refs.current[p] = el; }} type="button" role="tab" id={tabId(p)}
           aria-selected={p === page} aria-controls={STAGE_ID} tabIndex={p === page ? 0 : -1}
           className={p === page ? 'is-on' : undefined} onClick={() => go(p)}>
-          {p.toUpperCase()}
+          {p.toUpperCase()}{p === 'agent' && pending > 0 && <em aria-label={`${pending} 张等你`}> {pending}</em>}
         </button>
       ))}
     </div>
@@ -85,16 +85,18 @@ export interface TopBarProps {
   drives: Drive[];
   drive: string | null;
   pickDrive: (id: string) => void;
+  /** Cards the Agent waits on you for: the AGENT tab's badge. */
+  pending?: number;
   /** Receives the element pages portal their right-end content into. */
   rightRef: (el: HTMLElement | null) => void;
 }
 
-export function TopBar({ page, go, drives, drive, pickDrive, rightRef }: TopBarProps) {
+export function TopBar({ page, go, drives, drive, pickDrive, rightRef, pending = 0 }: TopBarProps) {
   return (
     <header className="dj-top" {...DRAG}>
       <span className="dj-brand" {...DRAG}><Mark /><b>DEVJANITOR</b></span>
       {drives.map((d) => <DriveChip key={d.id} d={d} on={d.id === drive} onPick={() => pickDrive(d.id)} />)}
-      <Tabs page={page} go={go} />
+      <Tabs page={page} go={go} pending={pending} />
       <span className="dj-sp" {...DRAG} />
       <span className="dj-slot" ref={rightRef} />
       <WinControls />

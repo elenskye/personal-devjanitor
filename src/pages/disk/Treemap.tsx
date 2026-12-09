@@ -14,6 +14,8 @@ export interface TreemapProps {
   theme: string;
   /** Colour by category (TYPE) or by what can be cleaned (CLEAN). */
   look?: Look;
+  /** Blocks to outline amber (AGENT: what its cards touch), once laid out. */
+  marks?: (L: MapLayout) => number[];
   onPick: (i: number) => void;
   onDrill: (i: number) => void;
   label: string;
@@ -45,7 +47,7 @@ function useFontsReady() {
   return ready;
 }
 
-export function Treemap({ model, sel, lit, theme, look = 'cat', onPick, onDrill, label }: TreemapProps) {
+export function Treemap({ model, sel, lit, theme, look = 'cat', marks, onPick, onDrill, label }: TreemapProps) {
   const box = useRef<HTMLDivElement>(null);
   const base = useRef<HTMLCanvasElement>(null);
   const over = useRef<HTMLCanvasElement>(null);
@@ -65,6 +67,8 @@ export function Treemap({ model, sel, lit, theme, look = 'cat', onPick, onDrill,
   const [palette, setPalette] = useState<Palette | null>(null);
   useLayoutEffect(() => { if (box.current && fonts) setPalette(readPalette(box.current)); }, [theme, fonts]);
   const selIndex = layout ? sel(layout) : -1;
+  const markIdx = layout && marks ? marks(layout) : undefined;
+  const markKey = markIdx?.join(',') ?? '';
 
   useLayoutEffect(() => {
     const c = base.current, ctx = c?.getContext('2d');
@@ -79,8 +83,8 @@ export function Treemap({ model, sel, lit, theme, look = 'cat', onPick, onDrill,
     const c = over.current, ctx = c?.getContext('2d');
     if (!c || !ctx || !layout || !palette) return;
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
-    drawOverlay(ctx, layout, palette, { dpr, w, h, sel: selIndex, hover });
-  }, [layout, palette, selIndex, hover, w, h, dpr]);
+    drawOverlay(ctx, layout, palette, { dpr, w, h, sel: selIndex, hover, marks: markIdx });
+  }, [layout, palette, selIndex, hover, w, h, dpr, markKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const at = (e: MouseEvent) => {
     if (!layout) return -1;

@@ -6,6 +6,7 @@ import { resetMockBackend } from '../../api/mock/backend';
 import { mockEnvReport } from '../../api/mock/env';
 import type { Api, EnvReport } from '../../api/types';
 import { SlotContext } from '../../shell/Slots';
+import { AgentStore } from '../agent/store';
 import { DiskStore } from '../disk/store';
 import { EnvPage } from './EnvPage';
 import { EnvStore } from './store';
@@ -27,8 +28,9 @@ async function setup(api: Api = mockApi) {
   await vi.waitFor(() => expect(disk.get().loaded).toBe(true));
   const env = new EnvStore(api);
   const go = vi.fn();
-  render(<Shell><EnvPage store={env} disk={disk} go={go} /></Shell>);
-  return { disk, env, go };
+  const agent = new AgentStore(api);
+  render(<Shell><EnvPage store={env} disk={disk} agent={agent} go={go} /></Shell>);
+  return { disk, env, go, agent };
 }
 const withReport = (report: () => Promise<EnvReport>): Api => ({ ...mockApi, env: { report } });
 
@@ -97,17 +99,21 @@ describe('EnvPage', () => {
     expect(write).toHaveBeenCalledWith('C:\\Users\\me\\AppData\\Roaming\\nvm\\v18.20.8');
   });
 
-  it('a data chip selects too, and the unknown row; ASK is disabled until the Agent exists', async () => {
-    await setup();
+  it('a data chip selects too, and the unknown row; ASK asks the Agent 「这是什么」 with that folder as context', async () => {
+    const { agent } = await setup();
+    expect(agent.get().context).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: /pnpm store/ }));
     expect(within(strip()).getByText('store')).toBeTruthy();
     const u = screen.getByTitle('C:\\Users\\me\\.wdm');
     fireEvent.click(u);
     expect(within(strip()).getByText('.wdm')).toBeTruthy();
     expect(within(strip()).getByText('712 MB')).toBeTruthy();
-    const ask = within(u).getByRole('button', { name: /ASK/ }) as HTMLButtonElement;
-    expect(ask.disabled).toBe(true);
-    expect(ask.title).toMatch(/Agent/);
+    // the selection is the prompt's context chip
+    expect(agent.get().context).toMatchObject({ label: '.WDM', path: 'C:\\Users\\me\\.wdm', driveId: 'C:' });
+    const spy = vi.spyOn(mockApi.agent, 'ask');
+    fireEvent.click(within(u).getByRole('button', { name: /ASK/ }));
+    await vi.waitFor(() => expect(agent.get().panel).toBe('open'));
+    expect(spy).toHaveBeenCalledWith('这是什么', expect.objectContaining({ label: '.WDM', path: 'C:\\Users\\me\\.wdm' }));
   });
 
   it('SHOW IN DISK picks the drive, selects the node in DISK and goes there', async () => {

@@ -45,3 +45,33 @@
 .dj-set-add{margin-top:8px}
 .dj-set-path{flex:1;padding-right:4px}
 .dj-set-path input{font:11px/18px var(--font-code)}
+/* AGENT block (Phase 7): Key, model, SKILL; the rules the Agent added */
+.dj-set-key .pk-field{flex:1;min-width:0}
+.dj-set-key input{font:11px/18px var(--font-code)}
+.dj-set-ok{display:flex;align-items:center;gap:6px;color:var(--color-ok);white-space:nowrap}
+.dj-set-masked{color:var(--color-text-3)}
+.dj-set-ico{color:var(--color-text-3)}
+.dj-set-two{display:flex;flex-direction:column;min-width:0}
+.dj-set-two .dj-name{color:var(--color-text)}
+.dj-set-two .dj-code{color:var(--color-text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dj-set-date{color:var(--color-text-3)}
+.dj-set-rule{grid-template-columns:16px minmax(0,1fr) auto 26px}
+/* SKILL editor (r1u-* in design/src/r1/set-skill.mjs -> dj-sk-*) */
+.dj-sk{position:absolute;inset:0;display:grid;grid-template-columns:minmax(0,1fr) 352px;gap:16px;padding:16px;align-items:start}
+.dj-sk-ed{display:flex;flex-direction:column;height:100%;min-height:0}
+.dj-sk-ed .pk-mod-head .dj-code{color:var(--color-text-2)}
+.dj-sk-text{flex:1;min-height:0;display:flex;margin:0 -4px;padding:10px 0;background:var(--color-panel-2);clip-path:var(--pk-clip2);overflow:hidden}
+.dj-sk-gutter{flex:none;width:44px;overflow:hidden}
+.dj-sk-ln{display:grid;grid-template-columns:4px minmax(0,1fr);height:22px;font:11px/22px var(--font-code);color:var(--color-text-3)}
+.dj-sk-ln i{font-style:normal;text-align:right;padding-right:14px}
+.dj-sk-ln.is-changed:before{content:"";display:block;height:22px;background:var(--color-ok)}
+.dj-sk-ta{flex:1;min-width:0;height:100%;resize:none;border:0;outline:none;padding:0;background:none;white-space:pre;overflow:auto;font:11px/22px var(--font-code);color:var(--color-text);caret-color:var(--color-cyan-block);scrollbar-width:thin;scrollbar-color:var(--color-line-strong) transparent}
+.dj-sk-foot{display:flex;align-items:center;gap:8px;margin-top:14px}
+.dj-sk-hint{color:var(--color-text-3)}
+.dj-sk-ed .dj-set-err{margin-top:8px}
+.dj-sk-fix .pk-mod-head{margin-bottom:8px}
+.dj-sk-fix ul{margin:0;padding:0;list-style:none}
+.dj-sk-fix li{display:flex;align-items:center;gap:8px;min-height:30px;border-top:1px dotted var(--color-line-strong);color:var(--color-text-2)}
+.dj-sk-fix li:first-child{border-top:0}
+.dj-sk-fix li .pk-i{color:var(--color-text-3)}
+.dj-sk-fixhint{margin:10px 0 0;color:var(--color-text-3)}

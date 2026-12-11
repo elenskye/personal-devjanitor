@@ -1391,7 +1391,19 @@ async fn open_bin(state: State<'_, AppState>) -> CmdResult<()> {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    #[cfg(debug_assertions)]
+    use tauri_plugin_single_instance as _;
+    let builder = tauri::Builder::default();
+    // Release only: a dev build (sandbox) may run beside the installed app. Registered first, as the plugin asks.
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    }));
+    builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(startup())
         .setup(|app| {

@@ -599,6 +599,79 @@ fn shader_and_app_browser_caches() {
     }
 }
 
+/// Squirrel apps: every `app-<version>` but the newest and the downloaded packages go (one item per app,
+/// checked by default, held while the app runs); electron-updater downloads are a download cache.
+#[test]
+fn squirrel_old_versions_and_updater_downloads() {
+    let t = TempDir::new("clean-squirrel");
+    let root = t.path().join("drive");
+    let w = |rel: &str, n: usize| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, vec![7u8; n]).unwrap();
+    };
+    let wand = "Users/me/AppData/Local/Wand";
+    w(&format!("{wand}/Update.exe"), 100);
+    w(&format!("{wand}/app-12.9.0/Wand.exe"), 3000);
+    w(&format!("{wand}/app-12.10.1/Wand.exe"), 4000); // newest: 10 > 9 as numbers
+    w(&format!("{wand}/app-12.48.1-beta/x"), 100); // not a version: left alone
+    w(&format!("{wand}/packages/Wand-12.10.1-full.nupkg"), 5000);
+    w(&format!("{wand}/packages/RELEASES"), 10);
+    w("Users/me/AppData/Local/OneApp/Update.exe", 100); // one version, no packages: nothing
+    w("Users/me/AppData/Local/OneApp/app-1.0.0/a.exe", 2000);
+    w("Users/me/AppData/Local/NoSquirrel/app-1.0.0/a.exe", 2000); // no Update.exe: not Squirrel
+    w("Users/me/AppData/Local/NoSquirrel/app-0.9.0/a.exe", 2000);
+    w("Users/me/AppData/Local/pikpak-updater/pending/PikPak-Setup.exe", 6000);
+    let place = Place::rooted('C', root.clone(), t.path().join("bin"));
+    let mut tree = walk_tree(&root);
+    let protect = Protect::base();
+    let mut labels = Labels::compute(&tree, &protect);
+    let env =
+        Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: crate::scan::engine::now_ms() };
+    let s = Settings::default();
+    let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
+    let found = mark(&tree, &mut labels, &scope);
+    let list = items(&tree, &scope, "C:", &found, &Snapshot::default());
+    let got: BTreeSet<(&str, &str, bool)> = list.iter().map(|i| (i.rule.as_str(), i.name.as_str(), i.default_on)).collect();
+    let want: BTreeSet<(&str, &str, bool)> =
+        [("squirrel-old", "Wand 旧版本", true), ("app-updater", "App 更新下载", true)].into_iter().collect();
+    assert_eq!(got, want);
+    let sq = list.iter().find(|i| i.rule == "squirrel-old").unwrap();
+    assert_eq!(sq.path, r"C:\Users\me\AppData\Local\Wand");
+
+    // held while the app runs
+    let wand_exe = root.join(r"Users\me\AppData\Local\Wand\app-12.10.1\Wand.exe");
+    let running = Snapshot { procs: vec![Proc::new("Wand.exe", &wand_exe.to_string_lossy(), "")] };
+    let f = found.iter().find(|f| f.rule.id == "squirrel-old").unwrap();
+    assert_eq!(
+        running.holder(f.rule, Some(&root.join(r"Users\me\AppData\Local\Wand").to_string_lossy())).as_deref(),
+        Some("Wand.exe")
+    );
+
+    let ids: Vec<String> = found.iter().map(Found::id).collect();
+    let out = run::clean(&mut tree, &labels, &protect, &scope, &place, &Snapshot::default(), &ids, &mut |_| {});
+    assert!(out.skipped.is_empty(), "{:?}", out.skipped);
+    let after = on_disk(&root);
+    for gone in [
+        r"Users\me\AppData\Local\Wand\app-12.9.0",
+        r"Users\me\AppData\Local\Wand\packages\Wand-12.10.1-full.nupkg",
+        r"Users\me\AppData\Local\pikpak-updater\pending",
+    ] {
+        assert!(!after.contains(gone), "{gone} should be gone");
+    }
+    for kept in [
+        r"Users\me\AppData\Local\Wand\Update.exe",
+        r"Users\me\AppData\Local\Wand\app-12.10.1\Wand.exe",
+        r"Users\me\AppData\Local\Wand\app-12.48.1-beta\x",
+        r"Users\me\AppData\Local\Wand\packages\RELEASES",
+        r"Users\me\AppData\Local\OneApp\app-1.0.0\a.exe",
+        r"Users\me\AppData\Local\NoSquirrel\app-0.9.0\a.exe",
+        r"Users\me\AppData\Local\pikpak-updater",
+    ] {
+        assert!(after.contains(kept), "{kept} should stay");
+    }
+}
+
 /// A file another program holds open stays; everything else, also in the same folder, goes; the item
 /// reports in use (n files held), not failed.
 #[cfg(windows)]

@@ -74,6 +74,9 @@ pub enum Find {
         /// The folder the item shows (relative to the base) when the targets are several; else the largest.
         show: Option<&'static str>,
     },
+    /// Squirrel apps (`AppData\Local\<app>` holding `Update.exe`): the `app-<version>` folders but the
+    /// newest, and the downloaded `packages\*.nupkg`. One item per app, held while anything of it runs.
+    Squirrel,
 }
 
 /// The programs that hold a rule's folders (`clean::inuse`). A process holds them if its exe name is in
@@ -240,6 +243,8 @@ pub const RULES: &[Rule] = &[
     at("go", Dl, "Go", Profile, &[r"go\pkg\mod", r"AppData\Local\go-build"], None, exe(&["go.exe", "gopls.exe"])),
     at("playwright", Dl, "Playwright", Profile, &[r"AppData\Local\ms-playwright"], None,
         Holders { exe: &[], host: NODE_HOST, args: &["playwright"], path: &[r"\ms-playwright\"] }),
+    // electron-updater's downloads (`<app>-updater\pending`): what an app fetched for its next update
+    at("app-updater", Dl, "App 更新下载", Profile, &[r"AppData\Local\*-updater"], None, NONE),
     at("electron", Dl, "Electron", Profile, &[r"AppData\Local\electron\Cache", r"AppData\Local\electron-builder\Cache"], None,
         Holders { exe: &["electron.exe"], host: NODE_HOST, args: &["electron-builder", r"\electron\"], path: &[] }),
 
@@ -322,6 +327,11 @@ pub const RULES: &[Rule] = &[
         r"AppData\Local\Overwolf\CefBrowserCache\GraphiteDawnCache",
     ], Some(r"AppData\Local\Overwolf\CefBrowserCache"),
         exe(&["overwolf.exe", "overwolfbrowser.exe", "overwolfhelper.exe", "overwolfhelper64.exe"])),
+    // Old versions Squirrel updaters leave (Discord, WeMod / Wand, GitHub Desktop, Postman …)
+    Rule {
+        id: "squirrel-old", group: App, name: "旧版本", admin: false, in_protected: false, default_on: true,
+        find: Find::Squirrel, holders: NONE,
+    },
     // GPU shader caches: rebuilt by the driver (first game start after cleaning recompiles). Files a running
     // game holds just stay (reported as partly failed).
     Rule { default_on: true, ..at("gpu-nvidia", App, "NVIDIA 着色器缓存", Profile, &[

@@ -46,7 +46,7 @@ impl Snapshot {
     /// The program holding an item of `rule`; `project`: the project's full path (proj items).
     pub fn holder(&self, rule: &Rule, project: Option<&str>) -> Option<String> {
         let hit = |p: &&Proc| -> bool {
-            if rule.group == Group::Proj {
+            if rule.group == Group::Proj || matches!(rule.find, super::rules::Find::Squirrel) {
                 return project.is_some_and(|dir| contains_path(&p.image, dir) || contains_path(&p.cmd, dir));
             }
             let exe = p.name.to_lowercase();

@@ -212,7 +212,51 @@ pub fn find(tree: &Tree, labels: &Labels, scope: &Scope) -> Vec<Found> {
         out.push(Found { rule, targets, how, node, project: None, bytes, idle_days: None });
     }
     find_projects(tree, labels, scope, &mut out);
+    find_squirrel(tree, labels, scope, &mut out);
     out
+}
+
+/// `app-1.2.3` → its version numbers; not an `app-` folder → none.
+fn app_version(name: &str) -> Option<Vec<u64>> {
+    let v = name.get(..4).filter(|p| p.eq_ignore_ascii_case("app-")).map(|_| &name[4..])?;
+    v.split('.').map(|x| x.parse().ok()).collect::<Option<Vec<u64>>>().filter(|v| !v.is_empty())
+}
+
+/// Squirrel apps below `AppData\Local`: every `app-<version>` but the newest, and `packages\*.nupkg`.
+fn find_squirrel(tree: &Tree, labels: &Labels, scope: &Scope, out: &mut Vec<Found>) {
+    let Some(rule) = scope.rules().find(|r| matches!(r.find, Find::Squirrel)) else { return };
+    let Some(local) = scope.profile().and_then(|p| find_below(tree, 0, p)).and_then(|h| find_below(tree, h, r"AppData\Local"))
+    else {
+        return;
+    };
+    for &app in tree.children(local) {
+        if !tree.node(app).is_dir || labels.private(app) || labels.lock(app) || labels.holds_private(app) {
+            continue;
+        }
+        if child(tree, app, "Update.exe").is_none_or(|u| tree.node(u).is_dir) {
+            continue;
+        }
+        let mut versions: Vec<(Vec<u64>, NodeId)> = tree
+            .children(app)
+            .iter()
+            .filter(|&&c| tree.node(c).is_dir)
+            .filter_map(|&c| app_version(tree.name(c)).map(|v| (v, c)))
+            .collect();
+        versions.sort();
+        versions.pop(); // the newest stays
+        let mut targets: Vec<NodeId> = versions.into_iter().map(|(_, c)| c).collect();
+        if let Some(pk) = child(tree, app, "packages") {
+            targets.extend(
+                tree.children(pk).iter().copied().filter(|&c| !tree.node(c).is_dir && name_matches("*.nupkg", tree.name(c))),
+            );
+        }
+        targets.retain(|&t| tree.is_live(t) && !labels.private(t) && !labels.lock(t));
+        let bytes: u64 = targets.iter().map(|&t| tree.node(t).alloc).sum();
+        if bytes == 0 {
+            continue;
+        }
+        out.push(Found { rule, targets, how: How::Whole, node: app, project: Some(app), bytes, idle_days: None });
+    }
 }
 
 fn any_match(pats: &[&str], names: &[&str]) -> bool {
@@ -416,6 +460,7 @@ pub fn items(tree: &Tree, scope: &Scope, drive_id: &str, found: &[Found], snap: 
             });
             let name = match f.project {
                 Some(p) if proj => tree.name(p).to_owned(),
+                Some(p) if matches!(f.rule.find, Find::Squirrel) => format!("{} {}", tree.name(p), f.rule.name),
                 _ => f.rule.name.to_owned(),
             };
             let default_on = !f.rule.admin

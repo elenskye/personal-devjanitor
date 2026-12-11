@@ -34,11 +34,11 @@ v1.0.0 要做成的样子。每页具体长什么样以设计画布和代码为�
 | 大类 | 有什么 |
 |---|---|
 | 项目依赖和构建产物 | `node_modules`、Python 虚拟环境和 `__pycache__`、Rust 的 `target`、前端构建产物；只认项目里的（旁边有 `package.json`、`Cargo.toml` 这类标记） |
-| 下载缓存 | npm、pnpm、Yarn、Bun、pip、uv、Poetry、Conda、cargo、NuGet、Gradle、Maven、Go、Playwright、Electron |
-| App 缓存 | 浏览器（Edge、Chrome、Firefox……）、VS Code、Cursor、JetBrains、Slack、Discord、Steam、Overwolf 这些认得的；显卡着色器缓存（NVIDIA、AMD、Intel、DirectX 的 D3DSCache） |
+| 下载缓存 | npm、pnpm、Yarn、Bun、pip、uv、Poetry、Conda、cargo、NuGet、Gradle、Maven、Go、Playwright、Electron；Electron App 的更新下载（`AppData\Local\*-updater`） |
+| App 缓存 | 浏览器（Edge、Chrome、Firefox……）、VS Code、Cursor、JetBrains、Slack、Discord、Steam、Overwolf 这些认得的；显卡着色器缓存（NVIDIA、AMD、Intel、DirectX 的 D3DSCache）；Squirrel 装的 App（`AppData\Local\<App>` 里有 `Update.exe`）的旧版本，只留最新的 `app-*` |
 | 系统 | 用户 Temp、你自己的崩溃转储、缩略图缓存、回收站（清空）；要管理员的（系统 Temp、Windows Update 下载缓存、系统的崩溃转储和错误报告、传递优化缓存）只列大小，交给 Windows |
 
-- 默认只勾下载缓存、显卡着色器缓存和很久没动（默认 30 天，可改）的项目的依赖、构建产物。
+- 默认只勾下载缓存、显卡着色器缓存、App 旧版本和很久没动（默认 30 天，可改）的项目的依赖、构建产物。
 - 正在用的不能清（开着的 App、在跑的开发服务器），点清理时再查一次。
 - 一键清理是直接删（进回收站腾不出空间）。
 
@@ -47,8 +47,9 @@ v1.0.0 要做成的样子。每页具体长什么样以设计画布和代码为�
 - 大文件（≥ 500 MB）、很久没动（90 天）的大文件。
 - 重复文件（先比大小，再比头尾，最后比全文；用户文件夹和其他扫过的盘，≥ 1 MB）。
 - 下载和桌面里的安装包和压缩包。
+- App 残留：`AppData`（Local、Roaming、LocalLow）、`ProgramData`、两个 `Program Files` 里，认不出是哪个装着的程序的文件夹（≥ 20 MB、30 天没动）。认的依据：注册表的卸载项、服务、商店 App、开始菜单、在跑的进程、PATH。`Program Files` 里的只列大小。游戏存档也可能在这里，挑之前看清。
 
-**只显示大小、不出按钮**：`pagefile.sys`、`hiberfil.sys`、WinSxS、还原点、`Windows.old`、WSL 和 Docker 的虚拟磁盘。这些要用系统自己的命令处理，交给 Agent 出命令卡片。
+**只显示大小、不出按钮**：`pagefile.sys`、`hiberfil.sys`、WinSxS、还原点、`Windows.old`、WSL 和 Docker 的虚拟磁盘、`Windows\Installer` 里没有程序再用的安装包、Dell SupportAssist 的系统快照、`公用文档\Downloaded Installations`（厂商工具下的安装包）。这些要用系统自己的命令处理，交给 Agent 出命令卡片。
 
 ### 环境
 
@@ -148,6 +149,10 @@ DeepSeek 的 Key 和模型、哪些类别不进一键清理、「很久没动」
 | 2026-12-09 | Phase 7 在云端真跑 DeepSeek（Key 存在云端环境的网络密钥里，不进仓库），对着假盘验一遍；App 里的 Key 照旧只进凭据管理器 |
 | 2026-12-09 | 自动更新：打开 App 时自己查，有新版本在后台下好，顶栏出 UPDATE 标；设置 ABOUT 里 INSTALL（装完自己重开）或 LATER（这次不提，下次打开再问） |
 | 2026-12-09 | 更新的签名密钥在 Windows 本机生成：私钥放 GitHub Secrets，公钥进 `tauri.conf.json`；不经过云端会话 |
+| 2026-12-11 | 清理页加「App 残留」列表：看 AppData 三处、ProgramData、两个 Program Files；≥ 20 MB、30 天没动才列；挑了进回收站；Program Files 里的受保护、只列大小；Agent 能读这张表 |
+| 2026-12-11 | 一键清理加 Squirrel 装的 App 的旧版本、Electron App 的更新下载，都默认勾 |
+| 2026-12-11 | 系统占用加三项、只列大小：没人用的 Windows\Installer 安装包、Dell SupportAssist 快照、公用文档里的「下载的安装文件」 |
+| 2026-12-11 | 只开一个 App：加 Tauri 官方的 single-instance 插件，再开时把已开的窗口拉到前面 |
 | 2026-12-09 | v1.0.0 等 Windows 本机验收完再出（打 tag 由站主或本机 Agent 做） |
 | 2026-12-10 | 一键清理的 App 缓存加显卡着色器缓存（NVIDIA、AMD、Intel、D3DSCache，默认勾）和 Steam、Overwolf 的网页缓存（默认不勾）；本机验收里修的都还算 v1.0.0 |
 

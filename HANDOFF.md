@@ -2,10 +2,11 @@
 
 每轮开发收尾时更新（规则见 `CLAUDE.md`「工作方式」）。不是日志，也不是计划：只写接手的人要知道的现状、没做完的、等站主做的、要留意的。
 
-## 现在（2026-12-10）
+## 现在（2026-12-11）
 
-- **v1.0.0 本机验收中**（第 1 轮做完）：照 [`docs/testing.md`](docs/testing.md) 验收、修，然后出 v1.0.0（站主定了验收完再出）。还没有正式版。验收里修的都还算 v1.0.0。
-- 第 1 轮：站主 C 盘最大的一块是 NVIDIA 着色器缓存（`AppData\Local\NVIDIA\DXCache` 35 GB），一键清理原来不认。加了显卡着色器缓存（NVIDIA、AMD、Intel、D3DSCache，默认勾）和 Steam、Overwolf 的网页缓存；在真 C 盘上一键清了 8 项，腾出 35.6 GB（剩余 9.8 → 45.3 GB），被占用的 2 个文件跳过。testing.md 其余各节还没验。
+- **v1.0.0 本机验收中**（第 2 轮做完）：照 [`docs/testing.md`](docs/testing.md) 验收、修，然后出 v1.0.0（站主定了验收完再出）。还没有正式版。验收里修的都还算 v1.0.0。
+- 第 1 轮：站主 C 盘最大的一块是 NVIDIA 着色器缓存（`AppData\Local\NVIDIA\DXCache` 35 GB），一键清理原来不认。加了显卡着色器缓存（NVIDIA、AMD、Intel、D3DSCache，默认勾）和 Steam、Overwolf 的网页缓存；在真 C 盘上一键清了 8 项，腾出 35.6 GB（剩余 9.8 → 45.3 GB），被占用的 2 个文件跳过。
+- 第 2 轮：testing.md 第 1～7 节验完，勾了 38 项，没勾的 9 项见「没做完的」；第 8 节（出正式版）站主说先不做。扫了站主的电脑补漏：加了清理页的「App 残留」列表、一键清理的 Squirrel 旧版本和 App 更新下载、系统占用的三项（没人用的 Installer 安装包、Dell 快照、厂商下载的安装文件）；加了只开一个 App；清理时被占用的文件改成 IN USE、不再拦住同一项里别的文件；清完「差额」不再变大；大文件列表不再列系统占用里的文件；winget 版本改读 exe；Agent 不再假称「卡片出好了」；CARDS 列表里停掉的命令标 STOP。测试用的文件夹、回收站里的测试文件都删了。
 - 本机环境：Git、Node 22、pnpm 10.28、Rust（装在 `E:\DevTools`，`RUSTUP_HOME` / `CARGO_HOME`）、VS 2022 Build Tools。
 - 有的：外壳、沙盒（假 C:、D:、E:）、SQLite、扫描引擎、磁盘页、清理页、环境页、Agent、设置（含 ABOUT 和自动更新）、发版流程（做法见 `docs/architecture.md` 各节）。
 - 自动更新：真的那种启动后查 GitHub Release、后台下好、顶栏 UPDATE、设置里 INSTALL / LATER。`tauri.conf.json` 里的公钥**还是空的**：这样编出来的版本不查更新（ABOUT 写「这一版没配自动更新」），发版流程也会拦下。
@@ -15,9 +16,11 @@
 
 ## 没做完的
 
-- 清理时文件被占用（Temp 里开着的 .tmp、游戏开着时的着色器缓存）报成红色 FAIL，其实是正常现象；考虑改成和 IN USE 一样的说法。
+- testing.md 没勾的：150% 缩放下的字体（这台是 125%）；普通遍历时点 STOP（这台遍历 5～6 秒，来不及点）；WSL、Docker、exFAT 的 U 盘、nvm / fnm / Volta / pyenv / scoop、OLD（这台都没有）；WindowsApps 列不出时的退路（这台列得出）；Key 的 CLEAR 和填错 Key（会动站主真的 Key，没做）；问我卡片（模型这轮没出）；CLEAN 几项和 Agent 规则重开后还在不在（Key、模型、深浅、隐私文件夹验过）。
+- 符号链接没验（没权限建），目录联接验过。
+- 桌面控制拖不动窗口（站主手拖可以），双击最大化可以。
+- App 不记窗口最大化：每次开都是默认大小。
 - NVIDIA 的 DXCache 能长到 35 GB，多半是 NVIDIA 控制面板里「着色器缓存大小」设成了「无限制」；App 现在只管清，不提醒。
-- 只在 Windows 上才有、云端和 Actions 验不了的，都列在 `docs/testing.md`：真 C 盘的扫描（UAC、速度、准不准）、真删和回收站、在用检查、环境页的注册表 / WSL / nvm / exe 版本、凭据管理器、PowerShell 命令和 STOP、真 DeepSeek、安装和卸载、界面手感。
 - 真模型偶尔把要管理员的命令（如关休眠）算进「直接腾出」；它说的数照 `tally` 写，但哪块算进去由它定。
 - 在用检查只看进程的程序名和命令行，看不到进程的「当前目录」：在项目文件夹里开着的终端但没跑东西，不算在用。
 - 移到回收站后「差额」会变大（盘的已用没重读），重扫就好。
@@ -25,13 +28,15 @@
 
 ## 等你做的
 
-1. 把这个仓库交给 Windows 本机的 Claude：让它读 `CLAUDE.md`，照 `docs/testing.md` 一节节验、修。
-2. 验完要出 v1.0.0 时（本机 Claude 会给步骤，见 `testing.md` 第 8 节）：私钥文件存进你的密码管理器，并在 GitHub 网页仓库的 Settings → Secrets and variables → Actions 里新建 `TAURI_SIGNING_PRIVATE_KEY`。
+1. 看一眼「没做完的」里 testing.md 没勾的几项，要不要补验；要出 v1.0.0 时（本机 Claude 会给步骤，见 `testing.md` 第 8 节）：私钥文件存进你的密码管理器，并在 GitHub 网页仓库的 Settings → Secrets and variables → Actions 里新建 `TAURI_SIGNING_PRIVATE_KEY`。
 
 ## 要留意
 
 - **Claude 桌面 App 里的 Agent 跑在 MSIX 容器里**：它直接跑安装包，App 会被装进 `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Local\DevJanitor`（被重定向），站主在外面打不开。要从容器外装：用 `explorer.exe` 打开 `E:\DevTools\install-devjanitor.cmd`（`Start-Process explorer.exe -ArgumentList <cmd>`），启动 App 也这样。看真实路径用 `\\localhost\C$\…`。
 - 一键清理的 CONFIRM 只等 3 秒：用桌面控制点的时候，两下要在同一批里点。
+- **别用 PowerShell 的 `Get-Content` / `Set-Content` 改源码**：5.1 按 ANSI 读写，中文会坏。用 Edit 工具，或 Python（`encoding="utf-8"`），带反斜杠的路径写成 raw 字符串、放进文件再跑。
+- 容器里改注册表、写 `AppData` 也会被重定向；要动真的就写成 `.cmd` 用 `explorer.exe` 打开（主题切换还要广播 `WM_SETTINGCHANGE` 的 `ImmersiveColorSet`）。
+- 验 Agent 的 RETRY 不用断网：用带 `HTTPS_PROXY=http://127.0.0.1:<没人听的端口>` 的 `.cmd` 启动 App，报错后在那个端口起一个转发，再点 RETRY。
 - **云端会话跑在 Linux 上**，运行不了 Windows 程序：编译和 Windows 上的测试靠 GitHub Actions，界面只能在浏览器里用 `?mock` 看（`pnpm build && pnpm shot`，流畅度 `pnpm perf`；ABOUT 的各状态加 `&update=ready|downloading|error|…`）。本地编 Tauri 那个 crate 要的库见 `docs/architecture.md`「怎么验证」。
 - **CI 连 App 的页面靠 WebView2 的远程调试**：只设环境变量 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 不管用（wry 自己传启动参数），要在窗口配置的 `additionalBrowserArgs` 里加 `--remote-debugging-port`（只给测试用的旧版）。静默安装完安装器会自己把 App 开起来，要先关掉。
 - **本地 `pnpm tauri build` 不出更新包**（不要私钥）；要 `.sig` 时照 CI 那样加 `--config '{"bundle":{"createUpdaterArtifacts":true}}'` 并设 `TAURI_SIGNING_PRIVATE_KEY`。

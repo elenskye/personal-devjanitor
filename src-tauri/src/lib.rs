@@ -932,7 +932,14 @@ fn clean_drive(
     for (i, job) in jobs.iter().enumerate() {
         progress(CleanProgress { done: i as u64, total, freed_bytes: freed, at: Some(job.path.clone()) });
         let outcome = run::execute(job, &place, &snap);
-        let pruned = run::prune(&mut write(&d).tree, &place, job);
+        let pruned = {
+            let mut s = write(&d);
+            let pruned = run::prune(&mut s.tree, &place, job);
+            // Deleted for good: the volume holds that much less (the gap must not grow by it).
+            s.tree.freed(pruned.freed);
+            s.meta.used_bytes = s.meta.used_bytes.map(|u| u.saturating_sub(pruned.freed));
+            pruned
+        };
         freed += pruned.freed;
         let (ok, skip) = run::report(job, &outcome, &pruned);
         done.extend(ok);
@@ -940,10 +947,15 @@ fn clean_drive(
         removed.extend(pruned.removed);
     }
     progress(CleanProgress { done: total, total, freed_bytes: freed, at: None });
-    let (summary, meta) = {
+    let (summary, meta, volume_used) = {
         let s = read(&d);
-        (s.summary(), s.meta.clone())
+        (s.summary(), s.meta.clone(), s.tree.volume_used)
     };
+    if freed > 0 {
+        if let Err(e) = engine::set_volume(paths, &meta, volume_used) {
+            eprintln!("devjanitor: volume figures of {} not saved: {e}", meta.drive);
+        }
+    }
     scan.persist_removed(paths, meta, removed);
     lock(&scan.found).remove(drive_id);
     let free_after = free_now(ctx.mode, paths, drive_id, letter).unwrap_or(free_before + freed);

@@ -84,7 +84,14 @@ pub struct Outcome {
     /// Nothing of it was on disk any more.
     pub gone: bool,
     pub errors: u64,
+    /// Of `errors`: files another program has open (sharing violation): what is left is in use, not broken.
+    pub locked: u64,
     pub first_error: Option<String>,
+}
+
+/// Another process has the file open (ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION).
+fn is_locked(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(32 | 33))
 }
 
 fn skip(id: &str, reason: SkipReason, detail: Option<String>, bytes: u64) -> SkippedItem {
@@ -190,6 +197,7 @@ pub fn execute(job: &Job, place: &Place, snap: &Snapshot) -> Outcome {
         match job.how {
             How::Whole => {
                 if let Err(e) = delete_entry(&path) {
+                    out.locked += u64::from(is_locked(&e));
                     fail(&mut out, format!("{}: {e}", path.display()));
                 }
             }
@@ -206,13 +214,16 @@ pub fn execute(job: &Job, place: &Place, snap: &Snapshot) -> Outcome {
                     }
                 };
                 for entry in entries {
-                    let r = entry.and_then(|e| {
-                        let p = e.path();
-                        delete_entry(&p)
-                            .map_err(|err| std::io::Error::new(err.kind(), format!("{}: {err}", p.display())))
-                    });
-                    if let Err(e) = r {
-                        fail(&mut out, e.to_string());
+                    let p = match entry {
+                        Ok(e) => e.path(),
+                        Err(e) => {
+                            fail(&mut out, format!("{}: {e}", path.display()));
+                            continue;
+                        }
+                    };
+                    if let Err(e) = delete_entry(&p) {
+                        out.locked += u64::from(is_locked(&e));
+                        fail(&mut out, format!("{}: {e}", p.display()));
                     }
                 }
             }
@@ -244,14 +255,24 @@ fn is_link(md: &std::fs::Metadata) -> bool {
 }
 
 /// Deletes one entry for good: a link is unlinked (its target untouched), a folder with everything in it
-/// (links inside unlinked, not followed), a file (read-only ones too).
+/// (links inside unlinked, not followed), a file (read-only ones too). A folder goes on past what it can't
+/// delete (a file another program holds open), so everything else in it goes; the first error is returned.
 pub fn delete_entry(path: &Path) -> std::io::Result<()> {
     let md = std::fs::symlink_metadata(path)?;
     if is_link(&md) {
         return unlink(path, &md);
     }
     if md.is_dir() {
-        return std::fs::remove_dir_all(path);
+        let mut first = None;
+        for entry in std::fs::read_dir(path)? {
+            if let Err(e) = entry.and_then(|e| delete_entry(&e.path())) {
+                first.get_or_insert(e);
+            }
+        }
+        return match first {
+            Some(e) => Err(e),
+            None => std::fs::remove_dir(path),
+        };
     }
     match std::fs::remove_file(path) {
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && md.permissions().readonly() => {
@@ -370,6 +391,10 @@ pub fn report(job: &Job, outcome: &Outcome, pruned: &Pruned) -> (Option<DoneItem
     let done = (pruned.freed > 0 || (pruned.stayed == 0 && outcome.errors == 0))
         .then(|| DoneItem { id: job.id.clone(), bytes: pruned.freed });
     let failed = (pruned.stayed > 0 || outcome.errors > 0).then(|| {
+        if outcome.errors > 0 && outcome.locked == outcome.errors {
+            // Only files other programs hold open stayed (a running game's shader cache, an open temp file).
+            return skip(&job.id, SkipReason::InUse, Some(format!("{} 个文件被占用", outcome.locked)), pruned.stayed);
+        }
         let detail = outcome.first_error.clone().or_else(|| Some("still there".into()));
         skip(&job.id, SkipReason::Failed, detail, pruned.stayed)
     });

@@ -599,6 +599,49 @@ fn shader_and_app_browser_caches() {
     }
 }
 
+/// A file another program holds open stays; everything else, also in the same folder, goes; the item
+/// reports in use (n files held), not failed.
+#[cfg(windows)]
+#[test]
+fn held_files_stay_and_read_as_in_use() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let t = TempDir::new("clean-held");
+    let root = t.path().join("drive");
+    let w = |rel: &str| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, vec![7u8; 5000]).unwrap();
+    };
+    w("Users/me/AppData/Local/Temp/sub/held.tmp");
+    w("Users/me/AppData/Local/Temp/sub/free.tmp");
+    w("Users/me/AppData/Local/Temp/z/other.tmp");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(root.join("Users/me/AppData/Local/Temp/sub/held.tmp"))
+        .unwrap();
+    let place = Place::rooted('C', root.clone(), t.path().join("bin"));
+    let mut tree = walk_tree(&root);
+    let protect = Protect::base();
+    let mut labels = Labels::compute(&tree, &protect);
+    let env =
+        Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: crate::scan::engine::now_ms() };
+    let s = Settings::default();
+    let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
+    let found = mark(&tree, &mut labels, &scope);
+    let ids: Vec<String> = found.iter().filter(|f| f.rule.id == "user-temp").map(Found::id).collect();
+    let out = run::clean(&mut tree, &labels, &protect, &scope, &place, &Snapshot::default(), &ids, &mut |_| {});
+    let after = on_disk(&root);
+    assert!(after.contains(r"Users\me\AppData\Local\Temp\sub\held.tmp"));
+    assert!(!after.contains(r"Users\me\AppData\Local\Temp\sub\free.tmp"), "the held file's sibling goes too");
+    assert!(!after.contains(r"Users\me\AppData\Local\Temp\z"));
+    assert_eq!(out.done.len(), 1, "what went is counted: {:?}", out.done);
+    assert_eq!(out.skipped.len(), 1);
+    assert_eq!(out.skipped[0].reason, SkipReason::InUse);
+    assert_eq!(out.skipped[0].detail.as_deref(), Some("1 个文件被占用"));
+    drop(held);
+}
+
 #[test]
 fn clean_run_deletes_a_temp_tree() {
     clean_fixture(&TempDir::new("clean-fixture"), &|_, _| {});

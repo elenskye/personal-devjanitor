@@ -373,6 +373,11 @@ impl Tree {
         self.nodes[0].alloc
     }
 
+    /// Deleted for good (not recycled): the volume holds `bytes` less, so the gap stays what it was.
+    pub fn freed(&mut self, bytes: u64) {
+        self.volume_used = self.volume_used.map(|v| v.saturating_sub(bytes));
+    }
+
     /// Volume used bytes the tree can't account for (`volume_used − root alloc`, never negative).
     pub fn gap_bytes(&self) -> u64 {
         self.volume_used.unwrap_or(0).saturating_sub(self.root_alloc())

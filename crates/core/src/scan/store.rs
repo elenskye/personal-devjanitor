@@ -166,6 +166,15 @@ impl Store {
         Ok(n == 1)
     }
 
+    /// The volume figures of the scan of `drive` that finished at `finished_at`, after a clean freed space.
+    pub fn set_volume(&mut self, drive: &str, finished_at: i64, volume_used: Option<u64>, used_bytes: Option<u64>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE scans SET volume_used = ?3, used_bytes = ?4 WHERE drive = ?1 AND finished_at = ?2",
+            params![drive, finished_at, volume_used.map(|v| v as i64), used_bytes.map(|v| v as i64)],
+        )?;
+        Ok(())
+    }
+
     /// Every stored scan, without loading trees.
     pub fn list(&self) -> Result<Vec<StoredScan>> {
         let mut stmt = self.conn.prepare_cached(
@@ -403,6 +412,27 @@ mod tests {
         s.save(&m, &tree).unwrap();
         let (m2, back) = s.load("D:").unwrap().unwrap();
         assert_eq!((m2.source, back.volume_used, back.len()), (Source::Walk, None, 1));
+    }
+
+    /// A clean frees space: the tree, and the stored volume figures, hold that much less, so the gap
+    /// stays what the scan saw (it used to grow by everything cleaned).
+    #[test]
+    fn freed_space_keeps_the_gap() {
+        let t = TempDir::new("store-freed");
+        let tree = Tree::build(Source::Mft, 0, vec![dir(0, 0, "")], Some(10_000));
+        let mut s = Store::open(&t.path().join("scan.db")).unwrap();
+        let m = ScanMeta { used_bytes: Some(9_000), ..meta("C:") };
+        s.save(&m, &tree).unwrap();
+        let mut tree = tree;
+        let gap = tree.gap_bytes();
+        tree.freed(4_000);
+        assert_eq!(tree.volume_used, Some(6_000));
+        tree.freed(u64::MAX);
+        assert_eq!(tree.volume_used, Some(0), "never below zero");
+        s.set_volume("C:", m.finished_at, Some(10_000 - 4_000), Some(9_000 - 4_000)).unwrap();
+        let (m2, back) = s.load("C:").unwrap().unwrap();
+        assert_eq!((back.volume_used, m2.used_bytes), (Some(6_000), Some(5_000)));
+        assert!(back.gap_bytes() <= gap);
     }
 
     #[test]

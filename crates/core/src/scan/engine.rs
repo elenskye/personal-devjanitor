@@ -387,6 +387,11 @@ pub fn mark_removed_many(paths: &Paths, meta: &ScanMeta, removed: &[(u32, u64)])
     Ok(all)
 }
 
+/// Stores the volume figures after a clean (`volume_used`: the tree's; `meta.used_bytes`).
+pub fn set_volume(paths: &Paths, meta: &ScanMeta, volume_used: Option<u64>) -> Result<()> {
+    Store::open(&paths.scan_db_file())?.set_volume(&meta.drive, meta.finished_at, volume_used, meta.used_bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

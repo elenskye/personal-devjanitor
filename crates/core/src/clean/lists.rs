@@ -40,6 +40,12 @@ pub enum SystemKind {
     WindowsOld,
     Wsl,
     Docker,
+    /// `Windows\Installer` packages and patches Windows Installer no longer knows.
+    InstallerOrphans,
+    /// Dell SupportAssist's system snapshots.
+    DellSnapshots,
+    /// `Users\Public\Documents\Downloaded Installations`: installers vendor tools unpacked.
+    DownloadedInstallations,
 }
 
 impl SystemKind {
@@ -53,6 +59,9 @@ impl SystemKind {
             SystemKind::WindowsOld => "Windows.old",
             SystemKind::Wsl => "WSL 虚拟磁盘",
             SystemKind::Docker => "Docker 虚拟磁盘",
+            SystemKind::InstallerOrphans => "没人用的安装包",
+            SystemKind::DellSnapshots => "Dell SupportAssist 快照",
+            SystemKind::DownloadedInstallations => "下载的安装文件",
         }
     }
 }
@@ -147,6 +156,10 @@ pub fn system_nodes(tree: &Tree, labels: &Labels, scope: &Scope) -> Vec<(SystemK
     at(SystemKind::Winsxs, r"Windows\WinSxS", &mut out);
     at(SystemKind::Restore, "System Volume Information", &mut out);
     at(SystemKind::WindowsOld, "Windows.old", &mut out);
+    if scope.is_system() {
+        at(SystemKind::DellSnapshots, r"ProgramData\Dell\SARemediation\SystemRepair\Snapshots", &mut out);
+        at(SystemKind::DownloadedInstallations, r"Users\Public\Documents\Downloaded Installations", &mut out);
+    }
     if let Some(home) = scope.profile().and_then(|p| find_below(tree, 0, p)) {
         let mut wsl = Vec::new();
         for p in [r"AppData\Local\Packages\*\LocalState\*.vhdx", r"AppData\Local\Packages\*\*.vhdx"] {
@@ -212,8 +225,14 @@ pub fn packs(tree: &Tree, labels: &Labels, scope: &Scope, drive_id: &str, limit:
     result(tree, labels, scope, drive_id, pack_files(tree, labels, scope), limit)
 }
 
-/// SYSTEM: the size-only items, largest first.
-pub fn system(tree: &Tree, labels: &Labels, scope: &Scope, drive_id: &str) -> Vec<SystemItem> {
+/// SYSTEM: the size-only items, largest first (`installed`: for Windows Installer's orphans).
+pub fn system(
+    tree: &Tree,
+    labels: &Labels,
+    scope: &Scope,
+    installed: &super::leftovers::Installed,
+    drive_id: &str,
+) -> Vec<SystemItem> {
     let mut out: Vec<SystemItem> = system_nodes(tree, labels, scope)
         .into_iter()
         .map(|(kind, n)| SystemItem {
@@ -225,6 +244,18 @@ pub fn system(tree: &Tree, labels: &Labels, scope: &Scope, drive_id: &str) -> Ve
             node_id: Some(n),
         })
         .collect();
+    if let Some((dir, bytes)) = super::leftovers::installer_orphans(tree, scope, installed) {
+        let kind = SystemKind::InstallerOrphans;
+        let path = full_path(scope.letter, &tree.path(dir));
+        out.push(SystemItem {
+            kind,
+            name: kind.name(),
+            path,
+            bytes,
+            drive_id: drive_id.to_owned(),
+            node_id: Some(dir),
+        });
+    }
     out.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
     out
 }

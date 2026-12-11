@@ -2,7 +2,7 @@
 // in-use programs, a run that deletes from the tree with progress events, the BIG / INSTALLERS / SYSTEM lists and a
 // duplicate search that takes ~2 s. Also says which nodes are cleanable (auto / ask) and private, for the tree's flags.
 import type {
-  CleanGroup, CleanItem, CleanProgress, CleanReport, CleanRule, CmdError, DupeCopy, DupeGroup, DupeProgress, DupeResult, ListApi, ListResult,
+  CleanGroup, CleanItem, CleanProgress, CleanReport, CleanRule, CmdError, DupeCopy, DupeGroup, DupeProgress, DupeResult, Leftover, ListApi, ListResult,
   ListRow, RecycleManyResult, ScanFailure, ScanSummary, Settings, SkipReason, SystemItem,
 } from '../types';
 import { CLEAN_GROUPS } from '../types';
@@ -233,6 +233,16 @@ export class MockClean {
   async system(driveId: string): Promise<SystemItem[]> {
     const t = this.host.scanned(driveId);
     return this.sysFound(driveId, t).map((x) => ({ kind: x.kind, name: x.name, path: x.path, bytes: x.id >= 0 ? t.alloc[x.id] : 0, driveId, nodeId: x.id >= 0 ? x.id : null }));
+  }
+
+  /** LEFTOVERS: the mock's Slack folder (uninstalled, its data left in Roaming). */
+  async leftovers(driveId: string): Promise<Leftover[]> {
+    if (driveId !== 'C:') return [];
+    const t = this.host.scanned(driveId);
+    const id = t.lookup(`${ME}\\AppData\\Roaming\\Slack`);
+    if (id < 0 || t.isPrivate(id)) return [];
+    const modified = Date.now() - 214 * DAY;
+    return [{ name: 'Slack', path: t.path(id), bytes: t.alloc[id], modified, idleDays: 214, driveId, nodeId: id, protected: false }];
   }
 
   /** Same name and length = same content (the mock has no contents). Copies oldest first; groups by waste. */

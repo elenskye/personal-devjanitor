@@ -167,7 +167,13 @@ impl Store {
     }
 
     /// The volume figures of the scan of `drive` that finished at `finished_at`, after a clean freed space.
-    pub fn set_volume(&mut self, drive: &str, finished_at: i64, volume_used: Option<u64>, used_bytes: Option<u64>) -> Result<()> {
+    pub fn set_volume(
+        &mut self,
+        drive: &str,
+        finished_at: i64,
+        volume_used: Option<u64>,
+        used_bytes: Option<u64>,
+    ) -> Result<()> {
         self.conn.execute(
             "UPDATE scans SET volume_used = ?3, used_bytes = ?4 WHERE drive = ?1 AND finished_at = ?2",
             params![drive, finished_at, volume_used.map(|v| v as i64), used_bytes.map(|v| v as i64)],

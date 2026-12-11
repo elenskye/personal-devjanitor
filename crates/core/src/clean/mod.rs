@@ -8,11 +8,13 @@
 //! inuse   who holds an item now (process snapshot)
 //! run     clean_run: re-check, delete for good, prune the tree
 //! lists   BIG / INSTALLERS / SYSTEM
+//! leftovers  LEFTOVERS: app folders nothing installed refers to
 //! dupes   duplicate files (size → head + tail → whole file)
 //! ```
 
 pub mod dupes;
 pub mod inuse;
+pub mod leftovers;
 pub mod lists;
 pub mod rules;
 pub mod run;
@@ -225,7 +227,8 @@ fn app_version(name: &str) -> Option<Vec<u64>> {
 /// Squirrel apps below `AppData\Local`: every `app-<version>` but the newest, and `packages\*.nupkg`.
 fn find_squirrel(tree: &Tree, labels: &Labels, scope: &Scope, out: &mut Vec<Found>) {
     let Some(rule) = scope.rules().find(|r| matches!(r.find, Find::Squirrel)) else { return };
-    let Some(local) = scope.profile().and_then(|p| find_below(tree, 0, p)).and_then(|h| find_below(tree, h, r"AppData\Local"))
+    let Some(local) =
+        scope.profile().and_then(|p| find_below(tree, 0, p)).and_then(|h| find_below(tree, h, r"AppData\Local"))
     else {
         return;
     };
@@ -247,7 +250,10 @@ fn find_squirrel(tree: &Tree, labels: &Labels, scope: &Scope, out: &mut Vec<Foun
         let mut targets: Vec<NodeId> = versions.into_iter().map(|(_, c)| c).collect();
         if let Some(pk) = child(tree, app, "packages") {
             targets.extend(
-                tree.children(pk).iter().copied().filter(|&c| !tree.node(c).is_dir && name_matches("*.nupkg", tree.name(c))),
+                tree.children(pk)
+                    .iter()
+                    .copied()
+                    .filter(|&c| !tree.node(c).is_dir && name_matches("*.nupkg", tree.name(c))),
             );
         }
         targets.retain(|&t| tree.is_live(t) && !labels.private(t) && !labels.lock(t));

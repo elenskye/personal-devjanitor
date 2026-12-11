@@ -95,6 +95,16 @@ impl Sys {
         Sys { roots: None, links: Vec::new(), path, vars, wsl: reg::wsl(), today, known: Vec::new() }
     }
 
+    /// What the machine's registry says is installed: (paths, names); see [`crate::clean::leftovers`].
+    pub fn installed_programs() -> (Vec<String>, Vec<String>) {
+        reg::installed()
+    }
+
+    /// File names (lower-case) of the packages Windows Installer still knows; none when unreadable.
+    pub fn msi_packages() -> Option<Vec<String>> {
+        reg::msi_packages()
+    }
+
     /// The fake drives of the sandbox, a user `me` and the design's PATH (DEFAULT flags as in
     /// `design/src/r1/env-data.mjs`).
     pub fn sandbox(paths: &Paths) -> Sys {
@@ -421,11 +431,101 @@ mod reg {
         }
         out
     }
+
+    /// The names of `key`'s subkeys (at most 20 000).
+    fn subkeys(root: HKEY, key: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut k = HKEY::default();
+        // SAFETY: `k` receives an opened handle, closed below.
+        if unsafe { RegOpenKeyExW(root, &HSTRING::from(key), None, KEY_READ, &mut k) }.is_err() {
+            return out;
+        }
+        for i in 0..20_000u32 {
+            let mut name = [0u16; 256];
+            let mut len = name.len() as u32;
+            // SAFETY: `name` holds `len` UTF-16 units.
+            let r = unsafe {
+                RegEnumKeyExW(k, i, Some(windows::core::PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None)
+            };
+            if r.is_err() {
+                break;
+            }
+            out.push(String::from_utf16_lossy(&name[..len as usize]));
+        }
+        // SAFETY: opened above.
+        unsafe {
+            let _ = RegCloseKey(k);
+        }
+        out
+    }
+
+    const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+    const UNINSTALL_32: &str = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
+    const SERVICES: &str = r"SYSTEM\CurrentControlSet\Services";
+    const APPX: &str =
+        r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    const MSI_USERDATA: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData";
+
+    /// What the machine says is installed: (paths, names). Paths: uninstall entries' install location,
+    /// icon and uninstaller; services' images. Names: uninstall entries' names and publishers, Appx packages.
+    pub fn installed() -> (Vec<String>, Vec<String>) {
+        let (mut paths, mut names) = (Vec::new(), Vec::new());
+        for (root, base) in
+            [(HKEY_LOCAL_MACHINE, UNINSTALL), (HKEY_LOCAL_MACHINE, UNINSTALL_32), (HKEY_CURRENT_USER, UNINSTALL)]
+        {
+            for sub in subkeys(root, base) {
+                let key = format!(r"{base}\{sub}");
+                for v in ["InstallLocation", "DisplayIcon", "UninstallString", "QuietUninstallString"] {
+                    paths.extend(string(root, &key, v));
+                }
+                for v in ["DisplayName", "Publisher"] {
+                    names.extend(string(root, &key, v));
+                }
+                names.push(sub);
+            }
+        }
+        for sub in subkeys(HKEY_LOCAL_MACHINE, SERVICES) {
+            paths.extend(string(HKEY_LOCAL_MACHINE, &format!(r"{SERVICES}\{sub}"), "ImagePath"));
+        }
+        names.extend(subkeys(HKEY_CURRENT_USER, APPX));
+        (paths, names)
+    }
+
+    /// Lower-case file names of the packages and patches Windows Installer still knows (`LocalPackage`);
+    /// none when nothing could be read.
+    pub fn msi_packages() -> Option<Vec<String>> {
+        let mut out = Vec::new();
+        for sid in subkeys(HKEY_LOCAL_MACHINE, MSI_USERDATA) {
+            let products = format!(r"{MSI_USERDATA}\{sid}\Products");
+            for p in subkeys(HKEY_LOCAL_MACHINE, &products) {
+                out.extend(string(HKEY_LOCAL_MACHINE, &format!(r"{products}\{p}\InstallProperties"), "LocalPackage"));
+            }
+            let patches = format!(r"{MSI_USERDATA}\{sid}\Patches");
+            for p in subkeys(HKEY_LOCAL_MACHINE, &patches) {
+                out.extend(string(HKEY_LOCAL_MACHINE, &format!(r"{patches}\{p}"), "LocalPackage"));
+            }
+        }
+        let out: Vec<String> = out
+            .iter()
+            .filter_map(|p| p.rsplit(['\\', '/']).next())
+            .filter(|n| !n.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        (!out.is_empty()).then_some(out)
+    }
 }
 
 #[cfg(not(windows))]
 mod reg {
     use super::Distro;
+
+    pub fn installed() -> (Vec<String>, Vec<String>) {
+        (Vec::new(), Vec::new())
+    }
+
+    pub fn msi_packages() -> Option<Vec<String>> {
+        None
+    }
 
     pub fn user_or_machine_var(_: &str) -> Option<String> {
         None

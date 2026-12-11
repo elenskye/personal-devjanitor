@@ -9,6 +9,7 @@ use devjanitor_core::agent::{
 };
 use devjanitor_core::clean::dupes::{self, DupeProgress, DupeResult};
 use devjanitor_core::clean::inuse::Snapshot;
+use devjanitor_core::clean::leftovers::{self, Installed, Leftover};
 use devjanitor_core::clean::lists::{self, ListResult, SystemItem};
 use devjanitor_core::clean::run::{self, CleanProgress, DoneItem, SkipReason, SkippedItem};
 use devjanitor_core::clean::{self, rules, AgentClean, CleanItem, Env, Found, Scope};
@@ -985,7 +986,20 @@ async fn list_packs(state: State<'_, AppState>, drive_id: String, limit: u32) ->
 #[tauri::command]
 async fn list_system(state: State<'_, AppState>, drive_id: String) -> CmdResult<Vec<SystemItem>> {
     let id = drive_id.clone();
-    with_clean(&state, drive_id, move |s, scope, _| Ok(lists::system(&s.tree, &s.labels, scope, &id))).await
+    with_clean(&state, drive_id, move |s, scope, ctx| {
+        Ok(lists::system(&s.tree, &s.labels, scope, &Installed::now(ctx.mode), &id))
+    })
+    .await
+}
+
+/// LEFTOVERS: app folders nothing installed refers to (see `clean::leftovers`), largest first.
+#[tauri::command]
+async fn list_leftovers(state: State<'_, AppState>, drive_id: String) -> CmdResult<Vec<Leftover>> {
+    let id = drive_id.clone();
+    with_clean(&state, drive_id, move |s, scope, ctx| {
+        Ok(leftovers::leftovers(&s.tree, &s.labels, scope, &Installed::now(ctx.mode), &id))
+    })
+    .await
 }
 
 /// Starts the duplicate search over the given drives (the profile's drive: the user folder only);
@@ -1410,6 +1424,7 @@ pub fn run() {
             list_big,
             list_packs,
             list_system,
+            list_leftovers,
             dupes_start,
             dupes_cancel,
             dupes_result,

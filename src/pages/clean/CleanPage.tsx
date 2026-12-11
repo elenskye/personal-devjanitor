@@ -1,4 +1,4 @@
-// CLEAN: the rail (ONE-CLICK · BIG · DUPES · INSTALLERS · SYSTEM) and the chosen view, for the top bar's drive. Works
+// CLEAN: the rail (ONE-CLICK · BIG · DUPES · INSTALLERS · LEFTOVERS · SYSTEM) and the chosen view, for the top bar's drive. Works
 // from the drive's latest scan; without one it points to DISK. The view lives in the hash (#/clean/dupes) so a reload
 // or a screenshot lands on it.
 import { useCallback, useEffect, useState } from 'react';
@@ -6,13 +6,13 @@ import type { Settings } from '../../api/types';
 import { ScanMeta } from '../disk/ScanMeta';
 import { useDisk, type DiskStore } from '../disk/store';
 import { applyDemo, applyDupesDemo } from './demo';
-import { DupesView, FileListView, SystemView } from './Lists';
+import { DupesView, FileListView, LeftoversView, SystemView } from './Lists';
 import { OneClick } from './OneClick';
 import { Rail } from './Rail';
 import { useClean, type CleanStore, type View } from './store';
 import './clean.css';
 
-const VIEWS: readonly View[] = ['one', 'big', 'dupes', 'packs', 'sys'];
+const VIEWS: readonly View[] = ['one', 'big', 'dupes', 'packs', 'left', 'sys'];
 export const viewFromHash = (hash: string): View => {
   const v = hash.replace(/^#\/?/, '').split('/')[1] as View;
   return VIEWS.includes(v) ? v : 'one';
@@ -48,10 +48,12 @@ export function CleanPage({ store, disk, settings, toDisk }: { store: CleanStore
   const big = useClean(store, (s) => s.big[d]?.data);
   const packs = useClean(store, (s) => s.packs[d]?.data);
   const sys = useClean(store, (s) => s.sys[d]?.data);
+  const left = useClean(store, (s) => s.left[d]?.data);
   const dupes = useClean(store, (s) => s.dupes.result);
   const sizes = {
     one: items ? items.reduce((a, i) => a + i.bytes, 0) : null, big: big?.totalBytes ?? null, packs: packs?.totalBytes ?? null,
     dupes: dupes?.wasteBytes ?? null, sys: sys ? sys.reduce((a, x) => a + x.bytes, 0) : null,
+    left: left ? left.reduce((a, x) => a + x.bytes, 0) : null,
   };
 
   useEffect(() => { store.start(); }, [store]);
@@ -59,7 +61,7 @@ export function CleanPage({ store, disk, settings, toDisk }: { store: CleanStore
   useEffect(() => {
     if (!current || !summary) return;
     store.loadItems(current);
-    store.loadList('big', current); store.loadList('packs', current); store.loadList('sys', current);
+    store.loadList('big', current); store.loadList('packs', current); store.loadList('left', current); store.loadList('sys', current);
   }, [store, current, summary, version]);
   // mock: run the board's selection (?mock&state=clean-done)
   const ready = useClean(store, (s) => !!(current && s.one[current]?.items));
@@ -87,6 +89,7 @@ export function CleanPage({ store, disk, settings, toDisk }: { store: CleanStore
       {view === 'one' && <OneClick store={store} drive={drive} idleDays={s.idleDays} />}
       {view === 'dupes' && <DupesView store={store} driveId={current} others={others ? others.split(',') : []} go={go} />}
       {(view === 'big' || view === 'packs') && <FileListView key={view} store={store} driveId={current} kind={view} bigMinBytes={s.bigMinBytes} bigOldDays={s.bigOldDays} />}
+      {view === 'left' && <LeftoversView store={store} driveId={current} />}
       {view === 'sys' && <SystemView store={store} driveId={current} />}
       {toast && <div className="dj-toast" role="status" key={toast.id}><p className="pk-toast">{toast.tone === 'bad' ? <i className="pk-i pk-i--bang" /> : <i className="pk-i pk-i--check" />}{toast.text}</p></div>}
       <ScanMeta store={disk} driveId={current} />

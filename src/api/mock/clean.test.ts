@@ -111,6 +111,14 @@ describe('mock clean: lists', () => {
     expect(s.find((x) => x.kind === 'windowsOld')).toMatchObject({ bytes: 0, nodeId: null });
     expect(formatSize(s.find((x) => x.kind === 'hiberfil')!.bytes)).toBe('12.7 GB');
   });
+  it('leftovers: the uninstalled Slack folder, nothing on other drives', async () => {
+    const b = fresh();
+    const l = await b.clean.leftovers('C:');
+    expect(l.map((x) => [x.path, x.protected])).toEqual([['C:\\Users\\me\\AppData\\Roaming\\Slack', false]]);
+    expect(formatSize(l[0].bytes)).toBe('1.3 GB');
+    expect(l[0].idleDays).toBeGreaterThanOrEqual(30);
+    expect(await b.clean.leftovers('D:')).toEqual([]);
+  });
   it('duplicates: the design groups, oldest first, ~2 s with progress', async () => {
     const b = resetMockBackend({ state: 'done', nodes: 20_000, speed: 4 });
     const events: string[] = [];

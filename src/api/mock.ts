@@ -65,6 +65,7 @@ const list: ListApi = {
   big: (id, limit) => be().then((b) => b.clean.big(id, limit)),
   packs: (id, limit) => be().then((b) => b.clean.packs(id, limit)),
   system: (id) => be().then((b) => b.clean.system(id)),
+  leftovers: (id) => be().then((b) => b.clean.leftovers(id)),
   dupesStart: (ids) => be().then((b) => b.clean.dupesStart(ids)),
   dupesCancel: () => be().then((b) => b.clean.dupesCancel()),
   dupesResult: () => be().then((b) => b.clean.dupesResult()),

@@ -7,6 +7,7 @@ const ITEMS: { id: View; label: string; zh: string; sep?: boolean }[] = [
   { id: 'big', label: 'BIG', zh: '大文件', sep: true },
   { id: 'dupes', label: 'DUPES', zh: '重复文件' },
   { id: 'packs', label: 'INSTALLERS', zh: '安装包和压缩包' },
+  { id: 'left', label: 'LEFTOVERS', zh: 'App 残留' },
   { id: 'sys', label: 'SYSTEM', zh: '系统占用', sep: true },
 ];
 

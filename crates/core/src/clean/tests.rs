@@ -1,6 +1,7 @@
 //! CLEAN against the sandbox drives (the design's data) and small temp trees.
 
 use super::inuse::{Proc, Snapshot};
+use super::leftovers::Installed;
 use super::run::{SkipReason, SkippedItem};
 use super::*;
 use crate::actions::Place;
@@ -632,7 +633,8 @@ fn squirrel_old_versions_and_updater_downloads() {
     let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
     let found = mark(&tree, &mut labels, &scope);
     let list = items(&tree, &scope, "C:", &found, &Snapshot::default());
-    let got: BTreeSet<(&str, &str, bool)> = list.iter().map(|i| (i.rule.as_str(), i.name.as_str(), i.default_on)).collect();
+    let got: BTreeSet<(&str, &str, bool)> =
+        list.iter().map(|i| (i.rule.as_str(), i.name.as_str(), i.default_on)).collect();
     let want: BTreeSet<(&str, &str, bool)> =
         [("squirrel-old", "Wand 旧版本", true), ("app-updater", "App 更新下载", true)].into_iter().collect();
     assert_eq!(got, want);
@@ -877,8 +879,10 @@ fn lists_on_the_sandbox() {
     let msi = packs.rows.iter().find(|r| r.path == r"C:\Users\me\Desktop\node-v24.11.0-x64.msi").unwrap();
     assert!(!msi.old);
 
-    let sys: Vec<(lists::SystemKind, String)> =
-        lists::system(&c.tree, &c.labels, &sc, "C:").into_iter().map(|x| (x.kind, x.path)).collect();
+    let sys: Vec<(lists::SystemKind, String)> = lists::system(&c.tree, &c.labels, &sc, &Installed::sandbox(), "C:")
+        .into_iter()
+        .map(|x| (x.kind, x.path))
+        .collect();
     use lists::SystemKind as K;
     assert_eq!(
         sys,
@@ -892,7 +896,7 @@ fn lists_on_the_sandbox() {
             (K::Swapfile, r"C:\swapfile.sys".into()),
         ]
     );
-    let v = serde_json::to_value(lists::system(&c.tree, &c.labels, &sc, "C:")).unwrap();
+    let v = serde_json::to_value(lists::system(&c.tree, &c.labels, &sc, &Installed::sandbox(), "C:")).unwrap();
     assert_eq!(v[0]["kind"], "docker");
     assert!(v[0]["nodeId"].is_u64() && v[0]["driveId"] == "C:");
 
@@ -1043,4 +1047,98 @@ fn env_from_windows_variables() {
     assert_eq!(Env::from_vars(|_| None, 0), Env { profile: None, system: None, now_ms: 0 });
     let sb = Env::for_mode(Mode::Sandbox);
     assert_eq!(sb.profile, Some(('C', r"Users\me".into())));
+}
+
+// ---- leftovers -----------------------------------------------------------------------------------------
+
+#[test]
+fn leftovers_on_the_sandbox() {
+    let mut c = Drive::new('C');
+    let s = Settings::default();
+    c.items(&s);
+    let sc = c.scope(&s);
+    let got = leftovers::leftovers(&c.tree, &c.labels, &sc, &Installed::sandbox(), "C:");
+    let paths: Vec<(&str, bool)> = got.iter().map(|x| (x.path.as_str(), x.protected)).collect();
+    assert!(paths.contains(&(r"C:\Users\me\AppData\Roaming\Slack", false)), "Slack is gone, its folder stays");
+    assert!(got.iter().all(|x| x.bytes >= leftovers::MIN_BYTES && x.idle_days >= leftovers::IDLE_DAYS));
+    assert!(got.iter().all(|x| !x.path.contains(r"\Code") && !x.path.contains("discord")), "installed apps");
+    assert!(got.iter().all(|x| x.protected == x.path.starts_with(r"C:\Program Files")));
+    let v = serde_json::to_value(&got[0]).unwrap();
+    for k in ["name", "path", "bytes", "modified", "idleDays", "driveId", "nodeId", "protected"] {
+        assert!(v.get(k).is_some(), "Leftover.{k}");
+    }
+}
+
+/// Folders below the app places that nothing installed claims, by path, name, Start menu or rule;
+/// Windows Installer packages it no longer knows; the Dell / vendor installer folders as system items.
+#[test]
+fn leftovers_and_new_system_items_on_a_real_tree() {
+    let t = TempDir::new("leftovers");
+    let root = t.path().join("drive");
+    let big = 21 << 20;
+    let w = |rel: &str, n: usize| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, vec![1u8; n]).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 86_400);
+        std::fs::File::options().write(true).open(&p).unwrap().set_modified(old).unwrap();
+    };
+    w("Users/me/AppData/Roaming/GoneApp/data.bin", big); // listed
+    w("Users/me/AppData/Local/Wand/app/x.bin", big); // claimed: install path
+    w("Users/me/AppData/Local/Tencent/QQ/x.bin", big); // claimed: publisher
+    w("Users/me/AppData/Local/Shortcutty/x.bin", big); // claimed: Start menu
+    w("Users/me/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Shortcutty.lnk", 10);
+    w("Users/me/AppData/Local/pnpm-cache/x.bin", big); // claimed: a cleaning rule's place
+    w("Users/me/AppData/Local/SmallGone/x.bin", 1000); // too small
+    w("ProgramData/OldVendor/x.bin", big); // listed
+    w("Program Files/OldSuite/x.bin", big); // listed, size only
+    w("Windows/Installer/1a2b.msi", 3000); // known
+    w("Windows/Installer/dead.msi", 5000); // orphaned
+    w("Windows/Installer/dead.msp", 7000); // orphaned
+    w("ProgramData/Dell/SARemediation/SystemRepair/Snapshots/1-Backup/x.dll", 4000);
+    w("Users/Public/Documents/Downloaded Installations/{X}/Suite.msi", 4000);
+    let fresh = root.join("Users/me/AppData/Roaming/FreshGone/data.bin");
+    std::fs::create_dir_all(fresh.parent().unwrap()).unwrap();
+    std::fs::write(&fresh, vec![1u8; big]).unwrap(); // changed today: not listed
+
+    let tree = walk_tree(&root);
+    let protect = Protect::base();
+    let mut labels = Labels::compute(&tree, &protect);
+    let env =
+        Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: crate::scan::engine::now_ms() };
+    let s = Settings::default();
+    let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
+    mark(&tree, &mut labels, &scope);
+    let installed = Installed::from_raw(
+        &[r#""C:\Users\me\AppData\Local\Wand\Update.exe" --uninstall"#.into()],
+        &["Tencent".into()],
+        Some(vec!["1a2b.msi".into()]),
+    );
+    let got = leftovers::leftovers(&tree, &labels, &scope, &installed, "C:");
+    let paths: Vec<(&str, bool)> = got.iter().map(|x| (x.path.as_str(), x.protected)).collect();
+    assert_eq!(
+        paths,
+        [
+            (r"C:\Program Files\OldSuite", true),
+            (r"C:\ProgramData\OldVendor", false),
+            (r"C:\Users\me\AppData\Roaming\GoneApp", false),
+        ]
+    );
+    assert!(got.iter().all(|x| x.idle_days >= 59));
+
+    let sys = lists::system(&tree, &labels, &scope, &installed, "C:");
+    use lists::SystemKind as K;
+    let kinds: BTreeSet<(String, String)> = sys.iter().map(|x| (format!("{:?}", x.kind), x.path.clone())).collect();
+    for (k, p) in [
+        (K::InstallerOrphans, r"C:\Windows\Installer"),
+        (K::DellSnapshots, r"C:\ProgramData\Dell\SARemediation\SystemRepair\Snapshots"),
+        (K::DownloadedInstallations, r"C:\Users\Public\Documents\Downloaded Installations"),
+    ] {
+        assert!(kinds.contains(&(format!("{k:?}"), p.to_owned())), "{k:?} at {p}: {kinds:?}");
+    }
+    let orphans = sys.iter().find(|x| x.kind == K::InstallerOrphans).unwrap();
+    assert!(orphans.bytes >= 12_000 && orphans.bytes < 16_384 + 4096, "the two orphans only: {}", orphans.bytes);
+    // registry unreadable: no orphans claimed
+    let unknown = Installed { msi: None, ..installed.clone() };
+    assert!(lists::system(&tree, &labels, &scope, &unknown, "C:").iter().all(|x| x.kind != K::InstallerOrphans));
 }

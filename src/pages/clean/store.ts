@@ -3,13 +3,14 @@
 // recycle (which bump it) reloads what is shown. Changes to the tree are passed back to the DiskStore.
 import { useSyncExternalStore } from 'react';
 import type {
-  Api, CleanGroup, CleanItem, CleanProgress, CleanReport, CleanRule, CmdError, DupeProgress, DupeResult, ListResult, SystemItem,
+  Api, CleanGroup, CleanItem, CleanProgress, CleanReport, CleanRule, CmdError, DupeProgress, DupeResult, Leftover, ListResult, SystemItem,
 } from '../../api/types';
 import { formatSize } from '../../lib/size';
 import type { DiskStore } from '../disk/store';
 import { applyCheck, copyKey, defaults, fixPicks, picked, toggleCopy, toggleGroup, toggleItem } from './select';
 
-export type View = 'one' | 'big' | 'dupes' | 'packs' | 'sys';
+export type View = 'one' | 'big' | 'dupes' | 'packs' | 'left' | 'sys';
+export type PickList = 'big' | 'packs' | 'left';
 export const LIST_LIMIT = 500;
 
 export interface OneClick { key: string; items: CleanItem[] | null; error: string | null; picks: ReadonlySet<string>; checking: boolean }
@@ -23,7 +24,8 @@ export interface CleanState {
   big: Readonly<Record<string, Loaded<ListResult>>>;
   packs: Readonly<Record<string, Loaded<ListResult>>>;
   sys: Readonly<Record<string, Loaded<SystemItem[]>>>;
-  /** Checked rows of BIG / INSTALLERS (`drive:node`), per list and drive. */
+  left: Readonly<Record<string, Loaded<Leftover[]>>>;
+  /** Checked rows of BIG / INSTALLERS / LEFTOVERS (`drive:node`), per list and drive. */
   listPicks: Readonly<Record<string, ReadonlySet<string>>>;
   run: { driveId: string; progress: CleanProgress | null; startedAt: number } | null;
   report: Report | null;
@@ -37,7 +39,7 @@ const NONE: ReadonlySet<string> = new Set();
 
 export class CleanStore {
   private state: CleanState = {
-    rules: null, one: {}, big: {}, packs: {}, sys: {}, listPicks: {}, run: null, report: null, shut: {},
+    rules: null, one: {}, big: {}, packs: {}, sys: {}, left: {}, listPicks: {}, run: null, report: null, shut: {},
     dupes: { phase: 'idle', progress: null, result: null, picks: NONE, error: null, drives: [] },
   };
   private subs = new Set<() => void>();
@@ -122,21 +124,22 @@ export class CleanStore {
   setShut(g: CleanGroup, shut: boolean) { this.set((s) => ({ shut: { ...s.shut, [g]: shut } })); }
   openWindows() { this.api.clean.openWindows().catch((e) => this.disk.notify(`打不开 Windows 设置：${errText(e)}`, 'bad')); }
 
-  // ---------------------------------------------------------------- BIG · INSTALLERS · SYSTEM
-  loadList(kind: 'big' | 'packs' | 'sys', driveId: string) {
+  // ---------------------------------------------------------------- BIG · INSTALLERS · LEFTOVERS · SYSTEM
+  loadList(kind: 'big' | 'packs' | 'left' | 'sys', driveId: string) {
     const key = this.keyOf(driveId), cur = this.state[kind][driveId];
     if (cur?.key === key && (cur.data || cur.error === null)) return;
     const put = (v: Loaded<unknown>) => this.set((s) => ({ [kind]: { ...s[kind], [driveId]: v } }) as Partial<CleanState>);
     put({ key, data: cur?.key === key ? cur.data : null, error: null });
-    const p: Promise<unknown> = kind === 'sys' ? this.api.list.system(driveId) : this.api.list[kind](driveId, LIST_LIMIT);
+    const p: Promise<unknown> = kind === 'sys' ? this.api.list.system(driveId)
+      : kind === 'left' ? this.api.list.leftovers(driveId) : this.api.list[kind](driveId, LIST_LIMIT);
     p.then((data) => {
       if (this.keyOf(driveId) !== key) return;
       put({ key, data, error: null });
       if (kind !== 'sys') this.set((s) => ({ listPicks: { ...s.listPicks, [`${kind}:${driveId}`]: NONE } }));
     }, (e) => put({ key, data: null, error: errText(e) }));
   }
-  listPicks(kind: 'big' | 'packs', driveId: string) { return this.state.listPicks[`${kind}:${driveId}`] ?? NONE; }
-  toggleRow(kind: 'big' | 'packs', driveId: string, k: string) {
+  listPicks(kind: PickList, driveId: string) { return this.state.listPicks[`${kind}:${driveId}`] ?? NONE; }
+  toggleRow(kind: PickList, driveId: string, k: string) {
     const next = new Set(this.listPicks(kind, driveId));
     if (!next.delete(k)) next.add(k);
     this.set((s) => ({ listPicks: { ...s.listPicks, [`${kind}:${driveId}`]: next } }));

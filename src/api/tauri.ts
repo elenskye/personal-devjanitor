@@ -5,7 +5,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   AgentCard, AgentRule, AgentSkill, AgentState, AgentTurn,
-  Api, AppInfo, CleanItem, CleanProgress, CleanReport, CleanRule, Drive, DupeProgress, DupeResult, EnvReport, ListApi, ListResult, MapData, NodeInfo, Page,
+  Api, AppInfo, CleanItem, CleanProgress, CleanReport, CleanRule, Drive, DupeProgress, DupeResult, EnvReport, Leftover, ListApi, ListResult, MapData, NodeInfo, Page,
   RecycleManyResult, RecycleResult, Row, ScanEvent, ScanFailure, ScanProgress, ScanSummary, SearchResult, Settings, StoredScan, SystemItem, TypeRow, UpdateInfo,
 } from './types';
 
@@ -67,6 +67,7 @@ export const tauriApi: Api = {
     big: (driveId, limit) => invoke<ListResult>('list_big', { driveId, limit }),
     packs: (driveId, limit) => invoke<ListResult>('list_packs', { driveId, limit }),
     system: (driveId) => invoke<SystemItem[]>('list_system', { driveId }),
+    leftovers: (driveId) => invoke<Leftover[]>('list_leftovers', { driveId }),
     dupesStart: (driveIds) => invoke<{ started: boolean }>('dupes_start', { driveIds }),
     dupesCancel: () => invoke<void>('dupes_cancel'),
     dupesResult: () => invoke<DupeResult | null>('dupes_result'),

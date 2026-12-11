@@ -264,12 +264,27 @@ export interface ListResult { total: number; totalBytes: number; rows: ListRow[]
 
 /** Size-only system items (no button: handled by system commands, later through the Agent). */
 export interface SystemItem {
-  kind: 'pagefile' | 'hiberfil' | 'swapfile' | 'winsxs' | 'restore' | 'windowsOld' | 'wsl' | 'docker';
+  kind: 'pagefile' | 'hiberfil' | 'swapfile' | 'winsxs' | 'restore' | 'windowsOld' | 'wsl' | 'docker'
+    | 'installerOrphans' | 'dellSnapshots' | 'downloadedInstallations';
   name: string;         // 'pagefile.sys' · '还原点' · 'WSL 虚拟磁盘'
   path: string;
   bytes: number;
   driveId: string;
   nodeId: number | null;
+}
+
+/** LEFTOVERS: an app folder nothing installed refers to (≥ 20 MB, unchanged ≥ 30 days). */
+export interface Leftover {
+  name: string;
+  path: string;
+  bytes: number;
+  /** Unix ms of the newest file inside. */
+  modified: number;
+  idleDays: number;
+  driveId: string;
+  nodeId: number;
+  /** Below Program Files: size only, no button. */
+  protected: boolean;
 }
 
 export interface DupeCopy { driveId: string; nodeId: number; path: string; modified: number; lock: boolean }
@@ -306,6 +321,7 @@ export interface RecycleManyResult {
 // list_big(driveId, limit) -> ListResult                        // settings.bigMinBytes / bigOldDays
 // list_packs(driveId, limit) -> ListResult                      // installers and archives under Downloads and Desktop
 // list_system(driveId) -> SystemItem[]
+// list_leftovers(driveId) -> Leftover[]                         // largest first; Program Files ones are protected
 // dupes_start(driveIds) -> { started: boolean }                 // your user folder (minus AppData, deps, caches) + every other given drive, files ≥ 1 MiB
 // dupes_cancel() -> void
 // dupes_result() -> DupeResult | null                           // the last finished search (this session)
@@ -622,6 +638,7 @@ export interface ListApi {
   big(driveId: string, limit: number): Promise<ListResult>;
   packs(driveId: string, limit: number): Promise<ListResult>;
   system(driveId: string): Promise<SystemItem[]>;
+  leftovers(driveId: string): Promise<Leftover[]>;
   dupesStart(driveIds: string[]): Promise<{ started: boolean }>;
   dupesCancel(): Promise<void>;
   dupesResult(): Promise<DupeResult | null>;

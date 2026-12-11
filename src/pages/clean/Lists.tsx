@@ -1,7 +1,7 @@
 // The lists you pick from (R1-Clean-Lists): DUPES (left, with BIG / INSTALLERS / SYSTEM previews on the right), and the
-// full BIG / INSTALLERS (a check per row) and SYSTEM (sizes and how each is handled, no buttons) views. What is checked
+// full BIG / INSTALLERS / LEFTOVERS (a check per row) and SYSTEM (sizes and how each is handled, no buttons) views. What is checked
 // goes to the Recycle Bin in one Windows operation: RECYCLE in the strip, CONFIRM in place.
-import type { DupeGroup, ListResult, ListRow, SystemItem } from '../../api/types';
+import type { DupeGroup, Leftover, ListResult, ListRow, SystemItem } from '../../api/types';
 import { formatDate, formatSize } from '../../lib/size';
 import { ConfirmButton } from '../../shell/ConfirmButton';
 import { Slot } from '../../shell/Slots';
@@ -28,6 +28,9 @@ export const SYS_NOTE: Record<SystemItem['kind'], string> = {
   windowsOld: '旧的 Windows：在「存储」里删',
   wsl: 'WSL 的盘：里面清完再压缩',
   docker: 'Docker 的盘：清掉不用的镜像再压缩',
+  installerOrphans: 'Windows Installer 不再认的安装包：问 Agent 怎么安全地清',
+  dellSnapshots: 'Dell SupportAssist 的系统快照：在 SupportAssist 里删旧的',
+  downloadedInstallations: '厂商工具解出来的安装文件：对应软件装好后可以删',
 };
 const isFileName = (n: string) => /\.[a-z0-9]{2,5}$/i.test(n);
 
@@ -218,6 +221,48 @@ export function FileListView({ store, driveId, kind, bigMinBytes, bigOldDays }: 
         </section>
       </div>
       <RecycleStrip bytes={chosen.reduce((a, x) => a + x.alloc, 0)} count={chosen.length} onRecycle={() => store.recycle(chosen.map((x) => ({ driveId, nodeId: x.id })))} />
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- LEFTOVERS (full)
+
+function LeftRow({ x, on, toggle }: { x: Leftover; on: boolean; toggle: () => void }) {
+  const off = x.protected;
+  return (
+    <button type="button" className={`dj-cl-frow${off ? ' is-off' : ''}`} role="checkbox" aria-checked={on && !off} aria-disabled={off}
+      title={off ? `${x.path}（Program Files 受保护：只看大小，用它的卸载程序或问 Agent）` : x.path} onClick={off ? undefined : toggle}>
+      <Check state={on && !off ? 'on' : 'off'} />
+      <span className="pk-row-name">{off && <i className="pk-i pk-i--lock pk-i--12" />}<em>{folderOf(x.path)}</em>{x.name}</span>
+      <span className="dj-cl-age is-old"><i className="pk-i pk-i--clock pk-i--12" /><span className="dj-code">{age(x.modified)}</span></span>
+      <span className="dj-code dj-cl-sz">{formatSize(x.bytes)}</span>
+    </button>
+  );
+}
+
+export function LeftoversView({ store, driveId }: { store: CleanStore; driveId: string }) {
+  const st = useClean(store, (s) => s.left[driveId]);
+  const picks = useClean(store, () => store.listPicks('left', driveId));
+  const rows = st?.data ?? null;
+  const key = (x: Leftover) => copyKey({ driveId, nodeId: x.nodeId });
+  const chosen = (rows ?? []).filter((x) => picks.has(key(x)) && !x.protected);
+  const total = (rows ?? []).reduce((a, x) => a + x.bytes, 0);
+  return (
+    <>
+      <div className="dj-cl-main dj-cl-main--fill">
+        <section className="pk-mod dj-cl-full" aria-label="App 残留">
+          <p className="pk-mod-head"><span className="pk-mod-label">LEFTOVERS</span><span className="dj-name">App 残留</span>
+            <span className="dj-cl-head-n"><span className="dj-code">{rows ? `${rows.length} 个 ·` : '…'}</span>{rows && <b>{formatSize(total)}</b>}</span></p>
+          <p className="dj-cl-hint t-small"><i className="pk-i pk-i--clock pk-i--12" />AppData、ProgramData、Program Files 里没有已装程序认领的文件夹（≥ 20 MB，30 天没动）。游戏的可能有存档，看清再选；选了的移到回收站</p>
+          {st?.error && <p className="dj-cl-msg">读不出来：{st.error}</p>}
+          {rows && (
+            <div className="dj-cl-scroll" role="group" aria-label="App 残留">
+              {rows.length === 0 ? <p className="dj-cl-msg">没有</p>
+                : rows.map((x) => <LeftRow key={x.nodeId} x={x} on={picks.has(key(x))} toggle={() => store.toggleRow('left', driveId, key(x))} />)}
+            </div>)}
+        </section>
+      </div>
+      <RecycleStrip bytes={chosen.reduce((a, x) => a + x.bytes, 0)} count={chosen.length} onRecycle={() => store.recycle(chosen.map((x) => ({ driveId, nodeId: x.nodeId })))} />
     </>
   );
 }

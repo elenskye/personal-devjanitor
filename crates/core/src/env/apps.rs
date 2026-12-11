@@ -19,7 +19,7 @@ pub(crate) fn count_word(n: usize) -> String {
 }
 
 /// App Installer's package version → winget's (`1.27.350.0` → `1.12.350`: winget 1.x ships in App
-/// Installer 1.(x+15)).
+/// Installer 1.(x+15)); only when winget.exe can't be read.
 fn winget_version(pkg: &str) -> Option<String> {
     let mut it = pkg.split('.').map(str::parse::<u32>);
     let (major, minor, build) = (it.next()?.ok()?, it.next()?.ok()?, it.next()?.ok()?);
@@ -48,7 +48,8 @@ pub fn winget(c: &Ctx, f: &mut Found) {
     }
     match best {
         Some((_, pkg, path)) => {
-            let v = winget_version(&pkg);
+            // winget.exe's own version (App Installer 1.28+ carries winget's number); else from the package's
+            let v = c.exe_version(&join(&path, "winget.exe")).or_else(|| winget_version(&pkg));
             t.ver(v.clone().unwrap_or(pkg), v, &path, "Windows");
         }
         None => {

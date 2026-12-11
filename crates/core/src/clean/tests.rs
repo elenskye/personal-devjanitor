@@ -1138,6 +1138,12 @@ fn leftovers_and_new_system_items_on_a_real_tree() {
     }
     let orphans = sys.iter().find(|x| x.kind == K::InstallerOrphans).unwrap();
     assert!(orphans.bytes >= 12_000 && orphans.bytes < 16_384 + 4096, "the two orphans only: {}", orphans.bytes);
+    // BIG leaves out what is inside a system item (size only there)
+    let small = Settings { big_min_bytes: 1000, ..Settings::default() };
+    let scope2 = Scope { settings: &small, ..scope };
+    let big: Vec<String> = lists::big(&tree, &labels, &scope2, "C:", 1000).rows.into_iter().map(|r| r.path).collect();
+    assert!(big.iter().any(|p| p.ends_with(r"GoneApp\data.bin")), "{big:?}");
+    assert!(!big.iter().any(|p| p.contains("Downloaded Installations") || p.contains("SARemediation")), "{big:?}");
     // registry unreadable: no orphans claimed
     let unknown = Installed { msi: None, ..installed.clone() };
     assert!(lists::system(&tree, &labels, &scope, &unknown, "C:").iter().all(|x| x.kind != K::InstallerOrphans));

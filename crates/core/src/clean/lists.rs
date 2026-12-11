@@ -212,10 +212,20 @@ fn result(
 /// BIG: files of at least `bigMinBytes`, largest first (the system items are listed apart).
 pub fn big(tree: &Tree, labels: &Labels, scope: &Scope, drive_id: &str, limit: usize) -> ListResult {
     let sys: HashSet<NodeId> = system_nodes(tree, labels, scope).into_iter().map(|(_, n)| n).collect();
+    // inside a system item (the vendor installers' folder …): size only there, no button here either
+    let in_sys = |mut id: NodeId| loop {
+        if sys.contains(&id) {
+            return true;
+        }
+        if id == 0 {
+            return false;
+        }
+        id = tree.node(id).parent;
+    };
     // One-click items are cleaned anyway: their files would show the same bytes twice.
     let ids = big_files(tree, labels, scope.settings.big_min_bytes)
         .into_iter()
-        .filter(|i| !sys.contains(i) && labels.clean(*i) != Some(crate::scan::labels::CleanMark::Auto))
+        .filter(|&i| !in_sys(i) && labels.clean(i) != Some(crate::scan::labels::CleanMark::Auto))
         .collect();
     result(tree, labels, scope, drive_id, ids, limit)
 }

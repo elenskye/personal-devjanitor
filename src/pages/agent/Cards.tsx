@@ -253,7 +253,8 @@ export function cardRow(c: AgentCard): { icon: string; name: string; n: string; 
     : c.state === 'running' ? { text: 'RUN', cls: '' }
       : c.state === 'done' ? { text: 'DONE', cls: 'pk-tag--ok' }
         : c.state === 'skipped' ? { text: 'SKIP', cls: '' }
-          : { text: 'FAIL', cls: 'pk-tag--high' };
+          : c.kind === 'command' && c.exitCode === null ? { text: 'STOP', cls: '' }
+            : { text: 'FAIL', cls: 'pk-tag--high' };
   if (c.kind === 'trash') return { icon: 'trash', name: '移到回收站', n: `${c.items.length} 项 · ${formatSize(c.items.reduce((s, i) => s + i.bytes, 0))}`, tag };
   if (c.kind === 'command') return { icon: c.admin ? 'shield' : 'term', name: '跑一条命令', n: c.command.length > 22 ? `${c.command.slice(0, 21)}…` : c.command, tag };
   if (c.kind === 'rule') return { icon: 'plus', name: '加进一键清理', n: `${c.matches} 处 · ${formatSize(c.bytes)}`, tag };

@@ -37,11 +37,11 @@ const isFileName = (n: string) => /\.[a-z0-9]{2,5}$/i.test(n);
 const Expand = ({ zh, go }: { zh: string; go: () => void }) => (
   <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label={`展开${zh}`} title={`展开${zh}`} onClick={go}><i className="pk-i pk-i--expand" /></button>);
 
-function RecycleStrip({ bytes, count, onRecycle }: { bytes: number; count: number; onRecycle: () => Promise<void> }) {
+function RecycleStrip({ bytes, count, unit = '个文件', onRecycle }: { bytes: number; count: number; unit?: string; onRecycle: () => Promise<void> }) {
   return (
     <Slot name="stripLeft">
       <i className="pk-i pk-i--file dj-sel-ico" />
-      <span className="dj-cl-sum"><span className="dj-size">{formatSize(bytes)}</span><span className="dj-code">{count} 个文件</span></span>
+      <span className="dj-cl-sum"><span className="dj-size">{formatSize(bytes)}</span><span className="dj-code">{count} {unit}</span></span>
       <span className="dj-acts"><ConfirmButton key={count ? 'on' : 'off'} label="RECYCLE" busyLabel="MOVING…" tone="danger" sm disabled={!count} onConfirm={onRecycle} /></span>
     </Slot>
   );
@@ -262,7 +262,7 @@ export function LeftoversView({ store, driveId }: { store: CleanStore; driveId: 
             </div>)}
         </section>
       </div>
-      <RecycleStrip bytes={chosen.reduce((a, x) => a + x.bytes, 0)} count={chosen.length} onRecycle={() => store.recycle(chosen.map((x) => ({ driveId, nodeId: x.nodeId })))} />
+      <RecycleStrip bytes={chosen.reduce((a, x) => a + x.bytes, 0)} count={chosen.length} unit="个文件夹" onRecycle={() => store.recycle(chosen.map((x) => ({ driveId, nodeId: x.nodeId })))} />
     </>
   );
 }
@@ -278,7 +278,7 @@ export function SystemView({ store, driveId }: { store: CleanStore; driveId: str
       <section className="pk-mod" aria-label="系统占用">
         <p className="pk-mod-head"><span className="pk-mod-label">SYSTEM</span><span className="dj-name">系统占用</span>
           <span className="dj-cl-head-n">{items && <b>{formatSize(total)}</b>}</span></p>
-        <p className="dj-cl-hint t-small"><i className="pk-i pk-i--term pk-i--12" />只列大小：这些要用系统自己的办法处理，以后交给 Agent 出命令</p>
+        <p className="dj-cl-hint t-small"><i className="pk-i pk-i--term pk-i--12" />只列大小：这些要用系统或厂商自己的办法处理，可以问 Agent 怎么清</p>
         {st?.error && <p className="dj-cl-msg">读不出来：{st.error}</p>}
         <div className="pk-tree">
           {items?.map((s) => (

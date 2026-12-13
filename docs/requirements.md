@@ -35,11 +35,13 @@ DevJanitor 要做成的样子。每页具体长什么样以设计画布和代码
 |---|---|
 | 项目依赖和构建产物 | `node_modules`、Python 虚拟环境和 `__pycache__`、Rust 的 `target`、前端构建产物；只认项目里的（旁边有 `package.json`、`Cargo.toml` 这类标记） |
 | 下载缓存 | npm、pnpm、Yarn、Bun、pip、uv、Poetry、Conda、cargo、NuGet、Gradle、Maven、Go、Playwright、Electron；Electron App 的更新下载（`AppData\Local\*-updater`） |
-| App 缓存 | 浏览器（Edge、Chrome、Firefox……）、VS Code、Cursor、JetBrains、Slack、Discord、Steam、Overwolf 这些认得的；显卡着色器缓存（NVIDIA、AMD、Intel、DirectX 的 D3DSCache）；Squirrel 装的 App（`AppData\Local\<App>` 里有 `Update.exe`）的旧版本，只留最新的 `app-*` |
-| 系统 | 用户 Temp、你自己的崩溃转储、缩略图缓存、回收站（清空）；要管理员的（系统 Temp、Windows Update 下载缓存、系统的崩溃转储和错误报告、传递优化缓存）由助手清 |
+| App 缓存 | 浏览器（Edge、Chrome、Firefox……）、VS Code、Cursor、JetBrains、Slack、Discord、Steam（网页、着色器）、Overwolf 这些认得的；显卡着色器缓存（NVIDIA、AMD、Intel、DirectX 的 D3DSCache）；百度网盘下好不删的更新包；Squirrel 装的 App（`AppData\Local\<App>` 里有 `Update.exe`）的旧版本，只留最新的 `app-*`；要管理员的：Dell SupportAssist 快照、厂商安装包（`Downloaded Installations`）、Overwolf 安装包 |
+| 系统 | 用户 Temp、你自己的崩溃转储和错误报告、缩略图缓存、回收站（清空）；要管理员的由助手清：系统 Temp、Windows 更新下载缓存、传递优化缓存、系统的错误报告、日志和崩溃转储（含内核转储）、没人用的安装包（`Windows\Installer` 里没有程序登记的 `.msi` / `.msp`）、更新残留（`$WinREAgent` 这类） |
 
 - 顶栏两个选项：`C:` 和 `OTHERS`。OTHERS 把其他盘合在一张表里，一次清完；没扫过的盘在左边列出来，旁边有 SCAN。
-- 默认只勾下载缓存、显卡着色器缓存、App 旧版本和很久没动（默认 30 天，可改）的项目的依赖、构建产物。要管理员的标 ADMIN，默认不勾。
+- 默认勾：下载缓存；很久没动（默认 30 天，可改）的项目的依赖、构建产物；App 缓存里的 Steam、Overwolf 网页缓存、着色器缓存、百度网盘更新包、App 旧版本；系统里除缩略图和回收站以外的全部（要管理员的也勾，标 ADMIN）。
+- 默认不勾：浏览器、聊天软件、编辑器的缓存；缩略图、回收站；Dell 快照和厂商、Overwolf 安装包（删了 SupportAssist 退不回去，有的程序修复时会要安装包）。
+- 别的程序可能正在写的地方只清放久了的：Temp、日志、系统崩溃转储、没人用的安装包、Overwolf 安装包按每一项 1 天没动算；更新残留整个 10 天没动才列。
 - 正在用的不能清（开着的 App、在跑的开发服务器），点清理时再查一次。
 - 一键清理是直接删（进回收站腾不出空间）。
 
@@ -50,7 +52,11 @@ DevJanitor 要做成的样子。每页具体长什么样以设计画布和代码
 - 下载和桌面里的安装包和压缩包。
 - App 残留：`AppData`（Local、Roaming、LocalLow）、`ProgramData`、两个 `Program Files` 里，认不出是哪个装着的程序的文件夹（≥ 20 MB、30 天没动）。认的依据：注册表的卸载项、服务、商店 App、开始菜单、在跑的进程、PATH。`Program Files` 里的只列大小。游戏存档也可能在这里，挑之前看清。
 
-**只显示大小、不出按钮**：`pagefile.sys`、`hiberfil.sys`、WinSxS、还原点、`Windows.old`、WSL 和 Docker 的虚拟磁盘、`Windows\Installer` 里没有程序再用的安装包、Dell SupportAssist 的系统快照、`公用文档\Downloaded Installations`（厂商工具下的安装包）。这些要用系统自己的命令处理，交给 Agent 出命令卡片。
+**只显示大小**：`pagefile.sys`、`hiberfil.sys`、WinSxS、还原点、`Windows.old`、WSL 和 Docker 的虚拟磁盘。这些要用系统自己的命令处理，交给 Agent 出命令卡片。
+
+- WinSxS（系统组件库）有一个 SLIM 按钮：确认后用 Windows 自己的 DISM 清掉被新版本换下来的旧文件，原地显示进度、能停、完了写腾出多少。不加 `/ResetBase`，已装的更新照样能卸；不进一键清理。
+
+**扫描结果跟着变**：一键清理、移到回收站后树上直接摘掉；Agent 的命令卡片或 SLIM 跑完，自动把 C 盘和命令里提到的盘重扫一遍。重扫要弹 UAC、或那块盘只能慢扫时不自动扫，只提示点 RESCAN。
 
 ### 环境
 
@@ -93,7 +99,7 @@ DevJanitor 要做成的样子。每页具体长什么样以设计画布和代码
 
 ## 安全
 
-- **受保护的地方**（规则只写一份，一键清理、列表、三种卡片、Agent 加的规则都查）：`C:\Windows`、`Program Files`、`ProgramData` 里系统的部分、用户配置里的凭据和系统数据、DevJanitor 自己的数据。能看、名字能发给模型；一键清理永远不进；Agent 的卡片碰到它们标「受保护」、默认不勾、执行前再确认一次。
+- **受保护的地方**（规则只写一份，一键清理、列表、三种卡片、Agent 加的规则都查）：`C:\Windows`、`Program Files`、`ProgramData` 里系统的部分、用户配置里的凭据和系统数据、DevJanitor 自己的数据。能看、名字能发给模型；一键清理只进规则表里写死的那几处（要管理员的项和回收站）；Agent 的卡片碰到它们标「受保护」、默认不勾、执行前再确认一次。
 - **隐私文件夹**（我在设置里指定）：不进去看、不清理，名字也不发给模型。
 - **界面没有管理员权限**，只有助手有：读 MFT、清我勾上的管理员项、跑我确认过两次的命令（见 `architecture.md`「进程」）。每次开 App 最多问一次「是」。
 - **开发和测试不碰真磁盘**：在一个编出来的「假 C 盘」里扫、删、跑命令（见 `architecture.md`「运行方式」）。
@@ -162,6 +168,9 @@ DevJanitor 要做成的样子。每页具体长什么样以设计画布和代码
 | 2026-12-13 | Agent 的管理员命令在 App 里跑：点执行后再确认一次；出卡片前先查语法 |
 | 2026-12-13 | 清理页顶栏只有 C: 和 OTHERS，OTHERS 把其他盘合在一起、一次清完 |
 | 2026-12-13 | 磁盘页：文件树收起时的 TREE 按钮放进图例条，展开照旧浮在图上 |
+| 2026-12-13 | 一键清理多默认勾：用户 Temp（1 天没动的）、自己的崩溃转储和错误报告、Steam 和 Overwolf 网页缓存、Steam 着色器缓存、百度网盘更新包；要管理员的里系统临时和缓存、系统转储、没人用的安装包、更新残留也默认勾。浏览器、聊天软件、VS Code 照旧不勾（改掉 2026-12-10「Steam、Overwolf 默认不勾」） |
+| 2026-12-13 | Dell 快照和厂商安装包进一键清理，默认不勾（连同没人用的安装包，改掉 2026-12-11「只列大小」） |
+| 2026-12-13 | WinSxS 瘦身是「系统占用」里的一个按钮，不进一键清理，不加 `/ResetBase` |
 | 2026-12-13 | 接 Anthropic：Opus 5.5、Sonnet 5.5（默认）、Haiku 5.5，只连官方地址；DeepSeek 保留，选哪个模型就用哪家的 Key |
 
 Agent 自己定的（没问我，要改随时说）：只做 Windows 10 / 11 x64；界面中文，按钮和标签照 Peck 写英文大写；中文字体用系统的微软雅黑（Peck 在 Mac 上用的苹方 Windows 没有）；不做代码签名；文档照 Pomelo 那样分工；环境页认版本不跑程序（Windows 商店的 python.exe 占位一跑就开商店）。

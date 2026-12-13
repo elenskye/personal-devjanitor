@@ -4,7 +4,7 @@
 
 ## 现在（2026-12-13）
 
-- **v1.0.1 做完，装在站主的电脑上试用**；站主说行再做 v1.0.2（计划见 `docs/roadmap.md`）。还没有正式版，第一个是 v1.0.4。
+- **v1.0.2 做完，安装包打好了**（`target/release/bundle/nsis/`）；站主电脑上装着的还是 v1.0.1，当时开着，没替站主关；站主说行再做 v1.0.3（计划见 `docs/roadmap.md`）。还没有正式版，第一个是 v1.0.4。
 - 真机上验过：管理员命令卡片（RUN → CONFIRM → UAC → 删掉 → 输出回来）、双击 RUN 不会直接跑、DeepSeek 自己把卡片出全、TREE 按钮、C: / OTHERS、设置页。
 - 本机环境：Git、Node 22、pnpm 10.28、Rust（装在 `E:\DevTools`，`RUSTUP_HOME` / `CARGO_HOME`）、VS 2022 Build Tools。
 - 有的：外壳、沙盒（假 C:、D:、E:）、SQLite、扫描引擎、磁盘页、清理页、环境页、Agent、设置（含 ABOUT 和自动更新）、发版流程（做法见 `docs/architecture.md` 各节）。
@@ -15,13 +15,14 @@
 
 ## 没做完的
 
-- v1.0.1 没在真机上验的：一键清理里勾 ADMIN 项真清一次（会动真数据，留给站主）；真的 Anthropic Key（没有 Key，接口只按文档写、用编的回复测）；管理员命令跑到一半点 STOP。
-- 命令卡片跑完，扫描结果不会跟着变，要 RESCAN 才对得上（v1.0.2 一起做）。
-- Dell 快照（`C:\ProgramData\Dell\SARemediation\SystemRepair`）：第一张卡片用 `Remove-Item -Force` 删了一半、剩 2.84 GB，原因见 `docs/architecture.md`「Agent」；换了写法的卡片等站主点。
+- v1.0.2 没在真机上验的（都会动真数据或要点 UAC，留给站主）：真清一次 ADMIN 项（没人用的安装包约 2.4 GB、系统转储约 0.9 GB、Dell 快照约 3.5 GB）；SLIM 真跑一遍（DISM 的进度格式是按文档写的，读不出时只是不动、不影响结果）；命令卡片跑完自动重扫。
+- 本机的 `$WinREAgent`（约 2.4 GB）2026-12-11 还动过，要到 12-21 左右才会列进「更新残留」。
+- v1.0.1 没验的：真的 Anthropic Key（没有 Key，接口只按文档写、用编的回复测）；管理员命令跑到一半点 STOP。
 - `C:\dj-test` 是测试留下的空文件夹，可以删。
 - testing.md 没勾的：150% 缩放下的字体（这台是 125%）；普通遍历时点 STOP（这台遍历 5～6 秒，来不及点）；WSL、Docker、exFAT 的 U 盘、nvm / fnm / Volta / pyenv / scoop、OLD（这台都没有）；WindowsApps 列不出时的退路（这台列得出）；Key 的 CLEAR 和填错 Key（会动站主真的 Key，没做）；问我卡片（模型这轮没出）；CLEAN 几项和 Agent 规则重开后还在不在（Key、模型、深浅、隐私文件夹验过）。
 - 符号链接没验（没权限建），目录联接验过。
 - 桌面控制拖不动窗口（站主手拖可以），双击最大化可以。
+- 命令跑完自动重扫后，磁盘页钻进去的文件夹和选中的会回到最上层（节点编号每次扫描都变），清理页的勾会留着。
 - App 不记窗口最大化：每次开都是默认大小。
 - NVIDIA 的 DXCache 能长到 35 GB，多半是 NVIDIA 控制面板里「着色器缓存大小」设成了「无限制」；App 现在只管清，不提醒。
 - 在用检查只看进程的程序名和命令行，看不到进程的「当前目录」：在项目文件夹里开着的终端但没跑东西，不算在用。
@@ -30,7 +31,7 @@
 
 ## 等你做的
 
-1. 试用 v1.0.1；要用 Claude 就在设置里填 Anthropic Key（在 Claude Console 里建，按用量计费，和 claude.ai 的订阅分开）。
+1. 试用 v1.0.2：清理页点一次 CLEAN（要管理员的项也默认勾着），Dell 快照要清就自己勾上；「系统占用」里点 SLIM。要用 Claude 就在设置里填 Anthropic Key（在 Claude Console 里建，按用量计费，和 claude.ai 的订阅分开）。
 2. 看一眼「没做完的」里 testing.md 没勾的几项，要不要补验；要出正式版时（本机 Claude 会给步骤，见 `testing.md` 第 8 节）：私钥文件存进你的密码管理器，并在 GitHub 网页仓库的 Settings → Secrets and variables → Actions 里新建 `TAURI_SIGNING_PRIVATE_KEY`。
 
 ## 要留意

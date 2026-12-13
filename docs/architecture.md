@@ -56,6 +56,15 @@
 - **App 残留**：先收「装着的」：注册表卸载项（HKLM、WOW6432Node、HKCU）里的路径和名字、服务的程序路径、商店 App 的包名、开始菜单的快捷方式名、在跑的进程、PATH，缓存 30 秒。一个文件夹算有人认：路径在这些路径里面或上面；名字互相包含（短于 5 个字的不算）；或文件夹名里有一个 4 字以上、不是常见词的词对得上。别的一键清理规则（App 缓存类除外）认的、含 `Update.exe` 的（Squirrel 自己管）、受保护、隐私、30 天内动过的都不列。
 - **隐私文件夹**：树上只显示文件夹本身（关着、算受保护），里面的不列、不搜、不清，名字不发给模型。
 
+## APPS
+
+- 代码在 `crates/core/src/apps/`：`machine.rs` 读注册表卸载项（HKLM、WOW6432Node、HKCU）、商店 App 包（WinRT）、Steam 的清单和上次打开；`mod.rs` 合成一张表；`run.rs` 卸、清坏掉的记录；`residue.rs` 找剩下的；`sandbox.rs` 假的一套。只读地看一眼真机：`cargo run -p devjanitor-core --example appscheck`（加 `-- leftovers` 预演每个 App 卸完会剩什么）。
+- **上次打开**：资源管理器记的 UserAssist（按程序路径对到 App），游戏用 Steam 的 LastPlayed。
+- **等卸载完**：很多卸载程序会把自己拷到 Temp 再开一个、原来的马上退出，只等那一个进程不够。所以跟着它开出来的整串进程，同时看卸载项还在不在：记录没了就是卸完（窗口还开着的最多再等 30 秒）；进程都没了、记录还在就是没卸。交给别的程序卸的（Steam）没有进程可跟，等到记录消失或点 NEXT。
+- **要管理员的**：不经过助手，用 `ShellExecuteEx` 照平时双击那样开，Windows 自己问；商店 App 走 WinRT，不用管理员。
+- **剩下的文件夹**：名字先去掉版本号、位数、语言再比；认得准 = 卸载项写明的安装目录，或文件夹名和 App 名、注册表键名完全一样。还有别的 App 认领的、几家共用的（厂商文件夹）、系统的、隐私的都不列或不勾。移之前重新找一遍，只移还找得到的。
+- **BROKEN**：卸载程序写了完整路径、那块盘在、文件确实没有才算；用 `msiexec` 或 Windows 文件夹里的程序卸的不算。清之前再核对一遍，`.reg` 备份写在数据目录的 `registry-backup`；HKLM 的由助手删那一个键。
+
 ## 环境
 
 - 代码在 `crates/core/src/env/`：`sys.rs` 是「系统的样子」（路径在盘上哪、链接、PATH、环境变量、WSL 发行版、今天几号；真的读注册表和进程环境，沙盒是编好的表），`lang.rs` 六门大语言、`apps.rs` 包管理器 / Visual Studio / Android / JetBrains / VS Code 一家 / Docker / WSL 各有专门的认法，其余的在 `table.rs` 一张表里（装在哪、数据在哪；只有数据的从 10 MB 起才列），`unknown.rs` 认不出来的大文件夹，`eol.rs` 停更表，`pe.rs` 读 exe 里的版本信息。

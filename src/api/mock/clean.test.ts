@@ -50,7 +50,7 @@ describe('mock clean: one-click items', () => {
     expect(after.some((i) => i.item === 'target')).toBe(false);
     const venv = after.find((i) => i.rule === 'venv')!;
     expect(venv.inUse).toBe(null);
-    expect(await b.clean.check([venv.id])).toEqual([{ id: venv.id, inUse: null }]);
+    expect(await b.clean.check('C:', [venv.id])).toEqual([{ id: venv.id, inUse: null }]);
     expect((await b.drives())[0].usedBytes).toBe(r.summary.volumeUsed);
   });
 });

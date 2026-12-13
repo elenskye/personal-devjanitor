@@ -7,7 +7,8 @@
 //! - dl / app / sys: fixed places below the user profile (real: `%USERPROFILE%`, sandbox `Users\me`),
 //!   the system drive's root or every drive's root. Cache folders lose their contents (the folder stays);
 //!   file patterns (`thumbcache_*.db`) are deleted file by file.
-//! - admin rules are listed with their size and never cleaned by the app.
+//! - admin rules: places only an administrator can empty. The elevated helper cleans them and takes
+//!   nothing but the paths written here ([`is_place`]).
 //! - agent: rules the Agent added (RULE cards, `agent::store`): a pattern below the user profile, each
 //!   match deleted whole. Made at run time ([`agent_rule`]) and handed to [`super::Scope::agent`].
 
@@ -96,7 +97,7 @@ pub struct Rule {
     pub id: &'static str,
     pub group: Group,
     pub name: &'static str,
-    /// Needs admin: listed, never cleaned by the app.
+    /// Needs admin: cleaned by the elevated helper (`scan::helper`).
     pub admin: bool,
     /// Its places are protected but cleaning them is what the rule is for (the Recycle Bin).
     pub in_protected: bool,
@@ -373,7 +374,7 @@ pub const RULES: &[Rule] = &[
         holders: NONE,
     },
 
-    // ---- sys, admin: listed with their size, handed to Windows (never cleaned here)
+    // ---- sys, admin: the elevated helper empties these folders
     admin("windows-temp", "系统 Temp", &[r"Windows\Temp"]),
     admin("windows-update", "Windows 更新缓存", &[r"Windows\SoftwareDistribution\Download"]),
     admin("system-wer", "系统错误报告", &[r"ProgramData\Microsoft\Windows\WER"]),
@@ -385,6 +386,16 @@ pub const RULES: &[Rule] = &[
 
 pub fn rule(id: &str) -> Option<&'static Rule> {
     RULES.iter().find(|r| r.id == id)
+}
+
+/// Whether `rel` (below the drive root) is one of the places path rule `r` names.
+pub fn is_place(r: &Rule, rel: &str) -> bool {
+    let Find::Paths { paths, .. } = r.find else { return false };
+    let segs: Vec<&str> = rel.split('\\').collect();
+    paths.iter().any(|p| {
+        let want: Vec<&str> = p.split('\\').collect();
+        want.len() == segs.len() && want.iter().zip(&segs).all(|(w, s)| name_matches(w, s))
+    })
 }
 
 /// `CleanRule.id` prefix of the Agent's rules: `agent:<id>`.

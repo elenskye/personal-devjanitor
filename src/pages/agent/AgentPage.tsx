@@ -1,7 +1,7 @@
 // AGENT (R1-Agent, -NoKey): the conversation is the stage; the strip's prompt stays the one input. Right: MAP (what the cards
 // touch, outlined amber) and CARDS (this conversation's cards). Without a Key: one card, SET KEY. Steps stream in; a running
 // turn shows STOP; failed turns show why and RETRY.
-import { useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 import type { AgentCard } from '../../api/types';
 import { Slot } from '../../shell/Slots';
 import { ScanMeta } from '../disk/ScanMeta';
@@ -11,16 +11,18 @@ import { cardRow } from './Cards';
 import { Conversation, Question } from './Conversation';
 import { selectPending, useAgent, type AgentStore } from './store';
 import './agent.css';
-import { Who } from './Who';
+import { PROVIDERS, providerOf } from '../../lib/models';
+import { ModelContext, Who } from './Who';
 
 const EXAMPLES = ['C 盘还能腾出多少', 'docker 的空间能清吗'];
 
 export function NoKey({ go }: { go: () => void }) {
+  const who = PROVIDERS[providerOf(useContext(ModelContext))].name;
   return (
     <div className="dj-ak">
       <section className="pk-mod pk-mod--wait dj-cd dj-ak-card" aria-label="还没配 Key">
         <span className="pk-card-edge" aria-hidden="true"><i /><i /><i /><i /></span>
-        <p className="dj-cd-head"><span className="dj-cd-ico dj-cd-ico--wait"><i className="pk-i pk-i--lock" /></span><span className="dj-cd-title">还没配 DeepSeek 的 Key</span></p>
+        <p className="dj-cd-head"><span className="dj-cd-ico dj-cd-ico--wait"><i className="pk-i pk-i--lock" /></span><span className="dj-cd-title">还没配 {who} 的 Key</span></p>
         <p className="dj-cd-hint"><i className="pk-i pk-i--shield" />只发名字、路径、大小、时间</p>
         <div className="dj-cd-foot">
           <span className="dj-cd-hint"><i className="pk-i pk-i--lock" />存进凭据管理器</span><span className="dj-sp" />
@@ -98,7 +100,7 @@ export function AgentPage({ agent, disk, theme, go }: { agent: AgentStore; disk:
           {pending > 0 && <span className="dj-code dj-ag-pend">{pending} 张等你</span>}
         </span>
       </Slot>
-      <ScanMeta store={disk} driveId={current} />
+      <ScanMeta store={disk} drives={current ? [current] : []} />
       {(notice || toast) && <div className="dj-toast" role="status" key={notice ?? toast?.id}><p className="pk-toast"><i className={`pk-i pk-i--${notice || toast?.tone === 'bad' ? 'bang' : 'check'}`} />{notice ?? toast?.text}</p></div>}
     </div>
   );

@@ -44,7 +44,7 @@ describe('NumberField', () => {
 });
 
 describe('CleanSettings', () => {
-  it('group switches skip their rules; admin rules are listed but cannot be switched', async () => {
+  it('group switches skip their rules; a rule that needs admin switches like the others', async () => {
     resetMockBackend({ state: 'done', nodes: 4000 });
     let s: Settings = { ...MOCK_DEFAULTS };
     const save = vi.fn(async (p: Partial<Settings>) => { s = { ...s, ...p }; return s; });
@@ -59,9 +59,10 @@ describe('CleanSettings', () => {
     expect(screen.getByRole('switch', { name: '下载缓存' }).getAttribute('aria-checked')).toBe('false');
 
     fireEvent.click(screen.getByRole('button', { name: '系统：逐项开关' }));
-    const admin = screen.getAllByRole('switch').filter((b) => (b as HTMLButtonElement).disabled);
-    expect(admin.length).toBe(4);
-    expect(admin.every((b) => b.getAttribute('aria-checked') === 'false')).toBe(true);
+    const wu = screen.getByRole('switch', { name: 'Windows 更新缓存' });
+    expect(wu.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(wu);
+    await vi.waitFor(() => expect(s.skipRules).toContain('windows-update'));
   });
 });
 

@@ -3,7 +3,7 @@
 use super::devworld::DevWorld;
 use super::key::MemoryStore;
 use super::mock::{MockModel, Reply};
-use super::provider::Model;
+use super::provider::{Model, Provider};
 use super::run::{Agent, Brain, Options, Sink, MAX_ROUNDS};
 use super::types::*;
 use crate::error::Error;
@@ -210,14 +210,17 @@ fn command_card_plays_canned_output_in_the_sandbox() {
 }
 
 #[test]
-fn admin_command_is_copy_only() {
+fn admin_command_is_confirmed_twice() {
     let f = Fix::new(None);
     let t = f.ask("压缩一下 Docker 的 vhd");
     let card = f.card(&t.card_ids[0]);
     let CardBody::Command(cmd) = &card.body else { panic!() };
     assert!(cmd.admin && cmd.command.starts_with("Optimize-VHD"));
-    assert!(matches!(f.agent.card(&card.id, CardAction::Approve { items: None }), Err(Error::Refused(_))));
-    assert_eq!(f.card(&card.id).state, CardState::Waiting);
+    f.agent.card(&card.id, CardAction::Approve { items: None }).unwrap();
+    assert_eq!(f.card(&card.id).state, CardState::Confirm, "one click runs nothing");
+    f.agent.card(&card.id, CardAction::Confirm).unwrap();
+    f.wait();
+    assert_eq!(f.card(&card.id).state, CardState::Done);
     // spotted by Rust even when the model doesn't say admin
     let m = script(vec![
         tools(&[(
@@ -230,6 +233,41 @@ fn admin_command_is_copy_only() {
     let t = f.ask("x");
     let CardBody::Command(cmd) = &f.card(&t.card_ids[0]).body else { panic!() };
     assert!(cmd.admin);
+}
+
+/// An answer that only asks whether to make a card is sent back once; the card comes in the same turn.
+#[test]
+fn asking_to_make_a_card_is_sent_back_once() {
+    let propose = tools(&[(
+        "propose_command",
+        json!({ "command": "docker system prune -f", "what": "清没用的镜像", "risk": "low" }),
+    )]);
+    let m = script(vec![
+        Reply::Text("Docker 里能清 12 GB。要不要我出卡片？".into()),
+        propose,
+        Reply::Text("点卡片就跑。".into()),
+    ]);
+    let f = Fix::new(Some(m));
+    let t = f.ask("Docker 能清吗");
+    assert_eq!((t.state, t.card_ids.len()), (TurnState::Done, 1), "{}", t.answer);
+    // once only: a model that keeps asking still ends
+    let ask = || Reply::Text("需要我清理的话，说一声。".into());
+    let f = Fix::new(Some(script(vec![ask(), ask()])));
+    let t = f.ask("x");
+    assert_eq!((t.state, t.card_ids.len()), (TurnState::Done, 0));
+    // says it made one and didn't: told so, and the card comes
+    let claim = || Reply::Text("卡片出好了，点一下就跑。".into());
+    let propose = tools(&[(
+        "propose_command",
+        json!({ "command": "docker system prune -f", "what": "清没用的镜像", "risk": "low" }),
+    )]);
+    let f = Fix::new(Some(script(vec![ask(), claim(), propose, Reply::Text("点卡片就跑。".into())])));
+    assert_eq!(f.ask("x").card_ids.len(), 1);
+    // never comes: the answer ends with the truth
+    let f = Fix::new(Some(script(vec![ask(), claim(), claim()])));
+    let t = f.ask("x");
+    assert_eq!((t.state, t.card_ids.len()), (TurnState::Done, 0));
+    assert!(t.answer.ends_with("（这一问没有出成新卡片。）"), "{}", t.answer);
 }
 
 #[test]
@@ -444,7 +482,7 @@ fn model_errors_fail_the_turn() {
 
 #[test]
 fn no_key_and_the_key_stays_out_of_the_db() {
-    let f = Fix::with(None, Brain::DeepSeek, Settings::default());
+    let f = Fix::with(None, Brain::Live, Settings::default());
     assert!(matches!(f.agent.ask("x", None), Err(Error::NoKey)));
     let st = f.agent.state();
     assert!(!st.key_set && st.model == "deepseek-flash" && st.turns.is_empty());
@@ -454,7 +492,7 @@ fn no_key_and_the_key_stays_out_of_the_db() {
     let t = TempDir::new("agent-key");
     let world = Arc::new(DevWorld::new(&t.path().join("data"), &['C']).unwrap());
     let dbf = t.path().join("app.db");
-    let opts = Options { brain: Brain::DeepSeek, pace: Duration::ZERO, model: Some(m) };
+    let opts = Options { brain: Brain::Live, pace: Duration::ZERO, model: Some(m) };
     let agent = Agent::new(
         world,
         Arc::new(Rec::default()),
@@ -463,8 +501,9 @@ fn no_key_and_the_key_stays_out_of_the_db() {
         opts,
     )
     .unwrap();
-    agent.key_set_text(&format!("  {secret} ")).unwrap();
-    assert!(agent.state().key_set);
+    agent.key_set_text(Provider::DeepSeek, &format!("  {secret} ")).unwrap();
+    let st = agent.state();
+    assert!(st.key_set && st.keys == AgentKeys { deepseek: true, anthropic: false });
     agent.ask("我的 key 是什么", None).unwrap();
     while !agent.idle() {
         std::thread::sleep(Duration::from_millis(5));

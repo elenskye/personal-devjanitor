@@ -1,13 +1,32 @@
-// The lists you pick from (R1-Clean-Lists): DUPES (left, with BIG / INSTALLERS / SYSTEM previews on the right), and the
+// The lists you pick from (R1-Clean-Lists), the shown drives merged, largest first: DUPES (left, with BIG / INSTALLERS / SYSTEM previews on the right), and the
 // full BIG / INSTALLERS / LEFTOVERS (a check per row) and SYSTEM (sizes and how each is handled, no buttons) views. What is checked
 // goes to the Recycle Bin in one Windows operation: RECYCLE in the strip, CONFIRM in place.
+import { useMemo } from 'react';
 import type { DupeGroup, Leftover, ListResult, ListRow, SystemItem } from '../../api/types';
 import { formatDate, formatSize } from '../../lib/size';
 import { ConfirmButton } from '../../shell/ConfirmButton';
 import { Slot } from '../../shell/Slots';
 import { Blocks, Check, folderOf, tilde } from './parts';
 import { canCheck, copyKey, dupeTotals, keepOf } from './select';
-import { useClean, type CleanStore, type View } from './store';
+import { useClean, type CleanStore, type Loaded, type View } from './store';
+
+/** One list kind over the shown drives: what has loaded, as one; null until something has. */
+function useMerged<T>(store: CleanStore, kind: 'big' | 'packs' | 'left' | 'sys', driveIds: readonly string[], join: (xs: T[]) => T) {
+  const by = useClean(store, (s) => s[kind]) as Readonly<Record<string, Loaded<T>>>;
+  const key = driveIds.join(' ');
+  return useMemo(() => {
+    const got = key.split(' ').flatMap((d) => (by[d] ? [{ d, ...by[d] }] : []));
+    const data = got.flatMap((g) => (g.data ? [g.data] : []));
+    return { data: data.length ? join(data) : null, error: got.filter((g) => g.error).map((g) => `${driveIds.length > 1 ? `${g.d} ` : ''}${g.error}`).join('；') || null };
+  }, [by, key]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+const joinLists = (xs: ListResult[]): ListResult => ({
+  total: xs.reduce((a, x) => a + x.total, 0), totalBytes: xs.reduce((a, x) => a + x.totalBytes, 0),
+  rows: xs.flatMap((x) => x.rows).sort((a, b) => b.alloc - a.alloc),
+});
+const joinLeft = (xs: Leftover[][]) => xs.flat().sort((a, b) => b.bytes - a.bytes);
+/** Several drives: only what is there (each would list its own empty rows). */
+const joinSys = (xs: SystemItem[][]) => (xs.length > 1 ? xs.flat().filter((s) => s.bytes > 0).sort((a, b) => b.bytes - a.bytes) : xs[0]);
 
 const DAY = 864e5;
 /** "7 个月" / "12 天" (the design's ages). */
@@ -56,7 +75,7 @@ function BigPreview({ r, go }: { r: ListResult | null; go: (v: View) => void }) 
         <span className="pk-mod-note dj-code">{r ? `${r.total} 个 · ${formatSize(r.totalBytes)}` : '…'}</span><Expand zh="大文件" go={() => go('big')} /></p>
       <div className="pk-tree">
         {r?.rows.slice(0, 5).map((x) => (
-          <div key={x.id} className="pk-row dj-cl-r"><i className="pk-i pk-i--file pk-i--12" /><span className="pk-row-name" title={x.path}><em>{folderOf(x.path)}</em>{x.name}</span>
+          <div key={`${x.driveId}${x.id}`} className="pk-row dj-cl-r"><i className="pk-i pk-i--file pk-i--12" /><span className="pk-row-name" title={x.path}><em>{folderOf(x.path)}</em>{x.name}</span>
             <span className={`dj-cl-age${x.old ? ' is-old' : ''}`}>{x.old && <i className="pk-i pk-i--clock pk-i--12" />}<span className="dj-code">{age(x.modified)}</span></span>
             <span className="dj-code dj-cl-sz">{formatSize(x.alloc)}</span></div>))}
       </div>
@@ -71,7 +90,7 @@ function PackPreview({ r, go }: { r: ListResult | null; go: (v: View) => void })
         <span className="pk-mod-note dj-code">{r ? `${r.total} 个 · ${formatSize(r.totalBytes)}` : '…'}</span><Expand zh="安装包和压缩包" go={() => go('packs')} /></p>
       <div className="pk-tree">
         {r?.rows.slice(0, 4).map((x) => (
-          <div key={x.id} className="pk-row dj-cl-r--2"><i className="pk-i pk-i--file pk-i--12" />
+          <div key={`${x.driveId}${x.id}`} className="pk-row dj-cl-r--2"><i className="pk-i pk-i--file pk-i--12" />
             <span className="pk-row-name" title={x.path}><em>{folderOf(x.path).replace(/^~\\(Downloads|Desktop)\\/, '')}</em>{x.name}</span>
             <span className="dj-code dj-cl-sz">{formatSize(x.alloc)}</span></div>))}
       </div>
@@ -85,7 +104,7 @@ function SysPreview({ items, go }: { items: SystemItem[] | null; go: (v: View) =
       <p className="pk-mod-head"><span className="pk-mod-label">SYSTEM</span><span className="dj-name">系统占用</span><span className="pk-mod-note" /><Expand zh="系统占用" go={() => go('sys')} /></p>
       <div className="pk-tree">
         {items?.map((s) => (
-          <div key={s.kind} className={`pk-row dj-cl-r--sys${s.bytes ? '' : ' is-none'}`} title={SYS_NOTE[s.kind]}>
+          <div key={s.driveId + s.path} className={`pk-row dj-cl-r--sys${s.bytes ? '' : ' is-none'}`} title={SYS_NOTE[s.kind]}>
             <i className={`pk-i pk-i--${isFileName(s.name) || s.kind === 'windowsOld' ? 'file' : 'folder'} pk-i--12`} />
             <span className="dj-cl-sn">{isFileName(s.name) || /^[A-Za-z.]+$/.test(s.name) ? <span className="dj-code">{s.name}</span> : <span className="dj-name">{s.name}</span>}</span>
             <span className="dj-code dj-cl-sz">{s.bytes ? formatSize(s.bytes) : '—'}</span>
@@ -156,10 +175,11 @@ function DupesModule({ store, driveIds }: { store: CleanStore; driveIds: string[
   );
 }
 
-export function DupesView({ store, driveId, others, go }: { store: CleanStore; driveId: string; others: string[]; go: (v: View) => void }) {
-  const big = useClean(store, (s) => s.big[driveId]?.data ?? null);
-  const packs = useClean(store, (s) => s.packs[driveId]?.data ?? null);
-  const sys = useClean(store, (s) => s.sys[driveId]?.data ?? null);
+/** Copies are looked for over every scanned drive (`others` too): one may sit on C:, the other on D:. */
+export function DupesView({ store, driveIds, others, go }: { store: CleanStore; driveIds: string[]; others: string[]; go: (v: View) => void }) {
+  const big = useMerged(store, 'big', driveIds, joinLists).data;
+  const packs = useMerged(store, 'packs', driveIds, joinLists).data;
+  const sys = useMerged(store, 'sys', driveIds, joinSys).data;
   const d = useClean(store, (s) => s.dupes);
   const t = d.result ? dupeTotals(d.result.groups, d.picks) : { bytes: 0, count: 0 };
   const items = d.result ? d.result.groups.flatMap((g) => g.copies.filter((c) => d.picks.has(copyKey(c))).map((c) => ({ driveId: c.driveId, nodeId: c.nodeId }))) : [];
@@ -167,7 +187,7 @@ export function DupesView({ store, driveId, others, go }: { store: CleanStore; d
     <>
       <div className="dj-cl-main dj-cl-main--fill">
         <div className="dj-cl-grid">
-          <DupesModule store={store} driveIds={[driveId, ...others]} />
+          <DupesModule store={store} driveIds={[...driveIds, ...others]} />
           <div className="dj-cl-side"><BigPreview r={big} go={go} /><PackPreview r={packs} go={go} /><SysPreview items={sys} go={go} /></div>
         </div>
       </div>
@@ -191,12 +211,13 @@ function FileRow({ x, on, toggle, ageCol }: { x: ListRow; on: boolean; toggle: (
   );
 }
 
-export function FileListView({ store, driveId, kind, bigMinBytes, bigOldDays }: { store: CleanStore; driveId: string; kind: 'big' | 'packs'; bigMinBytes: number; bigOldDays: number }) {
-  const st = useClean(store, (s) => s[kind][driveId]);
-  const picks = useClean(store, () => store.listPicks(kind, driveId));
-  const r = st?.data ?? null;
+export function FileListView({ store, driveIds, kind, bigMinBytes, bigOldDays }: { store: CleanStore; driveIds: string[]; kind: 'big' | 'packs'; bigMinBytes: number; bigOldDays: number }) {
+  const st = useMerged(store, kind, driveIds, joinLists);
+  useClean(store, (s) => s.listPicks);
+  const r = st.data;
   const rows = r?.rows ?? [];
-  const chosen = rows.filter((x) => picks.has(copyKey({ driveId, nodeId: x.id })) && !x.lock);
+  const at = (x: ListRow) => ({ driveId: x.driveId, nodeId: x.id });
+  const chosen = rows.filter((x) => store.isPicked(kind, at(x)) && !x.lock);
   const big = kind === 'big';
   return (
     <>
@@ -211,16 +232,16 @@ export function FileListView({ store, driveId, kind, bigMinBytes, bigOldDays }: 
             {big ? <><i className="pk-i pk-i--clock pk-i--12" />≥ {formatSize(bigMinBytes)}；{bigOldDays} 天没改过的标了钟。选了的移到回收站</>
               : <><i className="pk-i pk-i--file pk-i--12" />下载和桌面里的安装包、压缩包。选了的移到回收站</>}
           </p>
-          {st?.error && <p className="dj-cl-msg">读不出来：{st.error}</p>}
+          {st.error && <p className="dj-cl-msg">读不出来：{st.error}</p>}
           {r && (
             <div className="dj-cl-scroll" role="group" aria-label={big ? '大文件' : '安装包和压缩包'}>
               {rows.length === 0 ? <p className="dj-cl-msg">没有</p>
-                : rows.map((x) => <FileRow key={x.id} x={x} ageCol={big} on={picks.has(copyKey({ driveId, nodeId: x.id }))} toggle={() => store.toggleRow(kind, driveId, copyKey({ driveId, nodeId: x.id }))} />)}
+                : rows.map((x) => <FileRow key={copyKey(at(x))} x={x} ageCol={big} on={store.isPicked(kind, at(x))} toggle={() => store.toggleRow(kind, x.driveId, copyKey(at(x)))} />)}
               {r.total > rows.length && <p className="dj-cl-more dj-code">还有 {r.total - rows.length} 个更小的没列出</p>}
             </div>)}
         </section>
       </div>
-      <RecycleStrip bytes={chosen.reduce((a, x) => a + x.alloc, 0)} count={chosen.length} onRecycle={() => store.recycle(chosen.map((x) => ({ driveId, nodeId: x.id })))} />
+      <RecycleStrip bytes={chosen.reduce((a, x) => a + x.alloc, 0)} count={chosen.length} onRecycle={() => store.recycle(chosen.map(at))} />
     </>
   );
 }
@@ -240,12 +261,11 @@ function LeftRow({ x, on, toggle }: { x: Leftover; on: boolean; toggle: () => vo
   );
 }
 
-export function LeftoversView({ store, driveId }: { store: CleanStore; driveId: string }) {
-  const st = useClean(store, (s) => s.left[driveId]);
-  const picks = useClean(store, () => store.listPicks('left', driveId));
-  const rows = st?.data ?? null;
-  const key = (x: Leftover) => copyKey({ driveId, nodeId: x.nodeId });
-  const chosen = (rows ?? []).filter((x) => picks.has(key(x)) && !x.protected);
+export function LeftoversView({ store, driveIds }: { store: CleanStore; driveIds: string[] }) {
+  const st = useMerged(store, 'left', driveIds, joinLeft);
+  useClean(store, (s) => s.listPicks);
+  const rows = st.data;
+  const chosen = (rows ?? []).filter((x) => store.isPicked('left', x) && !x.protected);
   const total = (rows ?? []).reduce((a, x) => a + x.bytes, 0);
   return (
     <>
@@ -254,24 +274,24 @@ export function LeftoversView({ store, driveId }: { store: CleanStore; driveId: 
           <p className="pk-mod-head"><span className="pk-mod-label">LEFTOVERS</span><span className="dj-name">App 残留</span>
             <span className="dj-cl-head-n"><span className="dj-code">{rows ? `${rows.length} 个 ·` : '…'}</span>{rows && <b>{formatSize(total)}</b>}</span></p>
           <p className="dj-cl-hint t-small"><i className="pk-i pk-i--clock pk-i--12" />AppData、ProgramData、Program Files 里没有已装程序认领的文件夹（≥ 20 MB，30 天没动）。游戏的可能有存档，看清再选；选了的移到回收站</p>
-          {st?.error && <p className="dj-cl-msg">读不出来：{st.error}</p>}
+          {st.error && <p className="dj-cl-msg">读不出来：{st.error}</p>}
           {rows && (
             <div className="dj-cl-scroll" role="group" aria-label="App 残留">
               {rows.length === 0 ? <p className="dj-cl-msg">没有</p>
-                : rows.map((x) => <LeftRow key={x.nodeId} x={x} on={picks.has(key(x))} toggle={() => store.toggleRow('left', driveId, key(x))} />)}
+                : rows.map((x) => <LeftRow key={copyKey(x)} x={x} on={store.isPicked('left', x)} toggle={() => store.toggleRow('left', x.driveId, copyKey(x))} />)}
             </div>)}
         </section>
       </div>
-      <RecycleStrip bytes={chosen.reduce((a, x) => a + x.bytes, 0)} count={chosen.length} unit="个文件夹" onRecycle={() => store.recycle(chosen.map((x) => ({ driveId, nodeId: x.nodeId })))} />
+      <RecycleStrip bytes={chosen.reduce((a, x) => a + x.bytes, 0)} count={chosen.length} unit="个文件夹" onRecycle={() => store.recycle(chosen.map((x) => ({ driveId: x.driveId, nodeId: x.nodeId })))} />
     </>
   );
 }
 
 // ---------------------------------------------------------------- SYSTEM (full)
 
-export function SystemView({ store, driveId }: { store: CleanStore; driveId: string }) {
-  const st = useClean(store, (s) => s.sys[driveId]);
-  const items = st?.data ?? null;
+export function SystemView({ store, driveIds }: { store: CleanStore; driveIds: string[] }) {
+  const st = useMerged(store, 'sys', driveIds, joinSys);
+  const items = st.data;
   const total = (items ?? []).reduce((a, s) => a + s.bytes, 0);
   return (
     <div className="dj-cl-main">
@@ -279,10 +299,10 @@ export function SystemView({ store, driveId }: { store: CleanStore; driveId: str
         <p className="pk-mod-head"><span className="pk-mod-label">SYSTEM</span><span className="dj-name">系统占用</span>
           <span className="dj-cl-head-n">{items && <b>{formatSize(total)}</b>}</span></p>
         <p className="dj-cl-hint t-small"><i className="pk-i pk-i--term pk-i--12" />只列大小：这些要用系统或厂商自己的办法处理，可以问 Agent 怎么清</p>
-        {st?.error && <p className="dj-cl-msg">读不出来：{st.error}</p>}
+        {st.error && <p className="dj-cl-msg">读不出来：{st.error}</p>}
         <div className="pk-tree">
           {items?.map((s) => (
-            <div key={s.kind} className={`dj-cl-srow${s.bytes ? '' : ' is-none'}`}>
+            <div key={s.driveId + s.path} className={`dj-cl-srow${s.bytes ? '' : ' is-none'}`}>
               <i className={`pk-i pk-i--${isFileName(s.name) || s.kind === 'windowsOld' ? 'file' : 'folder'} pk-i--12`} />
               <span className="dj-cl-what">
                 {isFileName(s.name) || /^[A-Za-z.]+$/.test(s.name) ? <span className="dj-code">{s.name}</span> : <span className="dj-name">{s.name}</span>}
@@ -291,6 +311,7 @@ export function SystemView({ store, driveId }: { store: CleanStore; driveId: str
               <span className="dj-cl-note">{s.bytes ? SYS_NOTE[s.kind] : '没有'}</span>
               <span className="dj-code dj-cl-sz">{s.bytes ? formatSize(s.bytes) : '—'}</span>
             </div>))}
+          {items?.length === 0 && <p className="dj-cl-msg">没有</p>}
         </div>
       </section>
     </div>

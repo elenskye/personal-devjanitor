@@ -44,6 +44,11 @@ impl Place {
         Ok(Place { letter: letter.to_ascii_uppercase(), sandbox })
     }
 
+    /// A real drive.
+    pub fn real(letter: char) -> Place {
+        Place { letter: letter.to_ascii_uppercase(), sandbox: None }
+    }
+
     /// A drive whose root is a folder: what the sandbox's fake drives are; tests point it at a temp dir.
     /// Recycled items go to `bin`.
     pub fn rooted(letter: char, root: PathBuf, bin: PathBuf) -> Place {
@@ -183,18 +188,6 @@ pub fn not_private(tree: &Tree, labels: &Labels, id: NodeId) -> Result<()> {
         return Err(Error::Refused(format!("{} is or holds a privacy folder", tree.path(id))));
     }
     Ok(())
-}
-
-/// Windows Settings → System → Storage (where the admin-only cleanups live).
-pub fn open_storage_settings() -> Result<()> {
-    #[cfg(windows)]
-    {
-        win::open_uri("ms-settings:storagesense")
-    }
-    #[cfg(not(windows))]
-    {
-        Err(Error::Unsupported("Windows Settings".into()))
-    }
 }
 
 /// The Recycle Bin in Explorer (a TRASH card's BIN); sandbox: its own recycle folder.

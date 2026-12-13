@@ -56,9 +56,8 @@ const item: ItemApi = {
 const clean: CleanApi = {
   rules: () => be().then((b) => b.clean.rules()),
   items: (id) => be().then((b) => b.clean.items(id)),
-  check: (ids) => be().then((b) => b.clean.check(ids)),
+  check: (id, ids) => be().then((b) => b.clean.check(id, ids)),
   run: (id, ids) => be().then((b) => b.clean.run(id, ids)),
-  openWindows: async () => {},
   onProgress: (cb) => be().then((b) => b.clean.onProgress(cb)),
 };
 const list: ListApi = {
@@ -89,8 +88,8 @@ const agent: AgentApi = {
   retry: (id) => ag().then((a) => a.retry(id)),
   fresh: () => ag().then((a) => a.fresh()),
   card: (id, action) => ag().then((a) => a.card(id, action)),
-  keySet: (key) => ag().then((a) => a.keySet(key)),
-  keyClear: () => ag().then((a) => a.keyClear()),
+  keySet: (p, key) => ag().then((a) => a.keySet(p, key)),
+  keyClear: (p) => ag().then((a) => a.keyClear(p)),
   skillGet: () => ag().then((a) => a.skillGet()),
   skillSet: (text) => ag().then((a) => a.skillSet(text)),
   rules: () => ag().then((a) => a.rules()),

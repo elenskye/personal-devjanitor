@@ -22,5 +22,5 @@ export async function applyDemo(store: CleanStore, driveId: string) {
   if (!one?.items) return;
   const temp = one.items.find((i) => i.rule === 'user-temp');
   store.setPicks(driveId, new Set([...one.picks, ...(temp ? [temp.id] : [])]));
-  await store.run(driveId);
+  await store.run([driveId]);
 }

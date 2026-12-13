@@ -18,6 +18,12 @@
 .dj-cl-nav.is-on em{color:var(--color-text-2)}
 .dj-cl-sep{display:block;height:0;margin:var(--space-4) var(--space-6);border-top:1px dotted var(--color-line-strong)}
 
+/* shown drives without a scan (under the rail, or alone on the empty page) */
+.dj-cl-miss{display:flex;flex-direction:column;gap:var(--space-3);margin-top:var(--space-4);padding:var(--space-6) var(--space-6) 0 var(--space-7);border-top:1px dotted var(--color-line-strong)}
+.dj-cl-miss p{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:var(--space-4);min-height:26px;margin:0;color:var(--color-text-3)}
+.dj-cl-miss .dj-code{color:var(--color-text)}
+.dj-cl-empty .dj-cl-miss{margin:0;padding:0;border:0}
+
 /* group module */
 .dj-cl-ghead{gap:var(--space-4);margin-bottom:var(--space-4)}
 .dj-cl-gcheck{display:flex;margin:0 var(--space-2) 0 0;padding:0;border:0;background:none;cursor:pointer}

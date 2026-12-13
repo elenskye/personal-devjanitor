@@ -83,7 +83,7 @@ describe('mock Agent: other scenarios', () => {
     w.off();
   });
 
-  it('docker → COMMAND card; RUN streams output and ends EXIT 0; the admin variant refuses RUN', async () => {
+  it('docker → COMMAND card; RUN streams output and ends EXIT 0; the admin variant asks first', async () => {
     const w = await watch();
     const t = await mockApi.agent.ask('docker 能清吗', null);
     await settle(w, t.id);
@@ -100,7 +100,10 @@ describe('mock Agent: other scenarios', () => {
     await settle(w, a.id);
     const admin = w.cards.get(w.turns.get(a.id)!.cardIds[0]) as CommandCard;
     expect(admin.admin).toBe(true);
-    await expect(mockApi.agent.card(admin.id, { act: 'approve' })).rejects.toMatchObject({ code: 'refused' });
+    expect((await mockApi.agent.card(admin.id, { act: 'approve' })).state).toBe('confirm');
+    expect((await mockApi.agent.card(admin.id, { act: 'back' })).state).toBe('waiting');
+    await mockApi.agent.card(admin.id, { act: 'approve' });
+    expect((await mockApi.agent.card(admin.id, { act: 'confirm' })).state).toBe('running');
     w.off();
   });
 
@@ -130,10 +133,12 @@ describe('mock Agent: other scenarios', () => {
 
 describe('mock Agent: Key, skill, state', () => {
   it('keySet / keyClear; asking without a Key is noKey', async () => {
-    await mockApi.agent.keyClear();
+    await mockApi.agent.keyClear('deepseek');
     expect((await mockApi.agent.state()).keySet).toBe(false);
     await expect(mockApi.agent.ask('hi', null)).rejects.toMatchObject({ code: 'noKey' });
-    await mockApi.agent.keySet('sk-test');
+    await mockApi.agent.keySet('anthropic', 'sk-test');
+    expect((await mockApi.agent.state())).toMatchObject({ keySet: false, keys: { deepseek: false, anthropic: true } });
+    await mockApi.agent.keySet('deepseek', 'sk-test');
     expect((await mockApi.agent.state()).keySet).toBe(true);
     expect(JSON.stringify(await mockApi.agent.state())).not.toContain('sk-test');
   });

@@ -1,4 +1,4 @@
-// The 30 px bar under the map (R1-Disk legendBar): TYPE / CLEAN, then the map root's bytes as one row of blocks —
+// The 30 px bar under the map (R1-Disk legendBar): TREE while the tree is shut, TYPE / CLEAN, then the map root's bytes as one row of blocks —
 // by category (TYPE), or by cleanability (CLEAN, R1-Disk-Clean: 一键能清 · 要你定 · 不用动 · 受保护). Clicking a category
 // opens its extensions above it (decided 2026-12-08); clicking an extension lights those files on the map.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -21,6 +21,8 @@ export interface LegendProps {
   types?: { store: DiskStore; driveId: string; root: number; lit: { cat: Cat; ext: string } | null };
   /** The look switch; absent = TYPE only (no clean data yet). */
   look?: { look: Look; set: (l: Look) => void; cleans: number[] | null };
+  /** The shut file tree's button (here, not over the map: it hid a block's name); absent while the tree is open. */
+  openTree?: () => void;
 }
 
 const CLEAN_SEGS = [
@@ -74,7 +76,7 @@ function TypesPop({ store, driveId, root, cat, left, total, onClose }: { store: 
   );
 }
 
-export function Legend({ cats, gap = 0, todo = 0, faded, types, look }: LegendProps) {
+export function Legend({ cats, gap = 0, todo = 0, faded, types, look, openTree }: LegendProps) {
   const row = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(1290);
   const [pop, setPop] = useState<{ cat: Cat; left: number } | null>(null);
@@ -97,6 +99,7 @@ export function Legend({ cats, gap = 0, todo = 0, faded, types, look }: LegendPr
       disabled={!look} onClick={() => { setPop(null); look?.set(l); }}>{label}</button>);
   return (
     <div className={`dj-legend dj-legend--${clean ? 'clean' : 'cat'}${faded ? ' is-faded' : ''}`}>
+      {openTree && <div className="dj-look dj-treechip"><button type="button" className="pk-chip pk-chip--sm" aria-label="展开文件树" onClick={openTree}><i className="pk-i pk-i--expand pk-i--12" />TREE</button></div>}
       <div className="dj-look" role="group" aria-label="树图上色">
         {chip('cat', 'TYPE')}
         {chip('clean', 'CLEAN')}

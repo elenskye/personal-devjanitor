@@ -1,20 +1,19 @@
 // SET · AGENT (designed here in Peck's style, consistent with CLEAN / PRIVACY; R1-Set notes the block as Phase 7):
-//   KEY      masked input + SAVE (the Key goes to the Credential Manager and is dropped here at once), then 已配 + CLEAR
-//   MODEL    deepseek-flash (DEFAULT) / deepseek-v4-pro, saved with the other settings
+//   KEY      one per provider: masked input + SAVE (the Key goes to the Credential Manager and is dropped here at once), then 已配 + CLEAR
+//   MODEL    two DeepSeek, three Claude (lib/models.ts); the chosen model decides whose Key is used
 //   SKILL    the instructions sent to the model: EDIT opens the editor (SkillEditor.tsx)
 // and, as its own module, the rules the Agent added (RULE card ADD), each with remove.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { AgentRule, AgentSkill, Settings } from '../../api/types';
+import type { AgentRule, AgentSkill, Provider, Settings } from '../../api/types';
+import { defaultModel, MODELS, PROVIDERS, providerOf } from '../../lib/models';
 import { useAgent, type AgentStore } from '../agent/store';
 import type { Save } from './CleanSettings';
 
-export const MODELS = [
-  { id: 'deepseek-flash', name: 'deepseek-flash', note: '快、便宜', isDefault: true },
-  { id: 'deepseek-v4-pro', name: 'deepseek-v4-pro', note: '更强，更贵', isDefault: false },
-] as const;
+const pickModel = (agent: AgentStore, save: Save, id: string) => save({ agentModel: id }).then((s) => agent.setModel(s.agentModel), () => {});
 
-function KeyRow({ agent }: { agent: AgentStore }) {
-  const keySet = useAgent(agent, (s) => s.keySet);
+function KeyRow({ agent, who, saved, hint }: { agent: AgentStore; who: Provider; /** After a Key went in. */ saved: () => void; hint?: string }) {
+  const P = PROVIDERS[who];
+  const keySet = useAgent(agent, (s) => s.keys[who]);
   // uncontrolled on purpose: the Key lives in the input only, never in React state, and is wiped the moment it is sent
   const input = useRef<HTMLInputElement>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -26,44 +25,46 @@ function KeyRow({ agent }: { agent: AgentStore }) {
     el.value = '';
     setBusy(true);
     try {
-      await agent.saveKey(key);
+      await agent.saveKey(who, key);
       setErr(null);
+      saved();
     } catch (e) {
       setErr(`没存上：${(e as { message?: string })?.message ?? '凭据管理器不让写'}`);
     } finally { setBusy(false); }
   };
   const clear = async () => {
     setBusy(true);
-    try { await agent.clearKey(); setErr(null); } catch (e) { setErr(`没清掉：${(e as { message?: string })?.message ?? ''}`); } finally { setBusy(false); }
+    try { await agent.clearKey(who); setErr(null); } catch (e) { setErr(`没清掉：${(e as { message?: string })?.message ?? ''}`); } finally { setBusy(false); }
   };
   const onKey = (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void save(); } };
   return (
     <div className="dj-set-row">
-      <span className="dj-name">DeepSeek Key</span>
+      <span className="dj-name">{P.keyName}</span>
       <div className="dj-set-ctl dj-set-key">
         {keySet
           ? <div className="dj-set-line">
             <span className="dj-set-ok t-small"><i className="pk-i pk-i--check pk-i--12" />已配</span><span className="dj-code dj-set-masked">sk-••••••••</span><span className="dj-sp" />
-            <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm" disabled={busy} onClick={() => void clear()}><i className="pk-i pk-i--x pk-i--12" />CLEAR</button>
+            <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm" disabled={busy} aria-label={`CLEAR ${P.keyName}`} onClick={() => void clear()}><i className="pk-i pk-i--x pk-i--12" />CLEAR</button>
           </div>
           : <div className="dj-set-line">
             <label className={`pk-field dj-set-path${err ? ' dj-set-bad' : ''}`}>
               <span className="pk-prompt" aria-hidden="true">›</span>
-              <input ref={input} type="password" autoComplete="off" autoCorrect="off" spellCheck={false} placeholder="sk-…" aria-label="DeepSeek Key" aria-invalid={!!err} onKeyDown={onKey} onChange={() => setErr(null)} />
+              <input ref={input} type="password" autoComplete="off" autoCorrect="off" spellCheck={false} placeholder={P.keyHint} aria-label={P.keyName} aria-invalid={!!err} onKeyDown={onKey} onChange={() => setErr(null)} />
             </label>
-            <button type="button" className="pk-btn pk-btn--primary pk-btn--sm" disabled={busy} onClick={() => void save()}><i className="pk-i pk-i--check pk-i--12" />SAVE</button>
+            <button type="button" className="pk-btn pk-btn--primary pk-btn--sm" disabled={busy} aria-label={`SAVE ${P.keyName}`} onClick={() => void save()}><i className="pk-i pk-i--check pk-i--12" />SAVE</button>
           </div>}
         {err && <p className="dj-set-err t-small" role="alert"><i className="pk-i pk-i--bang pk-i--12" />{err}</p>}
-        <p className="dj-set-hint t-small"><i className="pk-i pk-i--lock pk-i--12" />存进 Windows 凭据管理器，不进数据库和日志</p>
+        {hint && <p className="dj-set-hint t-small"><i className="pk-i pk-i--lock pk-i--12" />{hint}</p>}
       </div>
     </div>
   );
 }
 
 function ModelRow({ settings, save, agent }: { settings: Settings | null; save: Save; agent: AgentStore }) {
+  const keys = useAgent(agent, (s) => s.keys);
   const cur = settings?.agentModel ?? MODELS[0].id;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const pick = (id: string) => { void save({ agentModel: id }).then((s) => agent.setModel(s.agentModel), () => {}); };
+  const pick = (id: string) => { void pickModel(agent, save, id); };
   const onKey = (e: KeyboardEvent) => {
     const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
     if (!step) return;
@@ -76,11 +77,11 @@ function ModelRow({ settings, save, agent }: { settings: Settings | null; save: 
     <div className="dj-set-row">
       <span className="dj-name">模型</span>
       <div className="dj-set-ctl">
-        <div className="dj-set-opts" role="radiogroup" aria-label="DeepSeek 模型" onKeyDown={onKey}>
+        <div className="dj-set-opts" role="radiogroup" aria-label="Agent 的模型" onKeyDown={onKey}>
           {MODELS.map((m, i) => (
             <button key={m.id} ref={(el) => { refs.current[i] = el; }} type="button" className="pk-opt" role="radio" aria-checked={m.id === cur} tabIndex={m.id === cur ? 0 : -1} onClick={() => pick(m.id)}>
               <span className="pk-radio" />
-              <span><b className="pk-opt-name">{m.name}{m.isDefault && <> <em className="pk-tag pk-tag--rec">DEFAULT</em></>}</b><span className="pk-opt-desc">{m.note}</span></span>
+              <span><b className="pk-opt-name">{m.name}{m.isDefault && <> <em className="pk-tag pk-tag--rec">DEFAULT</em></>}</b><span className="pk-opt-desc">{m.note}{keys[providerOf(m.id)] ? '' : ' · 还没配 Key'}</span></span>
               <span className="pk-opt-key" />
             </button>))}
         </div>
@@ -90,10 +91,16 @@ function ModelRow({ settings, save, agent }: { settings: Settings | null; save: 
 }
 
 export function AgentSettings({ agent, settings, save, skill, editSkill }: { agent: AgentStore; settings: Settings | null; save: Save; skill: AgentSkill | null; editSkill: () => void }) {
+  // a first Key for the other provider than the chosen model's: switch to its default model, or the Agent stays without a Key
+  const saved = (who: Provider) => {
+    const cur = providerOf(settings?.agentModel ?? MODELS[0].id);
+    if (cur !== who && !agent.get().keys[cur]) void pickModel(agent, save, defaultModel(who));
+  };
   return (
     <section className="pk-mod" aria-label="Agent">
-      <p className="pk-mod-head"><span className="pk-mod-label">AGENT</span><span className="pk-mod-note">DeepSeek</span></p>
-      <KeyRow agent={agent} />
+      <p className="pk-mod-head"><span className="pk-mod-label">AGENT</span><span className="pk-mod-note">DeepSeek · Claude</span></p>
+      <KeyRow agent={agent} who="deepseek" saved={() => saved('deepseek')} />
+      <KeyRow agent={agent} who="anthropic" saved={() => saved('anthropic')} hint="存进 Windows 凭据管理器，不进数据库和日志" />
       <ModelRow settings={settings} save={save} agent={agent} />
       <div className="dj-set-row">
         <span className="dj-name">说明</span>

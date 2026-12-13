@@ -1,5 +1,5 @@
-// CLEAN's state outside React (like DiskStore): per drive the one-click items and what is checked, the lists, a running
-// clean and its report, the duplicate search. Data is keyed by the drive's DISK version, so a rescan, a clean or a
+// CLEAN's state outside React (like DiskStore): per drive the one-click items and what is checked, the lists; a running
+// clean over the shown drives (one after another) and its report, the duplicate search. Data is keyed by the drive's DISK version, so a rescan, a clean or a
 // recycle (which bump it) reloads what is shown. Changes to the tree are passed back to the DiskStore.
 import { useSyncExternalStore } from 'react';
 import type {
@@ -7,7 +7,7 @@ import type {
 } from '../../api/types';
 import { formatSize } from '../../lib/size';
 import type { DiskStore } from '../disk/store';
-import { applyCheck, copyKey, defaults, fixPicks, picked, toggleCopy, toggleGroup, toggleItem } from './select';
+import { applyCheck, copyKey, defaults, fixPicks, merge, mergedId, picked, splitId, toggleCopy, toggleGroup, toggleItem } from './select';
 
 export type View = 'one' | 'big' | 'dupes' | 'packs' | 'left' | 'sys';
 export type PickList = 'big' | 'packs' | 'left';
@@ -15,7 +15,8 @@ export const LIST_LIMIT = 500;
 
 export interface OneClick { key: string; items: CleanItem[] | null; error: string | null; picks: ReadonlySet<string>; checking: boolean }
 export interface Loaded<T> { key: string; data: T | null; error: string | null }
-export interface Report { driveId: string; report: CleanReport; items: CleanItem[]; at: number; tookMs: number; ids: string[] }
+/** One run: a part per drive cleaned; `items` (merged ids) as they were before. */
+export interface Report { parts: { driveId: string; report: CleanReport }[]; items: CleanItem[]; at: number; tookMs: number }
 export interface Dupes { phase: 'idle' | 'run' | 'done' | 'error'; progress: DupeProgress | null; result: DupeResult | null; picks: ReadonlySet<string>; error: string | null; drives: string[] }
 
 export interface CleanState {
@@ -27,7 +28,8 @@ export interface CleanState {
   left: Readonly<Record<string, Loaded<Leftover[]>>>;
   /** Checked rows of BIG / INSTALLERS / LEFTOVERS (`drive:node`), per list and drive. */
   listPicks: Readonly<Record<string, ReadonlySet<string>>>;
-  run: { driveId: string; progress: CleanProgress | null; startedAt: number } | null;
+  /** `done` / `freed`: what the drives before the current one came to. */
+  run: { driveIds: string[]; progress: CleanProgress | null; startedAt: number; total: number; done: number; freed: number } | null;
   report: Report | null;
   /** Done view: groups opened / shut by hand (the default: open when something is checked). */
   shut: Readonly<Record<string, boolean>>;
@@ -60,7 +62,8 @@ export class CleanStore {
   start() {
     if (this.started) return;
     this.started = true;
-    void this.api.clean.onProgress((p) => this.set((s) => (s.run ? { run: { ...s.run, progress: p } } : {}))).catch(() => {});
+    void this.api.clean.onProgress((p) => this.set((s) => (s.run
+      ? { run: { ...s.run, progress: { ...p, done: s.run.done + p.done, total: s.run.total, freedBytes: s.run.freed + p.freedBytes } } } : {}))).catch(() => {});
     void this.api.list.onDupes((e) => {
       if (e.kind === 'progress') this.set((s) => ({ dupes: { ...s.dupes, phase: 'run', progress: e.data } }));
       else if (e.kind === 'done') this.set((s) => ({ dupes: { ...s.dupes, phase: 'done', result: e.data, picks: NONE, progress: null } }));
@@ -85,44 +88,54 @@ export class CleanStore {
     this.set((s) => { const o = s.one[driveId]; return o ? { one: { ...s.one, [driveId]: { ...o, ...fn(o) } } } : {}; });
   }
   setPicks(driveId: string, picks: ReadonlySet<string>) { this.setOne(driveId, () => ({ picks })); }
-  toggle(driveId: string, id: string) { this.setOne(driveId, (o) => ({ picks: toggleItem(o.items ?? [], o.picks, id) })); }
-  toggleGroup(driveId: string, g: CleanGroup) { this.setOne(driveId, (o) => ({ picks: toggleGroup(o.items ?? [], o.picks, g) })); }
+  private merged(driveIds: readonly string[]) { return merge(driveIds.flatMap((driveId) => { const o = this.state.one[driveId]; return o ? [{ driveId, ...o }] : []; })); }
+  /** A row of the shown list (`mergedId`). */
+  toggle(key: string) { const [d, id] = splitId(key); this.setOne(d, (o) => ({ picks: toggleItem(o.items ?? [], o.picks, id) })); }
+  toggleGroup(driveIds: readonly string[], g: CleanGroup) {
+    const m = this.merged(driveIds), next = toggleGroup(m.items, m.picks, g);
+    for (const d of driveIds) this.setOne(d, (o) => ({ picks: new Set((o.items ?? []).filter((i) => next.has(mergedId(d, i.id))).map((i) => i.id)) }));
+  }
   /** RECHECK: asks again who holds the in-use items. */
-  async recheck(driveId: string) {
-    const o = this.state.one[driveId];
-    const ids = (o?.items ?? []).filter((i) => i.inUse).map((i) => i.id);
-    if (!o || !ids.length) return;
-    this.setOne(driveId, () => ({ checking: true }));
+  async recheck(driveIds: readonly string[]) {
+    const busy = driveIds.flatMap((d) => { const ids = (this.state.one[d]?.items ?? []).filter((i) => i.inUse).map((i) => i.id); return ids.length ? [{ d, ids }] : []; });
+    if (!busy.length) return;
+    let free = 0;
+    for (const { d } of busy) this.setOne(d, () => ({ checking: true }));
     try {
-      const res = await this.api.clean.check(ids);
-      this.setOne(driveId, (cur) => ({ ...applyCheck(cur.items ?? [], cur.picks, res), checking: false }));
-      const free = res.filter((r) => !r.inUse).length;
+      for (const { d, ids } of busy) {
+        const res = await this.api.clean.check(d, ids);
+        this.setOne(d, (cur) => applyCheck(cur.items ?? [], cur.picks, res));
+        free += res.filter((r) => !r.inUse).length;
+      }
       this.disk.notify(free ? `${free} 项已经没人在用了` : '还在用', free ? 'ok' : 'bad');
     } catch (e) {
-      this.setOne(driveId, () => ({ checking: false }));
       this.disk.notify(`查不了：${errText(e)}`, 'bad');
     }
+    for (const { d } of busy) this.setOne(d, () => ({ checking: false }));
   }
-  async run(driveId: string) {
-    const o = this.state.one[driveId];
-    if (!o?.items || this.state.run) return;
-    const items = o.items, ids = picked(items, o.picks).map((i) => i.id);
-    if (!ids.length) return;
-    const t0 = Date.now();
-    this.set({ run: { driveId, progress: null, startedAt: t0 }, report: null, shut: {} });
-    try {
-      const report = await this.api.clean.run(driveId, ids);
-      this.set({ run: null, report: { driveId, report, items, at: Date.now(), tookMs: Date.now() - t0, ids } });
-      this.disk.changed(driveId, report.summary);
-      this.loadItems(driveId);
-    } catch (e) {
-      this.set({ run: null });
-      this.disk.notify(`没清成：${errText(e)}`, 'bad');
+  /** CLEAN: the shown drives one after another; a drive that fails is named, the others still run. */
+  async run(driveIds: readonly string[]) {
+    if (this.state.run) return;
+    const jobs = driveIds.flatMap((d) => { const o = this.state.one[d]; const ids = picked(o?.items ?? [], o?.picks ?? NONE).map((i) => i.id); return ids.length ? [{ d, ids }] : []; });
+    if (!jobs.length) return;
+    const t0 = Date.now(), items = this.merged(driveIds).items;
+    this.set({ run: { driveIds: jobs.map((j) => j.d), progress: null, startedAt: t0, total: jobs.reduce((a, j) => a + j.ids.length, 0), done: 0, freed: 0 }, report: null, shut: {} });
+    const parts: Report['parts'] = [];
+    for (const { d, ids } of jobs) {
+      try {
+        const report = await this.api.clean.run(d, ids);
+        parts.push({ driveId: d, report });
+        this.disk.changed(d, report.summary);
+      } catch (e) {
+        this.disk.notify(`${jobs.length > 1 ? `${d} ` : ''}没清成：${errText(e)}`, 'bad');
+      }
+      this.set((s) => (s.run ? { run: { ...s.run, done: s.run.done + ids.length, freed: parts.reduce((a, p) => a + p.report.freedBytes, 0) } } : {}));
     }
+    this.set({ run: null, report: parts.length ? { parts, items, at: Date.now(), tookMs: Date.now() - t0 } : null });
+    for (const p of parts) this.loadItems(p.driveId);
   }
   dismissReport() { this.set({ report: null, shut: {} }); }
   setShut(g: CleanGroup, shut: boolean) { this.set((s) => ({ shut: { ...s.shut, [g]: shut } })); }
-  openWindows() { this.api.clean.openWindows().catch((e) => this.disk.notify(`打不开 Windows 设置：${errText(e)}`, 'bad')); }
 
   // ---------------------------------------------------------------- BIG · INSTALLERS · LEFTOVERS · SYSTEM
   loadList(kind: 'big' | 'packs' | 'left' | 'sys', driveId: string) {
@@ -139,6 +152,7 @@ export class CleanStore {
     }, (e) => put({ key, data: null, error: errText(e) }));
   }
   listPicks(kind: PickList, driveId: string) { return this.state.listPicks[`${kind}:${driveId}`] ?? NONE; }
+  isPicked(kind: PickList, x: { driveId: string; nodeId: number }) { return this.listPicks(kind, x.driveId).has(copyKey(x)); }
   toggleRow(kind: PickList, driveId: string, k: string) {
     const next = new Set(this.listPicks(kind, driveId));
     if (!next.delete(k)) next.add(k);

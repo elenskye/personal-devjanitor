@@ -1,4 +1,4 @@
-//! The scripted model: the sandbox's Agent (unless `DEVJANITOR_MODEL=deepseek`) and the tests'.
+//! The scripted model: the sandbox's Agent (unless `DEVJANITOR_MODEL=live`) and the tests'.
 //!
 //! [`MockModel::demo`] plays the design's conversation, keyword-driven and deterministic: it reads the
 //! last question and the tool results of this turn so far, and asks for the next tool or answers.
@@ -124,7 +124,11 @@ impl Model for MockModel {
 
 /// This turn: (rounds so far, the question, the tool results by name in order).
 fn this_turn(msgs: &[Msg]) -> (usize, &str, Vec<(String, Value)>) {
-    let last_user = msgs.iter().rposition(|m| m.role == "user").unwrap_or(0);
+    // the program's own reminder is not a new question
+    let last_user = msgs
+        .iter()
+        .rposition(|m| m.role == "user" && ![super::run::NUDGE, super::run::NUDGE_CLAIM].contains(&m.content.as_str()))
+        .unwrap_or(0);
     let after = &msgs[last_user + 1..];
     let rounds = after.iter().filter(|m| m.role == "assistant").count();
     let mut results = Vec::new();
@@ -345,7 +349,7 @@ fn admin(round: usize) -> Reply {
                 "what": "压缩 Docker 的虚拟磁盘，把空出来的还给 C 盘。先退出 Docker。", "frees": "12.3 GB",
                 "risk": "medium", "admin": true }),
         ),
-        _ => text("压缩虚拟磁盘要管理员权限：App 不跑，卡片上复制命令，贴进管理员 PowerShell 里跑。"),
+        _ => text("压缩虚拟磁盘要管理员权限，你点了再确认一次才跑。先退出 Docker。"),
     }
 }
 

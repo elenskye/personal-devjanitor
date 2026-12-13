@@ -4,7 +4,7 @@ import { MOCK_DRIVES } from '../api/mock';
 import { MARK } from './icons';
 import { TopBar } from './TopBar';
 
-const setup = (page: 'disk' | 'set' = 'disk') => {
+const setup = (page: 'disk' | 'set' | 'clean' = 'disk') => {
   const go = vi.fn(), pickDrive = vi.fn();
   render(<TopBar page={page} go={go} drives={[...MOCK_DRIVES]} drive="C:" pickDrive={pickDrive} rightRef={() => {}} />);
   return { go, pickDrive };
@@ -45,6 +45,16 @@ describe('TopBar', () => {
     expect(d.textContent).not.toContain('GB');
     expect(screen.getByRole('button', { name: /^E:/ })).toBeTruthy();
     fireEvent.click(d);
+    expect(pickDrive).toHaveBeenCalledWith('D:');
+  });
+
+  it('CLEAN has two chips: C: and OTHERS (all the rest, summed)', () => {
+    const { pickDrive } = setup('clean');
+    expect(screen.getByRole('button', { name: /^C:/ }).className).toContain('is-on');
+    expect(screen.queryByRole('button', { name: /^D:/ })).toBeNull();
+    const o = screen.getByRole('button', { name: /^其他盘 D: E:/ });
+    expect(o.textContent).toContain('OTHERS');
+    fireEvent.click(o);
     expect(pickDrive).toHaveBeenCalledWith('D:');
   });
 

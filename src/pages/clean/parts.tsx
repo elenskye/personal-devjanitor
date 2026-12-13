@@ -36,7 +36,7 @@ export function Blocks({ frac, n = N }: { frac: number; n?: number }) {
 
 function Idle({ i, idleDays }: { i: CleanItem; idleDays: number }) {
   if (i.inUse) return <span className="dj-cl-idle" title={`${i.inUse} 正在用：关掉它再点 RECHECK`}><em className="pk-tag">IN USE</em><span className="dj-code">{i.inUse}</span></span>;
-  if (i.admin) return <span className="dj-cl-idle" title="要管理员权限：交给 Windows 的「存储」页"><em className="pk-tag"><i className="pk-i pk-i--shield pk-i--12" />ADMIN</em></span>;
+  if (i.admin) return <span className="dj-cl-idle" title="要管理员权限：由管理员助手清，每次开 App 问一次"><em className="pk-tag"><i className="pk-i pk-i--shield pk-i--12" />ADMIN</em></span>;
   if (i.idleDays == null) return <span className="dj-cl-idle" />;
   const old = i.idleDays >= idleDays;
   return (
@@ -46,14 +46,14 @@ function Idle({ i, idleDays }: { i: CleanItem; idleDays: number }) {
   );
 }
 
-/** One cleanable item: check · name / where · idle, in use or admin · size. */
-export function ItemRow({ i, on, idleDays, toggle }: { i: CleanItem; on: boolean; idleDays: number; toggle: () => void }) {
-  const off = !!i.inUse || i.admin;
+/** One cleanable item: check · name / where · idle, in use or admin · size; `drive`: its drive as a tag (several drives in one list). */
+export function ItemRow({ i, on, idleDays, toggle, drive }: { i: CleanItem; on: boolean; idleDays: number; toggle: () => void; drive?: boolean }) {
+  const off = !!i.inUse;
   return (
     <button type="button" className={`dj-cl-row${off ? ' is-off' : ''}`} role="checkbox" aria-checked={on && !off} aria-disabled={off} onClick={off ? undefined : toggle}>
       <Check state={on && !off ? 'on' : 'off'} />
       <span className="dj-cl-what">
-        <span className="dj-cl-l1"><b className="dj-name">{i.name}</b>{i.item && <span className="dj-code dj-cl-item">{i.item}</span>}</span>
+        <span className="dj-cl-l1">{drive && <em className="pk-tag dj-tag-sm">{i.driveId}</em>}<b className="dj-name">{i.name}</b>{i.item && <span className="dj-code dj-cl-item">{i.item}</span>}</span>
         <span className="dj-code dj-cl-where" title={i.path}>{tilde(i.path)}</span>
       </span>
       <Idle i={i} idleDays={idleDays} />

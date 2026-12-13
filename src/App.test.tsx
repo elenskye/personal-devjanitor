@@ -52,12 +52,12 @@ describe('App (mock)', () => {
     expect(screen.getByRole('tabpanel').textContent).not.toContain('Phase');
   });
 
-  it('CLEAN before any scan points back to DISK', async () => {
+  it('CLEAN before any scan offers to scan', async () => {
     render(<App />);
     act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', ctrlKey: true })); });
     const page = screen.getByRole('tabpanel');
     expect(page.textContent).not.toContain('Phase');
-    expect(await within(page).findByRole('button', { name: /DISK/ })).toBeTruthy();
+    expect(await within(page).findByRole('button', { name: '扫 C:' })).toBeTruthy();
   });
 
   it('SET → 浅色 redraws the root and persists through the api', async () => {

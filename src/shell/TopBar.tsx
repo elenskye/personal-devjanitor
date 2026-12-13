@@ -9,6 +9,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api } from '../api';
 import type { Drive, UpdateInfo } from '../api/types';
 import { PAGES, type Page } from '../lib/nav';
+import { isSystemDrive } from '../lib/drives';
 import { formatSize, litBlocks } from '../lib/size';
 import { Mark, WinIcon } from './icons';
 
@@ -30,6 +31,20 @@ function DriveChip({ d, on, onPick }: { d: Drive; on: boolean; onPick: () => voi
       {d.letter}
       <Meter on={litBlocks(d.usedBytes, d.totalBytes, 12)} />
       {on && <span className="dj-code">{formatSize(free)}</span>}
+    </button>
+  );
+}
+
+/** CLEAN works on C: or on every other drive at once (decided 2026-12-13): the others are one chip. */
+function OthersChip({ ds, on, onPick }: { ds: Drive[]; on: boolean; onPick: () => void }) {
+  const used = ds.reduce((a, d) => a + d.usedBytes, 0), total = ds.reduce((a, d) => a + d.totalBytes, 0);
+  const names = ds.map((d) => d.letter).join(' ');
+  return (
+    <button type="button" className={`pk-chip dj-drive${on ? ' is-on' : ''}`} aria-pressed={on} title={names}
+      aria-label={`其他盘 ${names} 已用 ${formatSize(used)}，剩 ${formatSize(total - used)}`} onClick={onPick}>
+      OTHERS
+      <Meter on={litBlocks(used, total, 12)} />
+      {on && <span className="dj-code">{formatSize(total - used)}</span>}
     </button>
   );
 }
@@ -94,11 +109,15 @@ export interface TopBarProps {
 }
 
 export function TopBar({ page, go, drives, drive, pickDrive, rightRef, pending = 0, update = null }: TopBarProps) {
+  const others = page === 'clean' ? drives.filter((d) => !isSystemDrive(d)) : [];
+  const chips = others.length ? drives.filter(isSystemDrive) : drives;
+  const onOther = others.find((d) => d.id === drive);
   const ready = update && !update.dismissed && update.status.state === 'ready' ? update.status.version : null;
   return (
     <header className="dj-top" {...DRAG}>
       <span className="dj-brand" {...DRAG}><Mark /><b>DEVJANITOR</b></span>
-      {drives.map((d) => <DriveChip key={d.id} d={d} on={d.id === drive} onPick={() => pickDrive(d.id)} />)}
+      {chips.map((d) => <DriveChip key={d.id} d={d} on={d.id === drive} onPick={() => pickDrive(d.id)} />)}
+      {others.length > 0 && <OthersChip ds={others} on={!!onOther} onPick={() => { if (!onOther) pickDrive(others[0].id); }} />}
       <Tabs page={page} go={go} pending={pending} />
       <span className="dj-sp" {...DRAG} />
       <span className="dj-slot" ref={rightRef} />

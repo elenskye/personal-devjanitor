@@ -36,7 +36,7 @@ interface Spec {
   /** Part of it stays: reason, detail and about how many bytes. */
   keep?: { reason: SkipReason; detail: string; bytes: number };
 }
-/** C:'s one-click items (design R1-Clean, the same order). */
+/** The one-click items: C:'s (design R1-Clean, the same order), then the bins of the other drives. */
 const SPECS: readonly Spec[] = [
   { rule: 'rust-target', path: `${PJ}\\notes-sync\\target`, idle: 74 },
   { rule: 'venv', path: `${PJ}\\ml-playground\\.venv`, idle: 41, late: 'python.exe' },
@@ -59,6 +59,8 @@ const SPECS: readonly Spec[] = [
   { rule: 'recycle-bin', path: 'C:\\$Recycle.Bin' },
   { rule: 'windows-update', path: 'C:\\Windows\\SoftwareDistribution\\Download' },
   { rule: 'windows-temp', path: 'C:\\Windows\\Temp' },
+  { rule: 'recycle-bin', path: 'D:\\$RECYCLE.BIN' },
+  { rule: 'recycle-bin', path: 'E:\\$RECYCLE.BIN' },
 ];
 
 const SYS: readonly { kind: SystemItem['kind']; name: string; path: string; ask: boolean }[] = [
@@ -118,9 +120,8 @@ export class MockClean {
 
   /** The specs found on this drive's tree, minus skipped rules and private places. */
   private found(driveId: string, t: FakeTree, s: Settings) {
-    if (driveId !== 'C:') return [];
     const skip = new Set(s.skipRules);
-    return SPECS.flatMap((spec) => {
+    return SPECS.filter((x) => x.path.startsWith(driveId)).flatMap((spec) => {
       const id = t.lookup(spec.path);
       return id >= 0 && !skip.has(spec.rule) && !t.isPrivate(id) ? [{ spec, id }] : [];
     });
@@ -164,17 +165,17 @@ export class MockClean {
     return items.sort((a, b) => CLEAN_GROUPS.indexOf(a.group) - CLEAN_GROUPS.indexOf(b.group));
   }
 
-  private specOf(id: string): Spec | null {
+  private specOf(driveId: string, id: string): Spec | null {
     const [rule, node] = id.split(':');
-    const t = this.host.isScanned('C:') ? this.host.scanned('C:') : null;
+    const t = this.host.isScanned(driveId) ? this.host.scanned(driveId) : null;
     if (!t) return null;
     const n = Number(node);
-    return SPECS.find((s) => s.rule === rule && t.exists(n) && t.lookup(s.path) === n) ?? null;
+    return SPECS.find((s) => s.rule === rule && s.path.startsWith(driveId) && t.exists(n) && t.lookup(s.path) === n) ?? null;
   }
 
-  async check(ids: string[]) {
+  async check(driveId: string, ids: string[]) {
     return ids.map((id) => {
-      const spec = this.specOf(id);
+      const spec = this.specOf(driveId, id);
       return { id, inUse: spec ? this.inUse.get(spec.path) ?? null : null };
     });
   }
@@ -191,10 +192,9 @@ export class MockClean {
       emit(0, null);
       for (let k = 0; k < ids.length; k++) {
         await sleep(240 / this.host.speed());
-        const id = ids[k], it = byId.get(id), spec = it ? this.specOf(id) : null;
+        const id = ids[k], it = byId.get(id), spec = it ? this.specOf(driveId, id) : null;
         const skip = (reason: SkipReason, detail: string | null, bytes: number) => report.skipped.push({ id, reason, detail, bytes });
         if (!it || !spec || !t.exists(it.nodeId)) skip('gone', null, 0);
-        else if (it.admin) skip('protected', '要管理员权限', it.bytes);
         else if (t.isPrivate(it.nodeId)) skip('private', null, it.bytes);
         else if (this.inUse.has(spec.path)) skip('inUse', this.inUse.get(spec.path)!, it.bytes);
         else if (spec.late && !this.late.has(spec.path)) {

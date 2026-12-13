@@ -1,15 +1,16 @@
-// The mock's Agent: a scripted, deterministic stand-in for DeepSeek over the mock drives (loaded on first use).
+// The mock's Agent: a scripted, deterministic stand-in for the model over the mock drives (loaded on first use).
 // It matches the question against a few scenarios, streams steps and answer with timers, and proposes cards;
 // approving a TRASH card really moves the nodes out of the fake tree (the backend's recycle), so the map and tree update.
 //   「C 盘还能腾出多少」 → 4 steps (R1-Agent) → tally → TRASH card (ubuntu iso + old-experiments) → approve → done → a fromCard turn
-//   「这是什么」 + a folder context → 3 steps + a short answer      「docker」 → COMMAND card      「管理员」/「压缩」 → admin COMMAND card
+//   「这是什么」 + a folder context → 3 steps + a short answer      「docker」 → COMMAND card      「管理员」/「压缩」 → admin COMMAND card (RUN, then CONFIRM)
 //   「规则」           → RULE card       「问我」/「拿不准」 → ASK card       anything else → one step and a short answer
 // URL switches: ?mock&agent=nokey (no Key) · error (the next ask fails with 'network') · cards (one card of every kind, waiting) · done (the R1-Agent conversation)
 import type {
-  AgentApi, AgentCard, AgentContext, AgentRule, AgentSkill, AgentState, AgentStep, AgentTally, AgentTurn, AskCard, CmdError, CommandCard,
-  RuleCard, TrashCard, TrashItem, CardAction,
+  AgentApi, AgentCard, AgentContext, AgentKeys, AgentRule, AgentSkill, AgentState, AgentStep, AgentTally, AgentTurn, AskCard, CmdError, CommandCard,
+  Provider, RuleCard, TrashCard, TrashItem, CardAction,
 } from '../types';
 import { formatSize } from '../../lib/size';
+import { providerOf } from '../../lib/models';
 import { mockSettings } from '../mock';
 import type { MockBackend } from './backend';
 
@@ -25,6 +26,7 @@ description: 帮我看清 C 盘被什么占了，提议能清的。
 
 # 你是谁
 你是 DevJanitor 里的 Agent。只能提议，我点了才执行。
+看准了就直接出卡片，别问我要不要出。
 
 # 怎么查
 1. 先看扫描结果里最大的几个文件夹，再往里看。
@@ -59,7 +61,7 @@ type Ev = { kind: 'turn'; data: AgentTurn } | { kind: 'card'; data: AgentCard };
 interface Looked { driveId: string; nodeId: number; path: string; bytes: number; modified: number; files: number }
 
 export class MockAgent implements AgentApi {
-  private keySetFlag: boolean;
+  private keys: AgentKeys;
   private failNext: boolean;
   private turns: AgentTurn[] = [];
   private cards: AgentCard[] = [];
@@ -77,7 +79,7 @@ export class MockAgent implements AgentApi {
   constructor(private b: MockBackend, opts: MockAgentOpts = {}) {
     const flag = opts.flag ?? '';
     this.speed = opts.speed ?? 1;
-    this.keySetFlag = flag !== 'nokey';
+    this.keys = { deepseek: flag !== 'nokey', anthropic: false };
     this.failNext = flag === 'error';
   }
 
@@ -123,11 +125,11 @@ export class MockAgent implements AgentApi {
 
   // ---------------------------------------------------------------- AgentApi
   async state(): Promise<AgentState> {
-    return clone({ keySet: this.keySetFlag, model: mockSettings().agentModel, turns: this.turns, cards: this.cards, busy: this.busy });
+    return clone({ keySet: this.hasKey(), keys: this.keys, model: mockSettings().agentModel, turns: this.turns, cards: this.cards, busy: this.busy });
   }
 
   async ask(text: string, context: AgentContext | null): Promise<AgentTurn> {
-    if (!this.keySetFlag) throw fail('noKey', 'no DeepSeek key');
+    if (!this.hasKey()) throw fail('noKey', 'no key for the chosen model');
     if (this.busy) throw fail('busy', 'a turn is running');
     const t = this.newTurn(text, context);
     this.pushTurn(t);
@@ -174,11 +176,12 @@ export class MockAgent implements AgentApi {
     }
   }
 
-  async keySet(key: string) {
+  private hasKey() { return this.keys[providerOf(mockSettings().agentModel)]; }
+  async keySet(provider: Provider, key: string) {
     if (!key.trim()) throw fail('bad', 'empty key');
-    this.keySetFlag = true; // the Key itself is dropped right here
+    this.keys[provider] = true; // the Key itself is dropped right here
   }
-  async keyClear() { this.keySetFlag = false; }
+  async keyClear(provider: Provider) { this.keys[provider] = false; }
   async skillGet(): Promise<AgentSkill> { return this.skillOf(); }
   async skillSet(text: string | null): Promise<AgentSkill> { this.skill = text === null ? SKILL_DEFAULT : text; return this.skillOf(); }
   private skillOf(): AgentSkill { return { text: this.skill, isDefault: this.skill === SKILL_DEFAULT, defaultText: SKILL_DEFAULT, fixed: [...SKILL_FIXED] }; }
@@ -281,7 +284,7 @@ export class MockAgent implements AgentApi {
       parts: [
         { label: '缓存和构建产物', bytes: auto, how: 'clean', note: null },
         ...(items.length ? [{ label: items.length === 2 ? '两样像是用不上了' : '一样像是用不上了', bytes: bin, how: 'bin' as const, note: '下面的卡片' }] : []),
-        { label: 'Docker 的虚拟磁盘里', bytes: Math.round(12.3 * GiB), how: 'note' as const, note: '要跑命令，说一声' },
+        { label: 'Docker 的虚拟磁盘里', bytes: Math.round(12.3 * GiB), how: 'note' as const, note: '点卡片跑' },
       ],
     };
     const answer = items.length
@@ -322,7 +325,7 @@ export class MockAgent implements AgentApi {
   private planAdmin(): Plan {
     return {
       steps: [this.step('folder', '看了', 'AppData\\Local\\Docker', `ext4.vhdx ${formatSize(this.look(VHDX_PATH)?.bytes ?? 38.6 * GiB)}`, 800)],
-      answer: '压缩虚拟磁盘要管理员权限，我自己跑不了。复制命令，贴进管理员 PowerShell；先退出 Docker。',
+      answer: '压缩虚拟磁盘要管理员权限，你点了再确认一次才跑。先退出 Docker。',
       tookMs: 800,
       cards: [(turnId) => this.commandCard(turnId, true)],
     };
@@ -451,9 +454,10 @@ export class MockAgent implements AgentApi {
 
   private cmdAct(c: CommandCard, a: CardAction): AgentCard {
     switch (a.act) {
-      case 'approve': case 'retry': {
-        if (c.admin) throw fail('refused', 'needs an administrator: copy it');
-        if (c.state !== 'waiting' && c.state !== 'failed') throw fail('busy', 'not waiting');
+      case 'back': if (c.state !== 'confirm') throw fail('bad', 'not asking'); return this.setCard(c, { state: 'waiting' });
+      case 'approve': case 'retry': case 'confirm': {
+        if (a.act === 'confirm' ? c.state !== 'confirm' : c.state !== 'waiting' && c.state !== 'failed') throw fail('busy', 'not waiting');
+        if (c.admin && a.act !== 'confirm') return this.setCard(c, { state: 'confirm' });
         this.setCard(c, { state: 'running', output: '', exitCode: null, startedAt: Date.now(), tookMs: null });
         let k = 0;
         const tick = () => {

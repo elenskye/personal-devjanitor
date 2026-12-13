@@ -260,11 +260,7 @@ fn mft_entries(
             r => r.map(|stats| (entries, stats)),
         };
     }
-    if helper.as_ref().is_none_or(HelperClient::is_broken) {
-        *helper = None; // a broken one goes first (its drop reaps the old process)
-        *helper = Some(HelperClient::start(owner)?);
-    }
-    let Some(client) = helper.as_mut() else { unreachable!("set above") };
+    let client = HelperClient::ensure(helper, owner)?;
     let r = client.scan(letter, cancel, &mut |e| entries.push(e), &mut progress);
     if client.is_broken() {
         *helper = None;

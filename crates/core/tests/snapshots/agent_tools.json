@@ -168,7 +168,7 @@
                   "type": "string"
                 },
                 "note": {
-                  "description": "补一句，如「要跑命令，说一声」",
+                  "description": "补一句，如「点卡片跑」",
                   "type": "string"
                 }
               },
@@ -227,7 +227,7 @@
   },
   {
     "function": {
-      "description": "提议跑一条会改东西的 PowerShell 命令（一张卡片一条；用户点了才跑，普通权限，从用户文件夹跑）。要管理员权限的写上 admin: true，卡片只给复制。",
+      "description": "提议跑一条会改东西的 PowerShell 命令（一张卡片一条；用户点了才跑，从用户文件夹跑）。要管理员权限的写上 admin: true：用户多确认一次，App 用管理员权限跑。看准了直接提，不用先问。",
       "name": "propose_command",
       "parameters": {
         "properties": {

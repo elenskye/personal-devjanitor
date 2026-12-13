@@ -10,7 +10,7 @@ function fake(over: Partial<Api['agent']> = {}) {
   let cb: Parameters<Api['agent']['onEvent']>[0] = () => {};
   const agent = {
     ...mockApi.agent,
-    state: async () => ({ keySet: true, model: 'deepseek-flash', turns: [], cards: [], busy: false }),
+    state: async () => ({ keySet: true, keys: { deepseek: true, anthropic: false }, model: 'deepseek-flash', turns: [], cards: [], busy: false }),
     onEvent: async (f: typeof cb) => { cb = f; return () => {}; },
     ...over,
   } as Api['agent'];
@@ -21,7 +21,7 @@ beforeEach(() => { resetMockBackend({ state: 'done', nodes: 4000, speed: 50 }); 
 
 describe('AgentStore', () => {
   it('loads the state, then merges turn and card events by id (a snapshot replaces, a new id appends)', async () => {
-    const { api, push } = fake({ state: async () => ({ keySet: true, model: 'deepseek-pro', turns: [turn({ state: 'done', answer: 'old' })], cards: [cmd()], busy: false }) });
+    const { api, push } = fake({ state: async () => ({ keySet: true, keys: { deepseek: true, anthropic: false }, model: 'deepseek-pro', turns: [turn({ state: 'done', answer: 'old' })], cards: [cmd()], busy: false }) });
     const s = new AgentStore(api);
     await s.start();
     expect(s.get()).toMatchObject({ loaded: true, keySet: true, model: 'deepseek-pro' });
@@ -90,19 +90,35 @@ describe('AgentStore', () => {
     expect(t.get().cards[0].state).toBe('waiting');
   });
 
+  it('a double click on a card button counts once; STOP always goes through', async () => {
+    const card = vi.fn(async () => cmd({ state: 'running' }));
+    const s = new AgentStore(fake({ card }).api);
+    s.putCard(cmd());
+    await Promise.all([s.card('c1', { act: 'approve' }), s.card('c1', { act: 'approve' })]);
+    await s.card('c1', { act: 'approve' }); // the reply came before the second click
+    expect(card).toHaveBeenCalledTimes(1);
+    await s.card('c1', { act: 'stop' });
+    expect(card).toHaveBeenCalledTimes(2);
+  });
+
   it('the Key is saved through the api and kept nowhere in the store', async () => {
     const keySet = vi.fn(async () => {});
     const s = new AgentStore(fake({ keySet }).api);
-    await s.clearKey();
+    await s.clearKey('deepseek');
     expect(s.get().keySet).toBe(false);
-    await s.saveKey('sk-secret-123');
-    expect(keySet).toHaveBeenCalledWith('sk-secret-123');
+    await s.saveKey('deepseek', 'sk-secret-123');
+    expect(keySet).toHaveBeenCalledWith('deepseek', 'sk-secret-123');
     expect(s.get().keySet).toBe(true);
+    // each provider has its own; the chosen model says whose counts
+    s.setModel('claude-sonnet-5-5');
+    expect(s.get().keySet).toBe(false);
+    await s.saveKey('anthropic', 'sk-ant-1');
+    expect(s.get()).toMatchObject({ keySet: true, keys: { deepseek: true, anthropic: true } });
     expect(JSON.stringify(s.get())).not.toContain('sk-secret-123');
   });
 
   it('fresh replaces the conversation; chipLabel upper-cases and cuts', async () => {
-    const s = new AgentStore(fake({ fresh: async () => ({ keySet: true, model: 'm', turns: [], cards: [], busy: false }) }).api);
+    const s = new AgentStore(fake({ fresh: async () => ({ keySet: true, keys: { deepseek: true, anthropic: false }, model: 'm', turns: [], cards: [], busy: false }) }).api);
     s.putTurn(turn());
     s.putCard(cmd());
     await s.fresh();

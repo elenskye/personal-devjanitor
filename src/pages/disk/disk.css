@@ -73,7 +73,7 @@
 .dj-crumb-sep{font:11px/18px var(--font-code);color:var(--color-line-strong)}
 
 /* the tree put away (R1-Disk-Clean panelTab) */
-.dj-tab{padding:3px;clip-path:var(--pk-clip2)}
+.dj-treechip{padding-right:0}
 
 /* search (R1-Disk-Search) */
 .dj-search-head{margin:0 0 8px!important}

@@ -179,6 +179,7 @@ const E_SPEC = (): Spec => d('E:', [
   g('Installers', 6.2, 10, { cat: 'pack', kind: 'installers' }),
   g('Backup', 5.4, 8, { cat: 'pack', kind: 'archives' }),
   g('Docs', 2.6, 30, { cat: 'doc' }),
+  g('$RECYCLE.BIN', 0.2, 4, { cat: 'cache', lock: 'tree', kind: 'recycle' }),
 ]);
 
 // ---------------------------------------------------------------- names of the generated files

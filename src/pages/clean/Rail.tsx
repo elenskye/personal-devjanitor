@@ -1,4 +1,5 @@
 // CLEAN's page navigation (design clean.mjs rail(), Peck K8: one English word, a line of Chinese under it) with sizes.
+import type { ReactNode } from 'react';
 import { formatSize } from '../../lib/size';
 import type { View } from './store';
 
@@ -11,7 +12,8 @@ const ITEMS: { id: View; label: string; zh: string; sep?: boolean }[] = [
   { id: 'sys', label: 'SYSTEM', zh: '系统占用', sep: true },
 ];
 
-export function Rail({ view, go, sizes }: { view: View; go: (v: View) => void; sizes: Partial<Record<View, number | null>> }) {
+/** `foot`: under the views (the shown drives without a scan). */
+export function Rail({ view, go, sizes, foot }: { view: View; go: (v: View) => void; sizes: Partial<Record<View, number | null>>; foot?: ReactNode }) {
   return (
     <nav className="dj-cl-rail" aria-label="清理">
       {ITEMS.map((it) => {
@@ -24,6 +26,7 @@ export function Rail({ view, go, sizes }: { view: View; go: (v: View) => void; s
             </button>
           </span>);
       })}
+      {foot}
     </nav>
   );
 }

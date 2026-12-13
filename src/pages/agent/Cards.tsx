@@ -37,6 +37,14 @@ const Btn = ({ label, kind, icon, sm, disabled, onClick }: { label: string; kind
   </button>
 );
 
+/** The second click of a double click on the button that was here before must not count as the yes. */
+const CONFIRM_AFTER = 600;
+function ConfirmBtn({ onClick, ...p }: Parameters<typeof Btn>[0]) {
+  const at = useRef(0);
+  useEffect(() => { at.current = performance.now(); }, []);
+  return <Btn {...p} onClick={() => { if (performance.now() - at.current >= CONFIRM_AFTER) onClick(); }} />;
+}
+
 /** COPY: the clipboard, and the button says so for a moment. */
 function CopyBtn({ text, kind, sm }: { text: string; kind?: 'ghost' | 'primary'; sm?: boolean }) {
   const [done, setDone] = useState<null | 'ok' | 'bad'>(null);
@@ -112,7 +120,7 @@ export function TrashView({ c, act, bin }: { c: TrashCard; act: Act; bin: () => 
     foot = <>
       <i className="pk-i pk-i--lock" style={{ color: 'var(--color-warn)' }} /><span className="dj-cd-q">受保护的也移走？</span><Sp />
       <Btn label="BACK" kind="ghost" onClick={() => act(c.id, { act: 'back' })} />
-      <Btn label={`MOVE ${c.items.filter((i) => i.checked).length}`} kind="fill" icon="trash" onClick={() => act(c.id, { act: 'confirm' })} />
+      <ConfirmBtn label={`MOVE ${c.items.filter((i) => i.checked).length}`} kind="fill" icon="trash" onClick={() => act(c.id, { act: 'confirm' })} />
     </>;
   } else if (c.state === 'done') {
     foot = <><Hint icon="undo">回收站里能还原 · 清空后才腾出</Hint><Sp /><Btn label="BIN" kind="ghost" icon="out" sm onClick={bin} /></>;
@@ -139,14 +147,14 @@ function Elapsed({ since }: { since: number | null }) {
 const lines = (s: string, n: number) => s.split('\n').filter((l) => l.trim()).slice(-n);
 
 export function CommandView({ c, act }: { c: CommandCard; act: Act }) {
-  const waiting = c.state === 'waiting';
+  const confirm = c.state === 'confirm', waiting = c.state === 'waiting' || confirm;
   const [frees, rest] = (c.frees ?? '').split(' · ', 2);
   const out = (n: number, bad = false) => {
     const ls = lines(c.output, n);
     return ls.length ? <div className="dj-cd-out" aria-label="输出">{ls.map((l, i) => <span key={i} className={bad ? 'is-bad' : i === ls.length - 1 && c.state === 'running' ? 'is-last' : undefined}>{l}</span>)}</div> : null;
   };
   let right: ReactNode = RISK[c.risk];
-  if (c.admin && waiting) right = <em className="pk-tag dj-cd-tagx"><i className="pk-i pk-i--shield" />ADMIN</em>;
+  if (c.admin && waiting) right = <em className="pk-tag pk-tag--high dj-cd-tagx"><i className="pk-i pk-i--shield" />管理员</em>;
   else if (c.state === 'running') right = <><Elapsed since={c.startedAt} /><span className="pk-state">RUN</span></>;
   else if (c.state === 'done') right = <span className="dj-cd-exit dj-cd-exit--ok">EXIT {c.exitCode ?? 0}</span>;
   else if (c.state === 'failed') right = <span className="dj-cd-exit dj-cd-exit--bad">{c.exitCode === null ? 'STOPPED' : `EXIT ${c.exitCode}`}</span>;
@@ -168,11 +176,11 @@ export function CommandView({ c, act }: { c: CommandCard; act: Act }) {
     </>
   );
   let foot: ReactNode = null;
-  if (waiting && c.admin) foot = <><Hint icon="shield">贴进管理员 PowerShell</Hint><Sp /><Btn label="SKIP" kind="ghost" onClick={() => act(c.id, { act: 'skip' })} /><CopyBtn text={c.command} kind="primary" /></>;
+  if (confirm) foot = <><Hint icon="shield">用管理员权限跑，动得了系统</Hint><Sp /><Btn label="BACK" kind="ghost" onClick={() => act(c.id, { act: 'back' })} /><ConfirmBtn label="CONFIRM" kind="danger" icon="play" onClick={() => act(c.id, { act: 'confirm' })} /></>;
   else if (waiting) foot = <><CopyBtn text={c.command} kind="ghost" sm /><Sp /><Btn label="SKIP" kind="ghost" onClick={() => act(c.id, { act: 'skip' })} /><Btn label="RUN" kind="primary" icon="play" onClick={() => act(c.id, { act: 'approve' })} /></>;
-  else if (c.state === 'running') foot = <><Hint icon="clock">60 秒没输出就停</Hint><Sp /><Btn label="STOP" icon="stop" onClick={() => act(c.id, { act: 'stop' })} /></>;
+  else if (c.state === 'running') foot = <><Hint icon="clock">{c.admin ? '15 分钟' : '60 秒'}没输出就停</Hint><Sp /><Btn label="STOP" icon="stop" onClick={() => act(c.id, { act: 'stop' })} /></>;
   else if (c.state === 'done') foot = <><Hint icon="clock">{mmss(c.tookMs ?? 0)}</Hint><Sp /><CopyBtn text={c.command} kind="ghost" sm /></>;
-  else if (c.state === 'failed') foot = <><CopyBtn text={c.command} kind="ghost" sm /><Sp /><Btn label="SKIP" kind="ghost" onClick={() => act(c.id, { act: 'skip' })} />{!c.admin && <Btn label="RETRY" icon="play" onClick={() => act(c.id, { act: 'retry' })} />}</>;
+  else if (c.state === 'failed') foot = <><CopyBtn text={c.command} kind="ghost" sm /><Sp /><Btn label="SKIP" kind="ghost" onClick={() => act(c.id, { act: 'skip' })} /><Btn label="RETRY" icon="play" onClick={() => act(c.id, { act: 'retry' })} /></>;
   return <Shell tone={toneOf(c)} icon={c.admin ? 'shield' : 'term'} title="跑一条命令" right={right} foot={foot} label="跑一条命令">{body}</Shell>;
 }
 

@@ -44,7 +44,7 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
         "parameters": { "type": "object", "properties": properties, "required": required } } })
 }
 
-/// The tools as DeepSeek gets them (OpenAI-style functions).
+/// The tools as DeepSeek gets them (OpenAI-style functions; `claude.rs` reshapes them).
 pub fn schemas() -> Vec<Value> {
     let s = |d: &str| json!({ "type": "string", "description": d });
     let n = |d: &str| json!({ "type": "number", "description": d });
@@ -78,7 +78,7 @@ pub fn schemas() -> Vec<Value> {
                 "label": s("这一块叫什么，如「缓存和构建产物」"),
                 "bytes": n("多少字节"),
                 "how": { "type": "string", "enum": ["clean", "card", "bin", "command", "note"] },
-                "note": s("补一句，如「要跑命令，说一声」"),
+                "note": s("补一句，如「点卡片跑」"),
                 "cardId": s("how 是 card 时：哪张卡片"),
             }, "required": ["label", "bytes", "how"] } },
         }), &["parts"]),
@@ -88,7 +88,7 @@ pub fn schemas() -> Vec<Value> {
                 "why": s("为什么能删，短：「系统镜像 · 2026-05-08 下的」"),
             }, "required": ["path", "why"] } },
         }), &["items"]),
-        tool(PROPOSE_COMMAND, "提议跑一条会改东西的 PowerShell 命令（一张卡片一条；用户点了才跑，普通权限，从用户文件夹跑）。要管理员权限的写上 admin: true，卡片只给复制。", json!({
+        tool(PROPOSE_COMMAND, "提议跑一条会改东西的 PowerShell 命令（一张卡片一条；用户点了才跑，从用户文件夹跑）。要管理员权限的写上 admin: true：用户多确认一次，App 用管理员权限跑。看准了直接提，不用先问。", json!({
             "command": s("一条 PowerShell 命令（不换行）"),
             "what": s("做什么、会删掉什么"),
             "frees": s("大概腾出多少、在哪，如「12.3 GB · 在 Docker 的虚拟磁盘里」"),
@@ -234,7 +234,7 @@ pub fn proposed(card: &AgentCard) -> String {
         CardBody::Command(cmd) => {
             v["admin"] = json!(cmd.admin);
             if cmd.admin {
-                "跑命令（要管理员：卡片上只给复制，用户自己去管理员 PowerShell 里跑）".into()
+                "跑命令（要管理员：用户点了再确认一次，App 用管理员权限跑）".into()
             } else {
                 "跑命令".into()
             }
@@ -281,7 +281,7 @@ fn scan(c: &Ctx, a: &Value) -> Result<(String, Value), String> {
         if !c.privacy.covers(&full(&d.id, "")) && scanned.contains(&d.id) {
             let user = c.user();
             let info = with_view(c.world, &d.id, |v| {
-                let items: Vec<clean::CleanItem> = one_click(c, v).into_iter().filter(|i| !i.admin).collect();
+                let items: Vec<clean::CleanItem> = one_click(c, v);
                 let auto: u64 = items.iter().map(|i| i.bytes).sum();
                 let on: u64 = items.iter().filter(|i| i.default_on).map(|i| i.bytes).sum();
                 let top = top_folders(c, v, 0, 8);
@@ -547,13 +547,13 @@ fn clean_look(c: &Ctx, a: &Value) -> Result<(String, Value), String> {
     with_view(c.world, &drive, |v| {
         let scope = c.scope(v.letter);
         let items = one_click(c, v);
-        let auto: u64 = items.iter().filter(|i| !i.admin).map(|i| i.bytes).sum();
+        let auto: u64 = items.iter().map(|i| i.bytes).sum();
         let rows: Vec<Value> = items
             .iter()
             .map(|i| {
                 json!({ "rule": i.rule, "group": i.group, "name": i.name, "item": i.item, "path": i.path, "size": size(i.bytes),
                     "bytes": i.bytes, "idleDays": i.idle_days, "checkedByDefault": i.default_on, "inUse": i.in_use,
-                    "adminOnly": i.admin })
+                    "admin": i.admin })
             })
             .collect();
         let list = |r: clean::lists::ListResult| -> Value {
@@ -579,7 +579,7 @@ fn clean_look(c: &Ctx, a: &Value) -> Result<(String, Value), String> {
             .map(|x| json!({ "path": x.path, "size": size(x.bytes), "bytes": x.bytes, "idleDays": x.idle_days,
                 "sizeOnly": x.protected }))
             .collect();
-        let detail = format!("一键能清 {}（{} 项）", size(auto), items.iter().filter(|i| !i.admin).count());
+        let detail = format!("一键能清 {}（{} 项）", size(auto), items.len());
         Ok((detail, json!({ "drive": drive, "oneClick": { "bytes": auto, "size": size(auto), "items": rows },
             "bigFiles": big, "installersAndArchives": packs, "systemSizeOnly": system, "appLeftovers": leftovers })))
     })
@@ -663,7 +663,7 @@ fn run_readonly_real(c: &Ctx, checked: &readonly::Checked, line: &str, user: &st
     let cwd = if user.is_empty() { std::env::temp_dir() } else { std::path::PathBuf::from(user) };
     let cmd = readonly::command(checked, line, &cwd);
     let mut raw = Vec::new();
-    let limits = super::proc::Limits { idle: None, total: Some(readonly::TIMEOUT) };
+    let limits = super::proc::Limits { total: Some(readonly::TIMEOUT), ..Default::default() };
     let o = super::proc::run(cmd, limits, c.stop, &mut |b| {
         if raw.len() < 4 * readonly::MAX_OUT {
             raw.extend_from_slice(b)
@@ -821,7 +821,7 @@ fn propose_trash(c: &Ctx, a: &Value) -> Result<TrashBody, String> {
     Ok(TrashBody { items })
 }
 
-/// Commands that need an administrator (only COPY on the card).
+/// Commands that need an administrator (confirmed twice, run by the elevated helper).
 pub fn needs_admin(cmd: &str) -> bool {
     let c = cmd.to_lowercase();
     let words: Vec<&str> =
@@ -897,9 +897,15 @@ fn propose_command(c: &Ctx, a: &Value) -> Result<CommandBody, String> {
         Some("high") => Risk::High,
         _ => return Err("risk 要是 low / medium / high".into()),
     };
+    if c.mode() == Mode::Real {
+        super::syntax::check(&command, c.stop)?;
+    }
     let opt = |k: &str, max: usize| Some(text(a, k, max)).filter(|s| !s.is_empty());
     Ok(CommandBody {
-        admin: a["admin"].as_bool() == Some(true) || needs_admin(&command),
+        // an app running as administrator hands its rights to whatever it starts
+        admin: a["admin"].as_bool() == Some(true)
+            || needs_admin(&command)
+            || (c.mode() == Mode::Real && crate::scan::helper::is_elevated()),
         command,
         what,
         frees: opt("frees", 80),

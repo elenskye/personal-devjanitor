@@ -33,14 +33,14 @@ export function parseFolder(text: string, existing: readonly string[]): { ok: tr
   return { ok: true, value: t };
 }
 
-/** A group switch: on when none of its rules (that can be switched) is skipped. */
+/** A group switch: on when none of its rules is skipped. */
 export function groupOn(rules: readonly CleanRule[], skip: readonly string[], g: CleanGroup): boolean {
-  return rules.filter((r) => r.group === g && !r.admin).every((r) => !skip.includes(r.id));
+  return rules.filter((r) => r.group === g).every((r) => !skip.includes(r.id));
 }
 
-/** The group switch flipped: on → every switchable rule of the group skipped; off / partly → none of them. */
+/** The group switch flipped: on → every rule of the group skipped; off / partly → none of them. */
 export function toggleGroupSkip(rules: readonly CleanRule[], skip: readonly string[], g: CleanGroup): string[] {
-  const ids = rules.filter((r) => r.group === g && !r.admin).map((r) => r.id);
+  const ids = rules.filter((r) => r.group === g).map((r) => r.id);
   const rest = skip.filter((s) => !ids.includes(s));
   return groupOn(rules, skip, g) ? [...rest, ...ids] : rest;
 }

@@ -377,7 +377,7 @@ fn marks_reach_rows_and_the_map() {
 
 // ---- clean_run -----------------------------------------------------------------------------------------
 
-/// Cleaning deletes exactly the selected items' targets, skips what is in use, admin or unknown, and
+/// Cleaning deletes exactly the selected items' targets, skips what is in use or unknown, and
 /// prunes the tree.
 #[test]
 fn clean_run_deletes_only_inside_its_items() {
@@ -403,7 +403,7 @@ fn clean_run_deletes_only_inside_its_items() {
     let out = c.clean(&s, &Snapshot::take(Mode::Sandbox), &ids, &mut |p| ticks.push(p));
 
     let done: Vec<&str> = out.done.iter().map(|d| d.id.as_str()).collect();
-    assert_eq!(done, [&ids[0], &ids[1], &ids[4], &ids[5]]);
+    assert_eq!(done, [&ids[0], &ids[1], &ids[4], &ids[5], &ids[6]]);
     for d in &out.done {
         assert_eq!(d.bytes, bytes(&d.id), "{}", d.id);
     }
@@ -416,14 +416,13 @@ fn clean_run_deletes_only_inside_its_items() {
     assert_eq!(
         out.skipped,
         [
-            sk(SkipReason::Protected, Some("admin"), 6, bytes(&ids[6])),
             sk(SkipReason::Gone, None, 7, 0),
             sk(SkipReason::InUse, Some("chrome.exe"), 2, bytes(&ids[2])),
             sk(SkipReason::InUse, Some("node.exe"), 3, bytes(&ids[3])),
         ]
     );
     assert_eq!(out.freed_bytes, out.done.iter().map(|d| d.bytes).sum::<u64>());
-    assert_eq!((ticks.len(), ticks.last().unwrap().done, ticks.last().unwrap().total), (7, 6, 6));
+    assert_eq!((ticks.len(), ticks.last().unwrap().done, ticks.last().unwrap().total), (8, 7, 7));
     assert_eq!(ticks.last().unwrap().freed_bytes, out.freed_bytes);
 
     // on disk: only what was below the cleaned targets is gone
@@ -813,6 +812,97 @@ fn in_use_items_are_skipped() {
     assert_eq!(out.done.len(), 1, "{:?}", out.skipped);
 }
 
+/// What the elevated helper does for an admin rule: only that rule's own places, and an answer the
+/// unelevated side can prune its tree by.
+#[test]
+fn admin_clean_only_takes_the_rules_own_places() {
+    let t = TempDir::new("clean-admin");
+    let root = t.path().join("drive");
+    let w = |rel: &str, n: usize| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, vec![7u8; n]).unwrap();
+    };
+    w("Windows/Temp/a.tmp", 5000);
+    w("Windows/Temp/Sub/b.tmp", 6000);
+    w("Windows/System32/keep.dll", 100);
+    let place = Place::rooted('C', root.clone(), t.path().join("bin"));
+    let temp = r"Windows\Temp".to_owned();
+    for (rule, target) in [
+        ("windows-temp", r"Windows\System32"),
+        ("windows-temp", r"Windows"),
+        ("windows-temp", r"Windows\Temp\..\System32"),
+        ("windows-temp", r"Windows\SoftwareDistribution\Download"),
+        ("user-temp", r"Windows\Temp"),
+        ("agent:x", r"Windows\Temp"),
+        ("nope", r"Windows\Temp"),
+    ] {
+        let r = run::admin_at(&place, rule, &[temp.clone(), target.to_owned()]);
+        assert!(matches!(r, Err(crate::Error::Refused(_))), "{rule} {target}");
+    }
+    assert!(root.join("Windows/Temp/a.tmp").exists(), "a refused request deletes nothing");
+
+    let mut tree = walk_tree(&root);
+    let out = run::admin_at(&place, "windows-temp", std::slice::from_ref(&temp)).unwrap();
+    assert_eq!(out.errors, 0);
+    assert_eq!(out.left, Some([temp.to_lowercase()].into()));
+    assert!(root.join("Windows/Temp").is_dir() && !root.join("Windows/Temp/Sub").exists());
+    assert!(root.join("Windows/System32/keep.dll").exists());
+
+    // pruned by the answer, not by looking: what it names stays, in any case
+    let node = tree.find(&temp).unwrap();
+    let job = run::Job {
+        id: format!("windows-temp:{node}"),
+        rule: rules::rule("windows-temp").unwrap(),
+        bytes: tree.node(node).alloc,
+        how: How::Contents,
+        targets: vec![(node, temp)],
+        project: None,
+        path: r"C:\Windows\Temp".into(),
+    };
+    // a folder that couldn't be listed keeps all it had
+    let left = [r"windows\temp", r"windows\temp\a.tmp", r"windows\temp\sub", r"windows\temp\sub\*"];
+    let blind = run::Outcome { errors: 1, left: Some(left.map(String::from).into()), ..run::Outcome::default() };
+    assert_eq!(run::prune(&mut tree, &place, &job, &blind).freed, 0);
+
+    let left = [r"windows\temp", r"windows\temp\sub", r"windows\temp\sub\b.tmp"].map(String::from).into();
+    let part = run::Outcome { errors: 1, left: Some(left), ..run::Outcome::default() };
+    let p = run::prune(&mut tree, &place, &job, &part);
+    assert!(p.freed >= 5000 && p.stayed >= 6000, "{} {}", p.freed, p.stayed);
+    assert!(tree.find(r"Windows\Temp\Sub\b.tmp").is_some());
+}
+
+/// An admin delete unlinks a junction, takes read-only files, and refuses an item whose real path is elsewhere.
+#[cfg(windows)]
+#[test]
+fn admin_delete_never_leads_outside() {
+    let t = TempDir::new("clean-pinned");
+    let root = t.path().join("drive");
+    let outside = t.path().join("outside");
+    std::fs::create_dir_all(root.join("Windows/Temp/Sub")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("keep.txt"), b"keep").unwrap();
+    let ro = root.join("Windows/Temp/Sub/ro.tmp");
+    std::fs::write(&ro, b"x").unwrap();
+    let mut p = std::fs::metadata(&ro).unwrap().permissions();
+    p.set_readonly(true);
+    std::fs::set_permissions(&ro, p).unwrap();
+    let link = root.join(r"Windows\Temp\link");
+    let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&outside).output();
+    assert!(made.unwrap().status.success(), "mklink /J failed");
+
+    // as if `link` had been a plain folder when it was listed
+    let through = link.parent().unwrap().canonicalize().unwrap().join(r"link\keep.txt");
+    let e = run::delete_pinned(&through).unwrap_err();
+    assert!(e.to_string().contains("elsewhere"), "{e}");
+
+    let place = Place::rooted('C', root.clone(), t.path().join("bin"));
+    let out = run::admin_at(&place, "windows-temp", &[r"Windows\Temp".to_owned()]).unwrap();
+    assert_eq!((out.errors, out.first_error), (0, None));
+    assert!(root.join("Windows/Temp").read_dir().unwrap().next().is_none());
+    assert!(outside.join("keep.txt").exists());
+}
+
 /// Emptying the real Recycle Bin keeps each user's folder and desktop.ini: done, not partly failed.
 #[test]
 fn recycle_bin_keeps_desktop_ini_without_failing() {
@@ -836,7 +926,7 @@ fn recycle_bin_keeps_desktop_ini_without_failing() {
     };
     // what SHEmptyRecycleBinW leaves behind
     std::fs::remove_file(sid.join("$RAB12.zip")).unwrap();
-    let pruned = run::prune(&mut tree, &place, &job);
+    let pruned = run::prune(&mut tree, &place, &job, &run::Outcome::default());
     assert_eq!(pruned.stayed, 0);
     assert!(pruned.freed >= 9000);
     let (done, skipped) = run::report(&job, &run::Outcome::default(), &pruned);

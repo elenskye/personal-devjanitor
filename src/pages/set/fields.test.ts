@@ -34,15 +34,15 @@ const rule = (id: string, group: CleanRule['group'], admin = false) => ({ id, gr
 const RULES = [rule('npm', 'dl'), rule('pip', 'dl'), rule('temp', 'sys'), rule('wu', 'sys', true)];
 
 describe('rule switches', () => {
-  it('a group is on when none of its switchable rules is skipped (admin rules ignored)', () => {
+  it('a group is on when none of its rules is skipped', () => {
     expect(groupOn(RULES, [], 'sys')).toBe(true);
-    expect(groupOn(RULES, ['wu'], 'sys')).toBe(true);
+    expect(groupOn(RULES, ['wu'], 'sys')).toBe(false);
     expect(groupOn(RULES, ['pip'], 'dl')).toBe(false);
   });
-  it('flipping a group skips or restores all its switchable rules, never admin ones', () => {
+  it('flipping a group skips or restores all its rules', () => {
     expect(toggleGroupSkip(RULES, [], 'dl')).toEqual(['npm', 'pip']);
     expect(toggleGroupSkip(RULES, ['pip', 'temp'], 'dl')).toEqual(['temp']);
-    expect(toggleGroupSkip(RULES, [], 'sys')).toEqual(['temp']);
+    expect(toggleGroupSkip(RULES, [], 'sys')).toEqual(['temp', 'wu']);
   });
   it('a single rule toggles in and out', () => {
     expect(toggleRuleSkip(['npm'], 'pip')).toEqual(['npm', 'pip']);

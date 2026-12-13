@@ -58,9 +58,8 @@ export const tauriApi: Api = {
   clean: {
     rules: () => invoke<CleanRule[]>('clean_rules'),
     items: (driveId) => invoke<CleanItem[]>('clean_items', { driveId }),
-    check: (ids) => invoke<{ id: string; inUse: string | null }[]>('clean_check', { ids }),
+    check: (driveId, ids) => invoke<{ id: string; inUse: string | null }[]>('clean_check', { driveId, ids }),
     run: (driveId, ids) => invoke<CleanReport>('clean_run', { driveId, ids }),
-    openWindows: () => invoke<void>('clean_open_windows'),
     onProgress: async (cb) => listen<CleanProgress>('clean://progress', (e) => cb(e.payload)),
   },
   list: {
@@ -81,8 +80,8 @@ export const tauriApi: Api = {
     retry: (turnId) => invoke<AgentTurn>('agent_retry', { turnId }),
     fresh: () => invoke<AgentState>('agent_new'),
     card: (cardId, action) => invoke<AgentCard>('agent_card', { cardId, action }),
-    keySet: (key) => invoke<void>('agent_key_set', { key }),
-    keyClear: () => invoke<void>('agent_key_clear'),
+    keySet: (provider, key) => invoke<void>('agent_key_set', { provider, key }),
+    keyClear: (provider) => invoke<void>('agent_key_clear', { provider }),
     skillGet: () => invoke<AgentSkill>('agent_skill_get'),
     skillSet: (text) => invoke<AgentSkill>('agent_skill_set', { text }),
     rules: () => invoke<AgentRule[]>('agent_rules'),

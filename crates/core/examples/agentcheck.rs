@@ -1,10 +1,10 @@
-//! Dev check, not run by CI: the Agent against the REAL DeepSeek API on the sandbox's fake drives.
+//! Dev check, not run by CI: the Agent against a REAL model API on the sandbox's fake drives.
 //!
 //! ```text
-//! DEVJANITOR_DEEPSEEK_KEY=<key> cargo run -p devjanitor-core --example agentcheck -- [MODEL] [QUESTION]
+//! DEVJANITOR_KEY=<key> cargo run -p devjanitor-core --example agentcheck -- [MODEL] [QUESTION]
 //! ```
 //!
-//! MODEL defaults to `deepseek-flash`, QUESTION to 「C 盘还能腾出多少」. Makes and scans the fake drives in
+//! MODEL (`settings::AGENT_MODELS`) defaults to `deepseek-flash`; KEY is its provider's; QUESTION to 「C 盘还能腾出多少」. Makes and scans the fake drives in
 //! a temp folder, asks, prints every step / the streamed answer / the tally / the cards as they come, then
 //! approves a TRASH card if one appeared (the sandbox's own Recycle Bin) so the card's result goes back to
 //! the model too, and prints calls, tokens and time. The Key comes from the environment here only (a dev
@@ -15,7 +15,7 @@
 
 use devjanitor_core::agent::devworld::DevWorld;
 use devjanitor_core::agent::key::{Key, KeyStore, MemoryStore};
-use devjanitor_core::agent::provider::{DeepSeek, Event, Model, Request};
+use devjanitor_core::agent::provider::{connect, Event, Model, Provider, Request};
 use devjanitor_core::agent::run::{Agent, Brain, Options, Sink};
 use devjanitor_core::agent::{
     size, AgentCard, AgentError, AgentTurn, CardAction, CardBody, CardState, StepState, TurnState,
@@ -26,9 +26,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// DeepSeek, counting calls and tokens.
+/// The model, counting calls and tokens.
 struct Counting {
-    inner: DeepSeek,
+    inner: Arc<dyn Model>,
     calls: AtomicU64,
     prompt: AtomicU64,
     completion: AtomicU64,
@@ -194,8 +194,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let model = args.first().cloned().unwrap_or_else(|| "deepseek-flash".into());
     let question = args.get(1).cloned().unwrap_or_else(|| "C 盘还能腾出多少".into());
-    let Some(key) = std::env::var("DEVJANITOR_DEEPSEEK_KEY").ok().and_then(|k| Key::new(&k).ok()) else {
-        eprintln!("usage: DEVJANITOR_DEEPSEEK_KEY=<key> agentcheck [MODEL] [QUESTION]");
+    let Some(key) = std::env::var("DEVJANITOR_KEY").ok().and_then(|k| Key::new(&k).ok()) else {
+        eprintln!("usage: DEVJANITOR_KEY=<key> agentcheck [MODEL] [QUESTION]");
         std::process::exit(2);
     };
     let dir = std::env::temp_dir().join(format!("devjanitor-agentcheck-{}", std::process::id()));
@@ -215,16 +215,16 @@ fn main() {
         t0.elapsed().as_secs_f64()
     ));
     let counting = Arc::new(Counting {
-        inner: DeepSeek::new(key.clone(), &model),
+        inner: connect(key.clone(), &model),
         calls: AtomicU64::new(0),
         prompt: AtomicU64::new(0),
         completion: AtomicU64::new(0),
         reasoning_chars: AtomicU64::new(0),
     });
     let keys = MemoryStore::default();
-    keys.set(&key).expect("memory store");
+    keys.set(Provider::of(&model), &key).expect("memory store");
     let db = devjanitor_core::db::open(&dir.join("app.db")).expect("app.db");
-    let opts = Options { brain: Brain::DeepSeek, pace: Duration::ZERO, model: Some(counting.clone()) };
+    let opts = Options { brain: Brain::Live, pace: Duration::ZERO, model: Some(counting.clone()) };
     let agent = Agent::new(world, Arc::new(Print::default()), db, Box::new(keys), opts).expect("agent");
 
     let t1 = Instant::now();

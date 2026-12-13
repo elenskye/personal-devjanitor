@@ -1,7 +1,8 @@
 //! Running a program for the Agent (read-only commands, COMMAND cards): stdout and stderr captured as they
 //! come, stopped on request, after a stretch without output, or past a total time. On Windows the process
 //! goes into a Job object (kill on close), so stopping it ends everything it started (PowerShell's
-//! children too); no console window. Elsewhere only the process itself is killed (tests).
+//! children too); no console window. With [`Limits::wait_children`] a run ends when everything it started has
+//! (PowerShell doesn't wait for window programs, such as an uninstaller). Elsewhere only the process itself is killed (tests).
 
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -23,6 +24,9 @@ pub enum Killed {
 pub struct Limits {
     pub idle: Option<Duration>,
     pub total: Option<Duration>,
+    /// The program's own end isn't the end: wait for what it started too (Windows). What still runs at a
+    /// limit is left alone; a stop ends it. Off: whatever it left behind is ended with it.
+    pub wait_children: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +41,18 @@ pub struct Outcome {
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Runs `cmd` (stdin closed), handing output chunks to `on` as they come.
-pub fn run(mut cmd: Command, limits: Limits, stop: &AtomicBool, on: &mut dyn FnMut(&[u8])) -> std::io::Result<Outcome> {
+pub fn run(cmd: Command, limits: Limits, stop: &AtomicBool, on: &mut dyn FnMut(&[u8])) -> std::io::Result<Outcome> {
+    run_ticking(cmd, limits, stop, on, &mut || {})
+}
+
+/// [`run`], calling `tick` between chunks and at least every 50 ms.
+pub fn run_ticking(
+    mut cmd: Command,
+    limits: Limits,
+    stop: &AtomicBool,
+    on: &mut dyn FnMut(&[u8]),
+    tick: &mut dyn FnMut(),
+) -> std::io::Result<Outcome> {
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
@@ -80,13 +95,18 @@ pub fn run(mut cmd: Command, limits: Limits, stop: &AtomicBool, on: &mut dyn FnM
     };
     let mut exited = None;
     loop {
+        tick();
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(chunk) => {
                 on(&chunk);
                 last = Instant::now();
-                continue;
+                // a program that never pauses is still stopped
+                if !stop.load(Ordering::SeqCst) {
+                    continue;
+                }
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            // output closed: what is left is waiting for the end
+            Err(mpsc::RecvTimeoutError::Disconnected) => std::thread::sleep(Duration::from_millis(5)),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
         if let Some(st) = child.try_wait()? {
@@ -116,6 +136,30 @@ pub fn run(mut cmd: Command, limits: Limits, stop: &AtomicBool, on: &mut dyn FnM
             break;
         }
     }
+    #[cfg(windows)]
+    if let (Some(_), true, Some(job)) = (exited, limits.wait_children, &job) {
+        last = Instant::now();
+        while job.active() > 0 {
+            tick();
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(chunk) => {
+                    on(&chunk);
+                    last = Instant::now();
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => std::thread::sleep(Duration::from_millis(50)),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if stop.load(Ordering::SeqCst) {
+                killed = Some(Killed::Stopped);
+                job.terminate();
+                break;
+            }
+            if limits.idle.is_some_and(|d| last.elapsed() >= d) || limits.total.is_some_and(|d| start.elapsed() >= d) {
+                job.let_go();
+                break;
+            }
+        }
+    }
     if killed.is_some() {
         // what was already written still counts
         while let Ok(chunk) = rx.recv_timeout(Duration::from_millis(100)) {
@@ -131,9 +175,39 @@ pub fn run(mut cmd: Command, limits: Limits, stop: &AtomicBool, on: &mut dyn FnM
     Ok(Outcome { code: if killed.is_some() { None } else { status.code() }, killed })
 }
 
-/// Text of a program's output: UTF-8, else Windows' ANSI code page would be a guess; lossy UTF-8 it is.
+/// Text of a program's output: UTF-8, else Windows' ANSI code page would be a guess; lossy UTF-8 it is. The
+/// CLIXML PowerShell still ends with after a `throw` becomes its message.
 pub fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
+    let s = String::from_utf8_lossy(bytes);
+    if s.contains("#< CLIXML") {
+        plain(&s)
+    } else {
+        s.into_owned()
+    }
+}
+
+fn plain(s: &str) -> String {
+    let mut out = String::new();
+    for line in s.lines().filter(|l| l.trim() != "#< CLIXML") {
+        let Some((before, xml)) = line.split_once("<Objs ") else {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        };
+        out.push_str(before);
+        let parts = xml.split("<S S=\"Error\">").skip(1).filter_map(|p| p.split_once("</S>"));
+        let all: String = parts.map(|(t, _)| t).collect();
+        let all = all.replace("_x000D_", "").replace("_x000A_", "\n");
+        let all = all.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
+        // the message, without PowerShell's "At line:…" and "+ …" below it
+        for l in
+            all.lines().take_while(|l| !l.starts_with('+') && !l.starts_with("At line:") && !l.starts_with("所在位置"))
+        {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// `cmd /u` output: UTF-16LE.
@@ -155,19 +229,40 @@ pub fn tail(s: &str, max: usize) -> String {
     format!("…{}", &s[at..])
 }
 
-/// PowerShell's `-EncodedCommand` argument: the script as UTF-16LE in base64 (no quoting at all). Output as
-/// UTF-8.
+/// Around a script: output as UTF-8, and errors as their own one line each. (With `-EncodedCommand` and a
+/// piped stderr PowerShell writes CLIXML, ten lines of it per error, and the cause drowns.) After 20 errors
+/// only every 500th. The exit code stays PowerShell's: 1 when the last statement failed.
+const PRE: &str = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
+$ProgressPreference='SilentlyContinue'
+$global:djOk=$true;$global:djN=0
+. {
+";
+const POST: &str = r#"
+$global:djOk=$?
+} 2>&1 3>&1 6>&1 | ForEach-Object {
+ if($_ -is [System.Management.Automation.ErrorRecord]){
+  if($_.FullyQualifiedErrorId -like 'NativeCommandError*'){[Console]::Error.WriteLine("$_")}
+  else{$global:djN++;if($global:djN -le 20 -or $global:djN%500 -eq 0){[Console]::Error.WriteLine("$_")}}
+ }
+ elseif($_ -is [System.Management.Automation.WarningRecord]){[Console]::Error.WriteLine("$_")}
+ elseif($_ -is [System.Management.Automation.InformationRecord]){"$_"}
+ else{$_}
+}
+if($global:djN -gt 20){[Console]::Error.WriteLine("(errors: $($global:djN))")}
+if(!$global:djOk){exit 1}"#;
+
+/// PowerShell's `-EncodedCommand` argument: the script as UTF-16LE in base64 (no quoting at all).
 pub fn powershell(script: &str) -> Command {
-    let full = format!(
-        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8\n$ProgressPreference='SilentlyContinue'\n{script}"
-    );
+    let full = format!("{PRE}{script}{POST}");
     let bytes: Vec<u8> = full.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let mut c = Command::new("powershell.exe");
+    // by full path: never a `powershell.exe` that happens to sit in the app's or the current folder
+    let exe = std::env::var("SystemRoot").map(|r| format!(r"{r}\System32\WindowsPowerShell\v1.0\powershell.exe"));
+    let mut c = Command::new(exe.unwrap_or_else(|_| "powershell.exe".into()));
     c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &base64(&bytes)]);
     c
 }
 
-fn base64(bytes: &[u8]) -> String {
+pub(super) fn base64(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     let (whole, rest) = bytes.as_chunks::<3>();
@@ -200,8 +295,10 @@ fn base64(bytes: &[u8]) -> String {
 mod win {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
-        TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
+        JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
 
     /// A Job object that kills its processes when closed.
@@ -217,16 +314,44 @@ mod win {
             unsafe {
                 let h = CreateJobObjectW(None, None)?;
                 let job = Job(h);
-                let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                job.limit(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
+                Ok(job)
+            }
+        }
+
+        fn limit(&self, flags: JOB_OBJECT_LIMIT) -> windows::core::Result<()> {
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = flags;
+            // SAFETY: our own job handle; `info` is the struct this class takes.
+            unsafe {
                 SetInformationJobObject(
-                    h,
+                    self.0,
                     JobObjectExtendedLimitInformation,
                     &info as *const _ as *const _,
                     std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-                )?;
-                Ok(job)
+                )
             }
+        }
+
+        /// Processes still running in the job (0 when it can't be told).
+        pub fn active(&self) -> u32 {
+            let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+            // SAFETY: our own job handle; `info` is the struct this class fills.
+            let r = unsafe {
+                QueryInformationJobObject(
+                    Some(self.0),
+                    JobObjectBasicAccountingInformation,
+                    &mut info as *mut _ as *mut _,
+                    std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                    None,
+                )
+            };
+            r.map_or(0, |()| info.ActiveProcesses)
+        }
+
+        /// What still runs in the job outlives it.
+        pub fn let_go(&self) {
+            let _ = self.limit(JOB_OBJECT_LIMIT(0));
         }
 
         /// Puts the child in the job. PowerShell takes a moment to start, well before it could start
@@ -276,6 +401,70 @@ mod tests {
         assert_eq!(text_utf16(&b), "C:\\名字");
     }
 
+    /// Errors come as their message, the exit code says whether the last statement worked, and the way the
+    /// Agent is told to delete a folder takes files whose rights allow reading only.
+    #[cfg(windows)]
+    #[test]
+    fn powershell_errors_are_plain() {
+        let ps = |s: &str| {
+            let mut out = Vec::new();
+            let o = run(powershell(s), Limits::default(), &AtomicBool::new(false), &mut |b| out.extend_from_slice(b));
+            (o.unwrap().code, text(&out))
+        };
+        let (code, out) = ps(r"Remove-Item -LiteralPath 'C:\nope 1'; Write-Host hi; 'out'");
+        assert_eq!(code, Some(0), "{out}");
+        assert!(out.contains(r"C:\nope 1") && out.contains("hi") && out.contains("out"), "{out}");
+        let (code, out) = ps("1/0; 'went on'; throw '没删干净'");
+        assert_eq!(code, Some(1), "{out}");
+        assert!(out.contains("went on") && out.contains("没删干净"), "{out}");
+        for s in [&out, &ps(r"Remove-Item 'C:\nope 1'").1] {
+            assert!(!s.contains("CLIXML") && !s.contains("<Objs") && !s.contains("CategoryInfo"), "{s}");
+        }
+        assert_eq!(ps(r"Remove-Item 'C:\nope 1'").0, Some(1));
+        assert_eq!(ps("exit 3").0, Some(3));
+        let (_, out) = ps(r"1..600 | ForEach-Object { Remove-Item C:\none$_ }");
+        assert!(out.contains("(errors: 600)") && out.lines().count() < 30, "{out}");
+
+        let t = crate::testutil::TempDir::new("proc-rd");
+        let dir = t.path().join("old build");
+        let file = dir.join("a.dll");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, b"x").unwrap();
+        let (d, f) = (dir.display(), file.display());
+        let (code, out) = ps(&format!(
+            "$me=[Security.Principal.WindowsIdentity]::GetCurrent().Name; icacls '{d}' /grant \"${{me}}:F\" | Out-Null; \
+             icacls '{f}' /inheritance:r /grant:r \"${{me}}:RX\" | Out-Null; \
+             cmd /c rd /s /q \"{d}\"; if (Test-Path -LiteralPath \"{d}\") {{ throw '没删干净' }}"
+        ));
+        assert_eq!((code, dir.exists()), (Some(0), false), "{out}");
+    }
+
+    /// A window program PowerShell doesn't wait for is seen to its end (and ended by a stop).
+    #[cfg(windows)]
+    #[test]
+    fn waits_for_what_it_started() {
+        let dir = crate::testutil::TempDir::new("proc-children");
+        let mark = dir.path().join("done.txt");
+        let script = format!(
+            "Start-Process -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile','-Command',\
+             'Start-Sleep 2; Set-Content -LiteralPath ''{}'' -Value ok'; 'started'",
+            mark.display()
+        );
+        let limits = Limits { idle: Some(Duration::from_secs(60)), wait_children: true, ..Default::default() };
+        let mut out = Vec::new();
+        let o = run(powershell(&script), limits, &AtomicBool::new(false), &mut |b| out.extend_from_slice(b)).unwrap();
+        assert_eq!(o, Outcome { code: Some(0), killed: None });
+        assert!(text(&out).contains("started") && mark.exists(), "{}", text(&out));
+        std::fs::remove_file(&mark).unwrap();
+
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let s = stop.clone();
+        let o = run(powershell(&script), limits, &stop, &mut |_| s.store(true, Ordering::SeqCst)).unwrap();
+        assert_eq!(o.killed, Some(Killed::Stopped));
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(!mark.exists(), "stopped, and still it ran on");
+    }
+
     #[cfg(unix)]
     #[test]
     fn output_exit_idle_stop() {
@@ -294,7 +483,7 @@ mod tests {
         assert!(s.contains("hi") && s.contains("err"), "{s}");
 
         let t = Instant::now();
-        let idle = Limits { idle: Some(Duration::from_millis(300)), total: None };
+        let idle = Limits { idle: Some(Duration::from_millis(300)), ..Default::default() };
         let mut out = Vec::new();
         let o = run(sh("echo first; sleep 5; echo never"), idle, &AtomicBool::new(false), &mut |b| {
             out.extend_from_slice(b)
@@ -308,7 +497,7 @@ mod tests {
         let o = run(sh("sleep 5"), Limits::default(), &stop, &mut |_| {}).unwrap();
         assert_eq!(o, Outcome { code: None, killed: Some(Killed::Stopped) });
 
-        let total = Limits { idle: None, total: Some(Duration::from_millis(200)) };
+        let total = Limits { total: Some(Duration::from_millis(200)), ..Default::default() };
         let o =
             run(sh("while true; do echo x; sleep 0.05; done"), total, &AtomicBool::new(false), &mut |_| {}).unwrap();
         assert_eq!(o.killed, Some(Killed::Timeout));

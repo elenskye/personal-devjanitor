@@ -1,11 +1,22 @@
 // CLEAN's selection rules, pure (tested in select.test.ts).
-// One-click: an item can be checked unless it needs admin or is in use; defaults = the backend's defaultOn; a group's
-// check is on / mixed / off over its checkable items. Duplicates: nothing checked at first; every group keeps at least one copy unchecked (KEEP).
+// One-click: an item can be checked unless it is in use; defaults = the backend's defaultOn (never admin items); a group's
+// check is on / mixed / off over its checkable items. Several drives shown as one list: `merge`, ids prefixed by drive. Duplicates: nothing checked at first; every group keeps at least one copy unchecked (KEEP).
 import type { CleanGroup, CleanItem, DupeCopy, DupeGroup } from '../../api/types';
 
 export type Tri = 'on' | 'part' | 'off';
 
-export const checkable = (i: CleanItem) => !i.admin && !i.inUse;
+export const checkable = (i: CleanItem) => !i.inUse;
+
+/** An item's id across drives (a rule's node id is per drive). */
+export const mergedId = (driveId: string, id: string) => `${driveId}|${id}`;
+export const splitId = (key: string): [string, string] => { const i = key.indexOf('|'); return [key.slice(0, i), key.slice(i + 1)]; };
+/** Several drives' items and checks as one list; ids become `mergedId`s. */
+export function merge(parts: readonly { driveId: string; items: readonly CleanItem[] | null; picks: ReadonlySet<string> }[]): { items: CleanItem[]; picks: Set<string> } {
+  return {
+    items: parts.flatMap((p) => (p.items ?? []).map((i) => ({ ...i, id: mergedId(p.driveId, i.id) }))),
+    picks: new Set(parts.flatMap((p) => [...p.picks].map((id) => mergedId(p.driveId, id)))),
+  };
+}
 
 export function defaults(items: readonly CleanItem[]): Set<string> {
   return new Set(items.filter((i) => i.defaultOn && checkable(i)).map((i) => i.id));

@@ -132,14 +132,13 @@ export function DiskPage({ store, agent, theme }: { store: DiskStore; agent: Age
       {!showPicker && (summary || unscanned) && (
         <Legend cats={summary ? model?.data.cats ?? null : []} gap={summary && view.root === 0 ? gapBytes : 0} todo={unscanned ? todo : 0} faded={busy && !!summary}
           types={summary && !busy && current ? { store, driveId: current, root: view.root, lit: view.types } : undefined}
-          look={summary ? { look, set: (l) => store.setLook(l), cleans: model?.data.cleans ?? null } : undefined} />)}
+          look={summary ? { look, set: (l) => store.setLook(l), cleans: model?.data.cleans ?? null } : undefined}
+          openTree={summary && !busy && !treeOpen ? () => store.setTreeOpen(true) : undefined} />)}
       {!showPicker && panel && <div className="dj-float dj-float--tl">{panel}</div>}
-      {!showPicker && !panel && summary && !busy && !treeOpen && (
-        <div className="dj-float dj-float--tl dj-tab"><button type="button" className="pk-chip" aria-label="展开文件树" onClick={() => store.setTreeOpen(true)}><i className="pk-i pk-i--expand pk-i--12" />TREE</button></div>)}
       {showPicker && <FirstOpen drives={drives} picked={picked} toggle={store.togglePick} scan={(ids) => store.scan(ids)} mode={mode} />}
       {toast && <div className="dj-toast" role="status" key={toast.id}><p className="pk-toast">{toast.tone === 'bad' ? <i className="pk-i pk-i--bang" /> : <i className="pk-i pk-i--check" />}{toast.text}</p></div>}
 
-      {!showPicker && <ScanMeta store={store} driveId={current} />}
+      {!showPicker && <ScanMeta store={store} drives={current ? [current] : []} />}
       <Slot name="stripLeft">
         {summary && current && !busy && !showPicker && view.sel && (
           <Selection store={store} driveId={current} sel={view.sel} info={view.selInfo} summary={summary} root={view.root} />)}

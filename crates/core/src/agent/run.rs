@@ -11,7 +11,7 @@
 use super::cards::{self, Do};
 use super::key::{Key, KeyStore};
 use super::mock::MockModel;
-use super::provider::{DeepSeek, Event, Model, Msg, Request, ToolCall};
+use super::provider::{self, Event, Model, Msg, Provider, Request, ToolCall};
 use super::store;
 use super::tools::{self, Ctx, Outcome};
 use super::types::*;
@@ -49,17 +49,17 @@ pub trait Sink: Send + Sync {
 pub enum Brain {
     /// The scripted model (sandbox).
     Mock,
-    /// DeepSeek with the owner's Key.
-    DeepSeek,
+    /// The model in the settings, with the owner's Key.
+    Live,
 }
 
 impl Brain {
-    /// Real mode: DeepSeek. Sandbox: the mock, unless `DEVJANITOR_MODEL=deepseek` (the real API against
-    /// the fake drives).
+    /// Real mode: live. Sandbox: the mock, unless `DEVJANITOR_MODEL=live` (the real API against the fake
+    /// drives).
     pub fn choose(mode: Mode, model_env: Option<&str>) -> Brain {
         match (mode, model_env.map(str::trim)) {
-            (Mode::Real, _) => Brain::DeepSeek,
-            (Mode::Sandbox, Some(m)) if m.eq_ignore_ascii_case("deepseek") => Brain::DeepSeek,
+            (Mode::Real, _) => Brain::Live,
+            (Mode::Sandbox, Some(m)) if m.eq_ignore_ascii_case("live") => Brain::Live,
             (Mode::Sandbox, _) => Brain::Mock,
         }
     }
@@ -167,7 +167,11 @@ impl Agent {
     pub fn state(&self) -> AgentState {
         let st = lock(&self.sh.st);
         AgentState {
-            key_set: self.key_set(),
+            key_set: self.has_key(Provider::of(&self.sh.world.settings().agent_model)),
+            keys: AgentKeys {
+                deepseek: self.has_key(Provider::DeepSeek),
+                anthropic: self.has_key(Provider::Anthropic),
+            },
             model: self.model_label(),
             turns: st.turns.clone(),
             cards: st.cards.clone(),
@@ -175,15 +179,15 @@ impl Agent {
         }
     }
 
-    fn key_set(&self) -> bool {
-        matches!(self.sh.keys.get(), Ok(Some(_)))
+    fn has_key(&self, who: Provider) -> bool {
+        matches!(self.sh.keys.get(who), Ok(Some(_)))
     }
 
-    /// 'mock' for the scripted model, else the DeepSeek model in the settings.
+    /// 'mock' for the scripted model, else the model in the settings.
     fn model_label(&self) -> String {
         match self.sh.opts.brain {
             Brain::Mock => "mock".into(),
-            Brain::DeepSeek => self.sh.world.settings().agent_model,
+            Brain::Live => self.sh.world.settings().agent_model,
         }
     }
 
@@ -193,14 +197,15 @@ impl Agent {
         }
         match self.sh.opts.brain {
             Brain::Mock => Ok(Arc::new(MockModel::demo(self.sh.opts.pace))),
-            Brain::DeepSeek => {
-                let key = self.sh.keys.get()?.ok_or(Error::NoKey)?;
-                Ok(Arc::new(DeepSeek::new(key, &self.sh.world.settings().agent_model)))
+            Brain::Live => {
+                let model = self.sh.world.settings().agent_model;
+                let key = self.sh.keys.get(Provider::of(&model))?.ok_or(Error::NoKey)?;
+                Ok(provider::connect(key, &model))
             }
         }
     }
 
-    /// A question. `busy` while a turn runs; `noKey` without a Key (DeepSeek).
+    /// A question. `busy` while a turn runs; `noKey` without a Key for the chosen model.
     pub fn ask(&self, text: &str, context: Option<AgentContext>) -> Result<AgentTurn> {
         let text = text.trim();
         if text.is_empty() {
@@ -377,12 +382,12 @@ impl Agent {
         Ok(card)
     }
 
-    pub fn key_set_text(&self, text: &str) -> Result<()> {
-        self.sh.keys.set(&Key::new(text)?)
+    pub fn key_set_text(&self, who: Provider, text: &str) -> Result<()> {
+        self.sh.keys.set(who, &Key::new(text)?)
     }
 
-    pub fn key_clear(&self) -> Result<()> {
-        self.sh.keys.clear()
+    pub fn key_clear(&self, who: Provider) -> Result<()> {
+        self.sh.keys.clear(who)
     }
 
     pub fn skill_get(&self) -> Result<AgentSkill> {
@@ -524,8 +529,11 @@ impl Agent {
             Err(_) => {
                 // no Key: the result can't reach the model; the turn says so
                 turn.state = TurnState::Failed;
-                turn.error =
-                    Some(AgentError::new(AgentErrorCode::NoKey, "没有 DeepSeek 的 Key：卡片的结果没告诉 Agent。"));
+                let who = Provider::of(&self.sh.world.settings().agent_model).name();
+                turn.error = Some(AgentError::new(
+                    AgentErrorCode::NoKey,
+                    format!("没有 {who} 的 Key：卡片的结果没告诉 Agent。"),
+                ));
                 st.turns.push(turn.clone());
                 self.save_turn(&turn);
                 Some(turn)
@@ -598,6 +606,7 @@ impl Agent {
         };
         let schemas = tools::schemas();
         let t0 = Instant::now();
+        let mut nudges = 0;
         for round in 0..MAX_ROUNDS {
             if stop.load(Ordering::SeqCst) {
                 return;
@@ -605,8 +614,10 @@ impl Agent {
             let mut text = String::new();
             let mut reasoning = String::new();
             let mut calls: Vec<ToolCall> = Vec::new();
+            let mut blocks = Vec::new();
             let mut last = Instant::now();
             let mut pending = false;
+            let mut cut = false;
             let sep = round > 0;
             let r = model.stream(&Request { messages: &msgs, tools: &schemas }, stop, &mut |e| match e {
                 Event::Text(t) => {
@@ -628,7 +639,9 @@ impl Agent {
                 }
                 Event::Reasoning(r) => reasoning.push_str(&r),
                 Event::ToolCalls(c) => calls.extend(c),
-                Event::Usage { .. } | Event::Done(_) => {}
+                Event::Blocks(b) => blocks = b,
+                Event::Done(why) => cut = why == "length",
+                Event::Usage { .. } => {}
             });
             if stop.load(Ordering::SeqCst) {
                 return;
@@ -640,7 +653,26 @@ impl Agent {
                 self.finish(epoch, id, Some(e));
                 return;
             }
-            if calls.is_empty() {
+            // an answer that asks whether to make a card (or says one is there) and made none: once more;
+            // one that says so again without making it: a last time, then the answer itself says there is none
+            let bare = calls.is_empty() && self.with_turn(epoch, id, |_| {}).is_some_and(|t| t.card_ids.is_empty());
+            let claims = bare && claims_a_card(&text);
+            let nudge = round + 1 < MAX_ROUNDS
+                && calls.is_empty()
+                && match nudges {
+                    0 => offers_a_card(&text) || (bare && talks_of_a_card(&text)),
+                    1 => claims,
+                    _ => false,
+                };
+            if claims && !nudge {
+                self.with_turn(epoch, id, |t| t.answer.push_str(NO_CARD));
+            }
+            if calls.is_empty() && cut {
+                let e = AgentError::new(AgentErrorCode::Bad, "回答太长，断在半路了。分开问试试。".to_owned());
+                self.finish(epoch, id, Some(e));
+                return;
+            }
+            if calls.is_empty() && !nudge {
                 self.finish(epoch, id, None);
                 return;
             }
@@ -650,7 +682,13 @@ impl Agent {
                 tool_calls: calls.clone(),
                 tool_call_id: None,
                 reasoning: Some(reasoning),
+                blocks,
             });
+            if nudge {
+                nudges += 1;
+                msgs.push(Msg::new("user", if claims { NUDGE_CLAIM } else { NUDGE }));
+                continue;
+            }
             for call in &calls {
                 if stop.load(Ordering::SeqCst) {
                     return;
@@ -869,14 +907,69 @@ impl Agent {
 
 // ---- what the model is told ----
 
+/// Sent once, as the user, when an answer only talks about a card ([`talks_of_a_card`]).
+pub(super) const NUDGE: &str =
+    "[程序提醒] 你刚才的回答还在问要不要出卡片（或者说出了，其实没出）。不用问「要不要出」：卡片本身就是在问用户，\
+不点不会执行。能做的现在就调 propose_trash / propose_command / propose_rule 出卡片；有几种做法、要用户选的用 ask_me；\
+真没有能做的，用一句话说明。前面说过的不用重复。";
+
+pub(super) const NUDGE_CLAIM: &str =
+    "[程序提醒] 你说卡片出了，但这一问里没有调用 propose_*，用户看不到任何卡片。现在直接调 propose_trash / \
+propose_command / propose_rule，别只用文字说；出不了就说明没出、为什么。";
+
+/// Ends an answer that says a card is there when none is.
+const NO_CARD: &str = "\n\n（这一问没有出成新卡片。）";
+
+/// Whether an answer offers a card instead of making it ("要我出这张卡片就说一声"), next to others it made or not.
+fn offers_a_card(answer: &str) -> bool {
+    answer.split(['。', '！', '\n']).any(|s| {
+        s.contains("卡片")
+            && s.contains('出')
+            && ["要不要", "要我", "需要我", "说一声", "告诉我", "要的话", "需要的话"].iter().any(|w| s.contains(w))
+    })
+}
+
+/// Whether an answer says it made a card.
+fn claims_a_card(answer: &str) -> bool {
+    const CLAIMS: [&str; 5] = ["出好了", "已出", "已经出", "出了一张", "做好了"];
+    answer.split(['。', '！', '\n', '？']).any(|s| s.contains("卡片") && CLAIMS.iter().any(|w| s.contains(w)))
+        || ["出了卡片", "放进卡片", "做成了卡片"].iter().any(|w| answer.contains(w))
+}
+
+/// Whether an answer asks if it should make a card, or says it made one. Judged sentence by sentence.
+fn talks_of_a_card(answer: &str) -> bool {
+    const ASKS: [&str; 10] =
+        ["要不要", "要我", "需要我", "是否", "说一声", "告诉我", "要的话", "需要的话", "可以吗", "同意"];
+    const DOES: [&str; 10] = ["清", "删", "处理", "移", "卸", "跑", "提议", "加规则", "腾", "出一张"];
+    let mut start = 0;
+    for (i, ch) in answer.char_indices().chain([(answer.len(), '\n')]) {
+        if !matches!(ch, '。' | '！' | '？' | '?' | '!' | '\n') {
+            continue;
+        }
+        let s = answer[start..i].trim();
+        start = (i + ch.len_utf8()).min(answer.len());
+        let card = s.contains("卡片");
+        let asks = ASKS.iter().any(|w| s.contains(w));
+        if (card && (asks || matches!(ch, '？' | '?'))) || (asks && DOES.iter().any(|w| s.contains(w))) {
+            return true;
+        }
+    }
+    claims_a_card(answer)
+}
+
 /// The fixed part: after the SKILL, every time; it wins over anything the SKILL says.
 fn fixed_part(privacy: &Privacy) -> String {
     let mut s = String::from(
         "# 程序定的规矩（改不了；和上面的说明冲突时以这里为准）\n\n\
 ## 工具和三种卡片\n\
 - 只读的工具随便用：scan、folder、find、env、clean、command（只读命令）。它们不改任何东西，结果是名字、路径、大小、时间。\n\
-- 会改东西的只能提议，做成卡片，用户点了才执行：propose_trash（移到回收站，能还原）、propose_command（一条 PowerShell 命令）、propose_rule（给一键清理加一条规则）。拿不准时用 ask_me 问。\n\
-- 卡片被拒绝时会告诉你原因：照原因改，或者换个说法告诉用户。\n\
+- 会改东西的只能提议，做成卡片，用户点了才执行：propose_trash（移到回收站，能还原）、propose_command（一条 PowerShell 命令）、propose_rule（给一键清理加一条规则）。\n\
+- 看准了能做的，在这一问里直接出卡片，一次出全。别问「要不要出卡片」「要我清吗」「说一声我就出」：卡片本身就是在问，用户不点什么都不会动。\n\
+- 有几种做法、要用户选的，才用 ask_me 出问题卡片；不在回答里问。\n\
+- 卡片被拒绝时会告诉你原因：照原因改好马上再提，改不了再告诉用户。\n\
+- 命令出卡片前，程序会用 PowerShell 查一遍写法。带空格的名字和路径都加引号；几步用分号连成一行；不写要用户回答的命令。\n\
+- 删文件夹用 cmd /c rd /s /q \"…\"; if (Test-Path -LiteralPath \"…\") { throw \"没删干净\" }。删文件用 Remove-Item -LiteralPath \"…\"。Remove-Item 不加 -Force（只读、隐藏的文件除外）：它要先改文件属性，系统文件的副本会因此每个都报「访问被拒绝」。\n\
+- 命令失败了照报错的原文判断，别猜原因。命令跑完，scan、folder 看到的还是上次扫的样子：要说删没删掉，先用 command 跑 Get-ChildItem 核对；普通权限看不到的就说看不到。\n\
 - 卡片的结果会作为「[卡片结果]」告诉你：一两句话回应就行。\n\
 - 只有调了 propose_* / ask_me 卡片才算出了；没调就别说「卡片出好了」。之前回答末尾的「（卡片 …）」是程序加的，你别自己写。\n\
 - 用 tally 记「一共能腾出多少」：直接腾出的和进回收站的分开（进回收站的清空后才腾出）。先调 tally 再写结论，回答里的总数照 tally 回给你的写，别自己另算。\n\
@@ -884,7 +977,8 @@ fn fixed_part(privacy: &Privacy) -> String {
 ## 受保护的地方\n\
 - Windows、Program Files、ProgramData 里的系统部分、Windows\\Installer、凭据和系统数据：不提议删；真要提，卡片上会标出来、默认不勾，用户要再确认一次。\n\
 - 盘的根目录、整个用户文件夹不能移走。\n\
-- 要管理员权限的命令（改系统、服务、虚拟磁盘、Windows 文件夹）：写 admin，App 不跑，只给用户复制。\n\n\
+- 要管理员权限的命令（改系统、服务、虚拟磁盘，动 Windows、Program Files、ProgramData 里的东西）：写 admin: true。用户点了、再确认一次，App 用管理员权限跑，输出会告诉你。别叫用户自己复制去跑。\n\
+- 移到回收站因为没有权限没成的：改出一张 admin 的命令卡片，写清删了不能还原。\n\n\
 ## 隐私文件夹\n\
 - 用户设了隐私文件夹：你看不到它们（名字也看不到），也不能提议动它们或它们里面的东西，命令也不能碰。\n\n\
 ## 只读命令清单\n\
@@ -998,9 +1092,30 @@ mod tests {
 
     #[test]
     fn brain_by_mode() {
-        assert_eq!(Brain::choose(Mode::Real, None), Brain::DeepSeek);
+        assert_eq!(Brain::choose(Mode::Real, None), Brain::Live);
+        for s in [
+            "需要的话我出一张卡片。",
+            "共 12 GB。要处理我出卡片吗？",
+            "想清的话说一声，我来删。",
+            "卡片出好了，点一下就行。",
+            "卡片 c46 已出。",
+            "要不要我把这些移到回收站",
+        ] {
+            assert!(talks_of_a_card(s), "{s}");
+        }
+        assert!(offers_a_card("另外 WinSxS 只能用 DISM 压缩，删不掉；要我出这张卡片就说一声。"));
+        assert!(!offers_a_card("卡片都出了，点了才删。不要的话跳过。"));
+        for s in [
+            "C 盘还能腾出 40 GB。",
+            "卡片 c3 跑完了，腾出 2.4 GB。",
+            "这是 Dell 的恢复镜像，删了就不能恢复出厂。",
+            "没有能清的了。",
+            "",
+        ] {
+            assert!(!talks_of_a_card(s), "{s}");
+        }
         assert_eq!(Brain::choose(Mode::Sandbox, None), Brain::Mock);
-        assert_eq!(Brain::choose(Mode::Sandbox, Some("deepseek")), Brain::DeepSeek);
+        assert_eq!(Brain::choose(Mode::Sandbox, Some("live")), Brain::Live);
         assert_eq!(Brain::choose(Mode::Sandbox, Some("mock")), Brain::Mock);
     }
 

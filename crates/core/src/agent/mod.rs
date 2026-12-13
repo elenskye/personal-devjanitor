@@ -1,22 +1,24 @@
-//! AGENT (Phase 7): DeepSeek (or the mock model) looks at the scans with read-only tools and proposes
+//! AGENT: DeepSeek or Claude (or the mock model) looks at the scans with read-only tools and proposes
 //! cards; the owner clicks, Rust runs them, and the result goes back to the model.
 //!
 //! ```text
 //! types     the page contract (AgentTurn, AgentCard, CardAction …)
 //! provider  the Model trait, DeepSeek (SSE, tool-call deltas, reasoning back, error codes)
+//! claude    Anthropic's Messages API                syntax  a proposed command checked before it is a card
 //! mock      the scripted model: tests and the sandbox (plays the design's conversation)
 //! tools     tool schemas; read-only tools → steps; proposals → cards, checked by Rust first
 //! readonly  the read-only command list            fake  the sandbox's canned outputs
 //! cards     what a click does to a card; trash / command / rule / ask execution
 //! run       the Agent: turns (12 tool rounds at most), stop, retry, NEW, card results back to the model
 //! store     app.db: the conversation, the Agent's rules, the edited SKILL
-//! key       the DeepSeek Key (Windows Credential Manager)     proc  running a process (Job object)
+//! key       the Keys (Windows Credential Manager)     proc  running a process (Job object)
 //! devworld  a World over scanned sandbox drives, without the app (tests, examples/agentcheck)
 //! ```
 //!
 //! The scans live in the shell (`src-tauri`): the Agent reaches them through [`World`].
 
 pub mod cards;
+pub mod claude;
 pub mod devworld;
 pub mod fake;
 pub mod key;
@@ -26,6 +28,7 @@ pub mod provider;
 pub mod readonly;
 pub mod run;
 pub mod store;
+pub mod syntax;
 pub mod tools;
 pub mod types;
 
@@ -35,12 +38,14 @@ pub use types::*;
 use crate::clean::{self, AgentClean};
 use crate::drives::Drive;
 use crate::env::EnvReport;
+use crate::error::{Error, Result};
 use crate::mode::Mode;
 use crate::paths::Paths;
 use crate::protect::Protect;
 use crate::scan::labels::Labels;
 use crate::scan::tree::Tree;
 use crate::settings::Settings;
+use std::sync::atomic::AtomicBool;
 
 /// One drive's latest scan, read-only. `labels` carry the privacy marks of the settings now.
 pub struct ScanView<'a> {
@@ -72,6 +77,12 @@ pub trait World: Send + Sync {
     /// The app window, owner of Windows' own prompts.
     fn owner_window(&self) -> Option<isize> {
         None
+    }
+    /// Runs an approved and confirmed PowerShell line as administrator, output as it comes. Real mode only.
+    /// Errors: `uacDenied`, `cancelled` (stopped before it began), `helper`.
+    fn run_admin(&self, script: &str, stop: &AtomicBool, on: &mut dyn FnMut(&[u8])) -> Result<proc::Outcome> {
+        let _ = (script, stop, on);
+        Err(Error::Unsupported("administrator commands".into()))
     }
     /// The Agent's rules changed: one-click cleaning uses these from now on.
     fn rules_changed(&self, rules: &[AgentClean]) {

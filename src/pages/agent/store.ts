@@ -2,13 +2,16 @@
 // them), what the page selected (the prompt's context chip), the floating panel, the asks in flight. Turn and card
 // snapshots from agent://turn / agent://card are merged by id; the replies of ask / card actions fill gaps only.
 import { useEffect, useSyncExternalStore } from 'react';
-import type { AgentCard, AgentContext, AgentState, AgentTurn, Api, CardAction, CmdError } from '../../api/types';
+import type { AgentCard, AgentContext, AgentKeys, AgentState, AgentTurn, Api, CardAction, CmdError, Provider } from '../../api/types';
+import { providerOf } from '../../lib/models';
 
 export type PanelMode = 'none' | 'open' | 'tab';
 
 export interface AgentUi {
   loaded: boolean;
+  /** The chosen model's Key is there. */
   keySet: boolean;
+  keys: AgentKeys;
   model: string;
   turns: AgentTurn[];
   cards: AgentCard[];
@@ -29,7 +32,7 @@ const rank = (c: AgentCard) => (c.state === 'waiting' ? 0 : c.state === 'confirm
 const sameCtx = (a: AgentContext | null, b: AgentContext | null) => a === b || (!!a && !!b && a.label === b.label && a.path === b.path && a.driveId === b.driveId && a.nodeId === b.nodeId);
 
 export class AgentStore {
-  private state: AgentUi = { loaded: false, keySet: true, model: '', turns: [], cards: [], context: null, ctxOff: false, panel: 'none', notice: null };
+  private state: AgentUi = { loaded: false, keySet: true, keys: { deepseek: false, anthropic: false }, model: '', turns: [], cards: [], context: null, ctxOff: false, panel: 'none', notice: null };
   private subs = new Set<() => void>();
   private started = false;
 
@@ -52,7 +55,7 @@ export class AgentStore {
   reload() {
     return this.api.agent.state().then((s) => this.load(s), (e) => { console.warn('agent_state', e); this.set({ loaded: true }); });
   }
-  private load(s: AgentState) { this.set({ loaded: true, keySet: s.keySet, model: s.model, turns: s.turns, cards: s.cards }); }
+  private load(s: AgentState) { this.set({ loaded: true, keySet: s.keySet, keys: s.keys, model: s.model, turns: s.turns, cards: s.cards }); }
 
   // ---------------------------------------------------------------- merging
   /** An event's snapshot always wins (events come in order). */
@@ -101,6 +104,13 @@ export class AgentStore {
 
   /** A card button. The reply fills in only if no event has moved the card on meanwhile. */
   async card(id: string, action: CardAction): Promise<void> {
+    if (action.act === 'stop') return this.act(id, action);
+    if (this.acting.has(id)) return; // a double click: the first one is on its way
+    this.acting.add(id);
+    try { await this.act(id, action); } finally { setTimeout(() => this.acting.delete(id), 300); }
+  }
+  private acting = new Set<string>();
+  private async act(id: string, action: CardAction): Promise<void> {
     const before = this.state.cards.find((c) => c.id === id);
     this.set({ notice: null });
     try {
@@ -116,15 +126,19 @@ export class AgentStore {
 
   // ---------------------------------------------------------------- Key
   /** Saves the Key and drops it: it is never kept here. */
-  async saveKey(key: string): Promise<void> {
-    await this.api.agent.keySet(key);
-    this.set({ keySet: true });
+  async saveKey(who: Provider, key: string): Promise<void> {
+    await this.api.agent.keySet(who, key);
+    this.putKey(who, true);
   }
-  async clearKey(): Promise<void> {
-    await this.api.agent.keyClear();
-    this.set({ keySet: false });
+  async clearKey(who: Provider): Promise<void> {
+    await this.api.agent.keyClear(who);
+    this.putKey(who, false);
   }
-  setModel(model: string) { this.set({ model }); }
+  private putKey(who: Provider, on: boolean) {
+    this.set((s) => ({ keys: { ...s.keys, [who]: on }, keySet: providerOf(s.model) === who ? on : s.keySet }));
+  }
+  /** The model was changed in the settings (a sandbox's scripted one stays what answers). */
+  setModel(model: string) { this.set((s) => (s.model === 'mock' ? {} : { model, keySet: s.keys[providerOf(model)] })); }
 
   // ---------------------------------------------------------------- context and panel
   /** A page publishes (or, on leaving, withdraws) what is selected; a new selection brings a removed chip back. */

@@ -6,8 +6,10 @@
 //! trash    waiting --approve--> running            (no protected item checked)
 //!          waiting --approve--> confirm --confirm--> running      confirm --back--> waiting
 //!          running → done | partial | failed       partial / failed --retry--> running (the failed ones)
-//! command  waiting --approve--> running → done | failed (exit ≠ 0, stopped, 60 s silent)   admin: never
+//! command  waiting --approve--> running → done | failed (exit ≠ 0, stopped, 60 s silent)
 //!          running --stop-->    failed --retry--> running
+//!  admin   waiting --approve--> confirm --confirm--> running (by the elevated helper)   confirm --back--> waiting
+//!          failed --retry--> confirm
 //! rule     waiting --approve--> done (ruleId)     done --undo--> waiting
 //! ask      waiting --answer-->  done (answer)
 //! any      waiting / confirm --skip--> skipped
@@ -117,15 +119,28 @@ pub fn act(card: &mut AgentCard, action: &CardAction) -> Result<Do> {
         }
         (CardBody::Command(c), A::Approve { .. }) if state == S::Waiting => {
             if c.admin {
-                return Err(refused("要管理员权限：App 不跑，复制到管理员 PowerShell 里跑"));
+                card.state = S::Confirm;
+                return Ok(Do::Show);
             }
             card.state = S::Running;
             Ok(Do::RunCommand)
         }
-        (CardBody::Command(c), A::Retry) if state == S::Failed && !c.admin => {
+        (CardBody::Command(_), A::Confirm) if state == S::Confirm => {
+            card.state = S::Running;
+            Ok(Do::RunCommand)
+        }
+        (CardBody::Command(_), A::Back) if state == S::Confirm => {
+            card.state = S::Waiting;
+            Ok(Do::Show)
+        }
+        (CardBody::Command(c), A::Retry) if state == S::Failed => {
             c.output.clear();
             c.exit_code = None;
             c.took_ms = None;
+            if c.admin {
+                card.state = S::Confirm;
+                return Ok(Do::Show);
+            }
             card.state = S::Running;
             Ok(Do::RunCommand)
         }
@@ -247,7 +262,8 @@ pub struct Ran {
 }
 
 /// Runs a COMMAND card's line: real mode with PowerShell (normal rights, no window, from the user
-/// folder, stopped by `stop` or after [`COMMAND_IDLE`] without output, the whole process tree);
+/// folder, stopped by `stop` or after [`COMMAND_IDLE`] without output, the whole process tree); an admin
+/// line goes to the elevated helper ([`World::run_admin`], 15 silent minutes);
 /// the sandbox plays canned output, `pace` apart per line. `on_output`: the output so far (its tail).
 pub fn run_command(
     world: &dyn World,
@@ -259,10 +275,7 @@ pub fn run_command(
 ) -> Ran {
     let t0 = Instant::now();
     let mut out = String::new();
-    let (code, killed) = if body.admin {
-        // never: act refuses; belt and braces
-        (None, Some("要管理员权限：App 不跑".to_owned()))
-    } else {
+    let (code, killed) = {
         match world.mode() {
             Mode::Sandbox => {
                 let (lines, code) = fake::card_command(&body.command);
@@ -286,14 +299,9 @@ pub fn run_command(
                 }
             }
             Mode::Real if cfg!(windows) => {
-                let mut cmd = proc::powershell(&body.command);
-                if let Some(u) = user_folder(&world.clean_env()) {
-                    cmd.current_dir(format!("{u}\\"));
-                }
                 let mut raw: Vec<u8> = Vec::new();
                 let mut last = Instant::now();
-                let limits = Limits { idle: Some(COMMAND_IDLE), total: None };
-                let r = proc::run(cmd, limits, stop, &mut |b| {
+                let mut take = |b: &[u8]| {
                     raw.extend_from_slice(b);
                     // keep memory bounded: only the tail matters
                     if raw.len() > 4 * OUTPUT_MAX {
@@ -304,15 +312,31 @@ pub fn run_command(
                         last = Instant::now();
                         on_output(&proc::tail(&privacy.scrub(&proc::text(&raw)), OUTPUT_MAX));
                     }
-                });
+                };
+                let r = if body.admin {
+                    world.run_admin(&body.command, stop, &mut take)
+                } else {
+                    let mut cmd = proc::powershell(&body.command);
+                    if let Some(u) = user_folder(&world.clean_env()) {
+                        cmd.current_dir(format!("{u}\\"));
+                    }
+                    let limits = Limits { idle: Some(COMMAND_IDLE), total: None, wait_children: true };
+                    proc::run(cmd, limits, stop, &mut take).map_err(|e| Error::Refused(e.to_string()))
+                };
+                let silent = if body.admin { "15 分钟" } else { "60 秒" };
                 out = proc::text(&raw);
                 match r {
                     Ok(o) => match o.killed {
                         None => (o.code, None),
                         Some(Killed::Stopped) => (o.code, Some("（停了）".to_owned())),
-                        Some(Killed::Idle) => (o.code, Some("（60 秒没有输出，停了）".to_owned())),
+                        Some(Killed::Idle) => (o.code, Some(format!("（{silent}没有输出，停了）"))),
                         Some(Killed::Timeout) => (o.code, Some("（跑太久，停了）".to_owned())),
                     },
+                    Err(Error::UacDenied) => {
+                        (None, Some("没给管理员权限：Windows 弹的窗口里要点「是」，没跑".to_owned()))
+                    }
+                    Err(Error::Cancelled) => (None, Some("（停了）".to_owned())),
+                    Err(Error::Refused(e)) => (None, Some(format!("没跑起来：{e}"))),
                     Err(e) => (None, Some(format!("没跑起来：{e}"))),
                 }
             }
@@ -467,8 +491,18 @@ mod tests {
     #[test]
     fn command_rule_ask_transitions() {
         let mut admin = card(command(true));
-        assert!(matches!(act(&mut admin, &CardAction::Approve { items: None }), Err(Error::Refused(_))));
+        // admin: never on one click, not on RETRY either
+        assert!(act(&mut admin, &CardAction::Confirm).is_err());
+        assert_eq!(act(&mut admin, &CardAction::Approve { items: None }).unwrap(), Do::Show);
+        assert_eq!(admin.state, CardState::Confirm);
+        assert_eq!(act(&mut admin, &CardAction::Back).unwrap(), Do::Show);
         assert_eq!(admin.state, CardState::Waiting);
+        act(&mut admin, &CardAction::Approve { items: None }).unwrap();
+        assert_eq!(act(&mut admin, &CardAction::Confirm).unwrap(), Do::RunCommand);
+        assert_eq!(admin.state, CardState::Running);
+        admin.state = CardState::Failed;
+        assert_eq!(act(&mut admin, &CardAction::Retry).unwrap(), Do::Show);
+        assert_eq!(admin.state, CardState::Confirm);
         assert_eq!(act(&mut admin, &CardAction::Skip).unwrap(), Do::Show);
         assert_eq!(admin.state, CardState::Skipped);
 

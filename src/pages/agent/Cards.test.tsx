@@ -11,6 +11,13 @@ const ask = (o: Partial<AskCard> = {}): AskCard => ({
   options: [{ id: 'keep', label: '留着', hint: null, isDefault: true }, { id: 'redo', label: '能重新下', hint: '出一张卡片', isDefault: false }], answer: null, ...o,
 });
 
+/** CONFIRM buttons take no click in their first moments. */
+function later(f: () => void) {
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 700);
+  f();
+  clock.mockRestore();
+}
+
 describe('TRASH card', () => {
   it('waiting: protected rows are unchecked; APPROVE sends the checked ids; checking a protected one changes the count', () => {
     const act = vi.fn();
@@ -48,7 +55,7 @@ describe('TRASH card', () => {
     expect(screen.getAllByRole('checkbox')[2].getAttribute('aria-checked')).toBe('true');
     fireEvent.click(btn('BACK'));
     expect(act).toHaveBeenLastCalledWith('c1', { act: 'back' });
-    fireEvent.click(btn('MOVE 3'));
+    later(() => fireEvent.click(btn('MOVE 3')));
     expect(act).toHaveBeenLastCalledWith('c1', { act: 'confirm' });
   });
 
@@ -105,12 +112,21 @@ describe('COMMAND card', () => {
     expect(await screen.findByRole('button', { name: /COPIED/ })).toBeTruthy();
   });
 
-  it('admin only: no RUN, COPY is the primary button and says to paste into an admin PowerShell', () => {
-    render(<CommandView c={cmd({ ...full, admin: true, command: 'Optimize-VHD -Path x' })} act={vi.fn()} />);
-    expect(screen.getByText('ADMIN')).toBeTruthy();
+  it('admin: marked 管理员; RUN asks, CONFIRM runs, BACK goes back', () => {
+    const act = vi.fn(), c = cmd({ ...full, admin: true, command: 'Optimize-VHD -Path x' });
+    const { rerender } = render(<CommandView c={c} act={act} />);
+    expect(screen.getByText('管理员')).toBeTruthy();
+    fireEvent.click(btn('RUN'));
+    expect(act).toHaveBeenLastCalledWith('c1', { act: 'approve' });
+    rerender(<CommandView c={{ ...c, state: 'confirm' }} act={act} />);
+    expect(screen.getByText('管理员')).toBeTruthy();
     none('RUN');
-    expect(btn('COPY').className).toContain('pk-btn--primary');
-    expect(screen.getByText('贴进管理员 PowerShell')).toBeTruthy();
+    fireEvent.click(btn('CONFIRM')); // a double click's second half
+    expect(act).toHaveBeenCalledTimes(1);
+    later(() => fireEvent.click(btn('CONFIRM')));
+    expect(act).toHaveBeenLastCalledWith('c1', { act: 'confirm' });
+    fireEvent.click(btn('BACK'));
+    expect(act).toHaveBeenLastCalledWith('c1', { act: 'back' });
   });
 
   it('running: elapsed, the last output lines and STOP', () => {

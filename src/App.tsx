@@ -70,7 +70,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
 
   const stage: Record<Page, ReactNode> = {
     disk: <DiskPage store={disk} agent={agent} theme={theme} />,
-    clean: <CleanPage store={clean} disk={disk} settings={settings} toDisk={() => go('disk')} />,
+    clean: <CleanPage store={clean} disk={disk} settings={settings} />,
     env: <EnvPage store={env} disk={disk} agent={agent} go={go} />,
     agent: <AgentPage agent={agent} disk={disk} theme={theme} go={go} />,
     set: <SetPage pref={pref} setPref={setPref} info={info} settings={settings} save={saveSettings} api={api} agent={agent} update={update} />,

@@ -1,5 +1,4 @@
-// SET · CLEAN (R1-Set's middle column): which one-click rules run (a switch per group, its rules listed; ▾ opens a switch per rule; admin rules
-// shown, not switchable),
+// SET · CLEAN (R1-Set's middle column): which one-click rules run (a switch per group, its rules listed; ▾ opens a switch per rule),
 // 很久没动 N 天, 大文件 ≥ N MB / N 天. Numbers save 600 ms after the last key; bad input is marked and not sent.
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CLEAN_GROUPS, type Api, type CleanGroup, type CleanRule, type Settings } from '../../api/types';
@@ -38,8 +37,8 @@ export function NumberField({ label, value, min, max, onSave, width = 76 }: { la
   );
 }
 
-const Sw = ({ on, name, disabled, title, onClick }: { on: boolean; name: string; disabled?: boolean; title?: string; onClick?: () => void }) => (
-  <button type="button" className="pk-switch" role="switch" aria-checked={on} disabled={disabled} title={title ?? name} onClick={onClick}>
+const Sw = ({ on, name, title, onClick }: { on: boolean; name: string; title?: string; onClick?: () => void }) => (
+  <button type="button" className="pk-switch" role="switch" aria-checked={on} title={title ?? name} onClick={onClick}>
     <span className="pk-switch-track"><i /></span><span className="dj-set-swn">{name}</span>
   </button>
 );
@@ -77,17 +76,17 @@ export function CleanSettings({ api, settings, save }: { api: Api; settings: Set
                   {open.has(g)
                     ? <div className="dj-set-rules">
                         {rs.map((r) => (
-                          <Sw key={r.id} name={r.name} on={!r.admin && !skip.includes(r.id)} disabled={r.admin}
-                            title={r.admin ? `${r.name}：要管理员权限，只列大小，交给 Windows` : r.name} onClick={() => void put({ skipRules: toggleRuleSkip(skip, r.id) })} />))}
+                          <Sw key={r.id} name={r.name} on={!skip.includes(r.id)}
+                            title={r.admin ? `${r.name}：要管理员权限` : r.name} onClick={() => void put({ skipRules: toggleRuleSkip(skip, r.id) })} />))}
                       </div>
                     : <p className="dj-set-names dj-code" title={rs.map((r) => r.name).join(' · ')}>
-                        {rs.map((r, k) => <Fragment key={r.id}>{k ? ' · ' : ''}<span className={!r.admin && skip.includes(r.id) ? 'is-off' : undefined}>{r.name}</span></Fragment>)}
+                        {rs.map((r, k) => <Fragment key={r.id}>{k ? ' · ' : ''}<span className={skip.includes(r.id) ? 'is-off' : undefined}>{r.name}</span></Fragment>)}
                       </p>}
                 </div>);
             })}
             {!rules && !err && <span className="dj-code">…</span>}
           </div>
-          <p className="dj-set-hint t-small"><i className="pk-i pk-i--shield pk-i--12" />要管理员权限的几项只列大小，交给 Windows</p>
+          <p className="dj-set-hint t-small"><i className="pk-i pk-i--shield pk-i--12" />系统里有几项要管理员权限：默认不勾，清的时候问一次</p>
           <p className="dj-set-hint t-small"><i className="pk-i pk-i--bang pk-i--12" />回收站清了就找不回</p>
           {err && <p className="dj-set-err t-small" role="alert"><i className="pk-i pk-i--bang pk-i--12" />{err}</p>}
         </>))}

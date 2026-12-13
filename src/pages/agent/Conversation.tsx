@@ -30,8 +30,8 @@ function Step({ s }: { s: AgentStep }) {
 // ---------------------------------------------------------------- errors
 
 const ERR_TITLE: Record<AgentError['code'], string> = {
-  network: '连不上 DeepSeek', auth: 'Key 不对或过期了', balance: 'DeepSeek 账户余额不够', rate: '请求太多，等一会儿',
-  server: 'DeepSeek 那边出错了', bad: '请求被拒了', rounds: '查了 12 轮还没答完', noKey: '还没配 DeepSeek 的 Key',
+  network: '连不上模型', auth: 'Key 不对或过期了', balance: '账户余额不够', rate: '请求太多，等一会儿',
+  server: '模型那边出错了', bad: '请求被拒了', rounds: '查了 12 轮还没答完', noKey: '还没配这个模型的 Key',
 };
 const ERR_NOTE: Partial<Record<AgentError['code'], string>> = { network: '网络断了，问题和上面这步都留着' };
 

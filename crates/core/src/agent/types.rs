@@ -289,10 +289,19 @@ pub struct AgentSkill {
     pub fixed: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentKeys {
+    pub deepseek: bool,
+    pub anthropic: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentState {
+    /// The chosen model's Key is there.
     pub key_set: bool,
+    /// Which Keys are there.
+    pub keys: AgentKeys,
     pub model: String,
     pub turns: Vec<AgentTurn>,
     pub cards: Vec<AgentCard>,

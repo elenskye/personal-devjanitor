@@ -3,6 +3,7 @@
 //! per-drive scan state and moves heavy work off the async workers.
 
 use devjanitor_core::actions::{self, Place};
+use devjanitor_core::agent::provider::Provider;
 use devjanitor_core::agent::run::Options as AgentOptions;
 use devjanitor_core::agent::{
     self, Agent, AgentCard, AgentContext, AgentRule, AgentSkill, AgentState, AgentTurn, CardAction,
@@ -17,7 +18,7 @@ use devjanitor_core::env::{self, EnvReport};
 use devjanitor_core::protect::Protect;
 use devjanitor_core::rusqlite::Connection;
 use devjanitor_core::scan::engine::{self, Phase, ScanRequest, ScanSummary, Tick};
-use devjanitor_core::scan::helper::HelperClient;
+use devjanitor_core::scan::helper::{self, HelperClient};
 use devjanitor_core::scan::labels::{Cat, Labels};
 use devjanitor_core::scan::query::{self, MapData, NodeInfo, Page, Row, SearchQuery, SearchResult, SortKey, TypeRow};
 use devjanitor_core::scan::store::{ScanMeta, StoredScan};
@@ -28,7 +29,9 @@ use devjanitor_core::{db, drives, sandbox, settings, Error, Mode, Paths};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{
+    Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError,
+};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -61,6 +64,15 @@ fn join_err(e: tauri::Error) -> CmdError {
 // replaced whole, and a tree is only changed by `Tree::remove`, which can't panic midway.
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `None` while someone else holds it.
+fn try_lock<T>(m: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    match m.try_lock() {
+        Ok(g) => Some(g),
+        Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
 }
 
 fn read<T>(m: &RwLock<T>) -> RwLockReadGuard<'_, T> {
@@ -311,15 +323,15 @@ struct ScanState {
     drives: Mutex<HashMap<String, Shared>>,
     /// scan.db loads, one at a time (two commands asking for the same drive load it once).
     load: Mutex<()>,
-    /// The elevated helper, started on the first MFT scan and reused while the app runs.
+    /// The elevated helper: started (UAC) the first time a scan, an admin item or an admin command needs
+    /// it, reused while the app runs. Held for as long as it works.
     helper: Mutex<Option<HelperClient>>,
     /// scan.db writes, one at a time.
     save: Mutex<()>,
     /// Settings and environment the clean rules, lists and marks use.
     ctx: RwLock<CleanCtx>,
-    /// What `clean_items` found per drive (for `clean_check`), and the drive it was asked for last.
+    /// What `clean_items` found per drive (for `clean_check`).
     found: Mutex<HashMap<String, Vec<Found>>>,
-    last_items: Mutex<Option<String>>,
     dupes: DupeState,
     /// Cleans and recycles running now (see [`Cleaning`]).
     cleaning: AtomicUsize,
@@ -637,7 +649,17 @@ fn run_scan(
         let event = ProgressEvent { drive_id: &drive_id, phase: t.phase, progress: t.progress, at: t.at };
         let _ = app.emit("scan://progress", event);
     };
-    let result = engine::scan_drive(&req, &mut lock(&scan.helper), &scan.cancel, &mut tick).and_then(|out| {
+    // an admin command may hold the helper: cancel still works while waiting for it
+    let scanned = loop {
+        if let Some(mut slot) = try_lock(&scan.helper) {
+            break engine::scan_drive(&req, &mut slot, &scan.cancel, &mut tick);
+        }
+        if scan.cancel.load(Ordering::SeqCst) {
+            break Err(Error::Cancelled);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let result = scanned.and_then(|out| {
         let s = DriveScan::new(paths, out.meta, out.tree, &scan.ctx())?;
         // A cancel during the build still cancels: nothing kept, the previous scan stays.
         if scan.cancel.load(Ordering::SeqCst) {
@@ -826,8 +848,7 @@ async fn clean_items(state: State<'_, AppState>, drive_id: String) -> CmdResult<
     with_clean(&state, drive_id, move |s, scope, ctx| {
         let found = clean::find(&s.tree, &s.labels, scope);
         let items = clean::items(&s.tree, scope, &id, &found, &Snapshot::take(ctx.mode));
-        lock(&scan.found).insert(id.clone(), found);
-        *lock(&scan.last_items) = Some(id);
+        lock(&scan.found).insert(id, found);
         Ok(items)
     })
     .await
@@ -843,28 +864,17 @@ struct InUse {
 /// RECHECK: who holds the items now. Ids are looked up in what `clean_items` found, the drive asked for
 /// last first; unknown ids are free.
 #[tauri::command]
-async fn clean_check(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<Vec<InUse>> {
+async fn clean_check(state: State<'_, AppState>, drive_id: String, ids: Vec<String>) -> CmdResult<Vec<InUse>> {
     let (paths, scan) = (state.paths()?, state.scan.clone());
     blocking(move || {
         let ctx = scan.ctx();
         let snap = Snapshot::take(ctx.mode);
-        let mut drives: Vec<(String, Vec<Found>)> =
-            lock(&scan.found).iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        let last = lock(&scan.last_items).clone();
-        drives.sort_by_key(|(k, _)| (Some(k) != last.as_ref(), k.clone()));
-        let mut out = Vec::with_capacity(ids.len());
-        for id in ids {
-            let mut in_use = None;
-            for (drive_id, found) in &drives {
-                let Some(f) = found.iter().find(|f| f.id() == id) else { continue };
-                let Some(d) = scan.get(&paths, drive_id)? else { continue };
-                let s = read(&d);
-                in_use = run::check(&s.tree, &ctx.scope(s.letter), f, &snap);
-                break;
-            }
-            out.push(InUse { id, in_use });
-        }
-        Ok(out)
+        let found = lock(&scan.found).get(&drive_id).cloned().unwrap_or_default();
+        let d = scan.need(&paths, &drive_id)?;
+        let s = read(&d);
+        let scope = ctx.scope(s.letter);
+        let who = |id: &str| found.iter().find(|f| f.id() == id).and_then(|f| run::check(&s.tree, &scope, f, &snap));
+        Ok(ids.into_iter().map(|id| InUse { in_use: who(&id), id }).collect())
     })
     .await
 }
@@ -899,9 +909,10 @@ async fn clean_run(
 ) -> CmdResult<CleanReport> {
     let (paths, scan) = (state.paths()?, state.scan.clone());
     let cleaning = Cleaning::start(&scan);
+    let owner = owner_window(&app);
     blocking(move || {
         let _cleaning = cleaning;
-        clean_drive(&scan, &paths, &drive_id, &ids, &mut |p| {
+        clean_drive(&scan, &paths, &drive_id, &ids, owner, &mut |p| {
             let _ = app.emit("clean://progress", p);
         })
     })
@@ -914,6 +925,7 @@ fn clean_drive(
     paths: &Paths,
     drive_id: &str,
     ids: &[String],
+    owner: Option<isize>,
     progress: &mut dyn FnMut(CleanProgress),
 ) -> CmdResult<CleanReport> {
     let d = scan.need(paths, drive_id)?;
@@ -930,12 +942,34 @@ fn clean_drive(
     let snap = Snapshot::take(ctx.mode);
     let total = jobs.len() as u64;
     let (mut freed, mut done, mut removed) = (0u64, Vec::new(), Vec::new());
+    // why admin items can't be cleaned now (UAC refused …): asked once, not per item
+    let mut no_admin: Option<String> = None;
     for (i, job) in jobs.iter().enumerate() {
         progress(CleanProgress { done: i as u64, total, freed_bytes: freed, at: Some(job.path.clone()) });
-        let outcome = run::execute(job, &place, &snap);
+        let outcome = if job.rule.admin && ctx.mode == Mode::Real {
+            let r = match no_admin.take() {
+                Some(why) => Err(why),
+                None => admin_clean(scan, owner, letter, job),
+            };
+            match r {
+                Ok(o) => o,
+                Err(why) => {
+                    no_admin = Some(why.clone());
+                    skipped.push(SkippedItem {
+                        id: job.id.clone(),
+                        reason: SkipReason::Failed,
+                        detail: Some(why),
+                        bytes: job.bytes,
+                    });
+                    continue;
+                }
+            }
+        } else {
+            run::execute(job, &place, &snap)
+        };
         let pruned = {
             let mut s = write(&d);
-            let pruned = run::prune(&mut s.tree, &place, job);
+            let pruned = run::prune(&mut s.tree, &place, job, &outcome);
             // Deleted for good: the volume holds that much less (the gap must not grow by it).
             s.tree.freed(pruned.freed);
             s.meta.used_bytes = s.meta.used_bytes.map(|u| u.saturating_sub(pruned.freed));
@@ -963,10 +997,29 @@ fn clean_drive(
     Ok(CleanReport { freed_bytes: freed, done, skipped, free_before, free_after, summary })
 }
 
-/// Windows Settings → System → Storage (where the admin-only items are cleaned).
-#[tauri::command]
-async fn clean_open_windows() -> CmdResult<()> {
-    blocking(|| Ok(actions::open_storage_settings()?)).await
+/// One admin item of a real drive, cleaned by the helper (or right here when the app itself runs as
+/// administrator). `Err`: why not, in words for the report.
+fn admin_clean(
+    scan: &ScanState,
+    owner: Option<isize>,
+    letter: char,
+    job: &run::Job,
+) -> std::result::Result<run::Outcome, String> {
+    let targets: Vec<String> = job.targets.iter().map(|(_, rel)| rel.clone()).collect();
+    let r = if helper::is_elevated() {
+        run::admin_here(letter, job.rule.id, &targets)
+    } else {
+        match try_lock(&scan.helper) {
+            None => return Err("管理员助手正在跑别的，等它跑完再清".into()),
+            Some(mut slot) => {
+                HelperClient::ensure(&mut slot, owner).and_then(|h| h.clean(letter, job.rule.id, &targets))
+            }
+        }
+    };
+    r.map_err(|e| match e {
+        Error::UacDenied => "没给管理员权限（Windows 的窗口里要点「是」）".into(),
+        e => format!("管理员助手没清成：{e}"),
+    })
 }
 
 #[tauri::command]
@@ -1284,6 +1337,33 @@ impl agent::World for ShellWorld {
         self.handle.get().and_then(owner_window)
     }
 
+    fn run_admin(
+        &self,
+        script: &str,
+        stop: &AtomicBool,
+        on: &mut dyn FnMut(&[u8]),
+    ) -> devjanitor_core::Result<devjanitor_core::agent::proc::Outcome> {
+        if helper::is_elevated() {
+            return helper::run_here(script, stop, on, &mut || {})
+                .map_err(|e| Error::Helper(format!("powershell: {e}")));
+        }
+        // a scan may hold it: wait, STOP still works
+        loop {
+            if let Some(mut slot) = try_lock(&self.scan.helper) {
+                let h = HelperClient::ensure(&mut slot, self.owner_window())?;
+                // STOP while Windows was asking
+                if stop.load(Ordering::SeqCst) {
+                    return Err(Error::Cancelled);
+                }
+                return h.run(script, stop, on);
+            }
+            if stop.load(Ordering::SeqCst) {
+                return Err(Error::Cancelled);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn rules_changed(&self, rules: &[AgentClean]) {
         self.scan.set_agent_rules(rules.to_vec());
     }
@@ -1312,7 +1392,7 @@ async fn agent_state(state: State<'_, AppState>) -> CmdResult<AgentState> {
     blocking(move || Ok(a.state())).await
 }
 
-/// Errors: noKey (DeepSeek without a Key), busy (a turn runs); then `agent://turn`.
+/// Errors: noKey (the chosen model has none), busy (a turn runs); then `agent://turn`.
 #[tauri::command]
 async fn agent_ask(state: State<'_, AppState>, text: String, context: Option<AgentContext>) -> CmdResult<AgentTurn> {
     let a = state.agent()?;
@@ -1347,17 +1427,17 @@ async fn agent_card(state: State<'_, AppState>, card_id: String, action: CardAct
     blocking(move || Ok(a.card(&card_id, action)?)).await
 }
 
-/// The Key goes to Windows Credential Manager only (never app.db, logs, events or errors).
+/// A provider's Key goes to Windows Credential Manager only (never app.db, logs, events or errors).
 #[tauri::command]
-async fn agent_key_set(state: State<'_, AppState>, key: String) -> CmdResult<()> {
+async fn agent_key_set(state: State<'_, AppState>, provider: Provider, key: String) -> CmdResult<()> {
     let a = state.agent()?;
-    blocking(move || Ok(a.key_set_text(&key)?)).await
+    blocking(move || Ok(a.key_set_text(provider, &key)?)).await
 }
 
 #[tauri::command]
-async fn agent_key_clear(state: State<'_, AppState>) -> CmdResult<()> {
+async fn agent_key_clear(state: State<'_, AppState>, provider: Provider) -> CmdResult<()> {
     let a = state.agent()?;
-    blocking(move || Ok(a.key_clear()?)).await
+    blocking(move || Ok(a.key_clear(provider)?)).await
 }
 
 #[tauri::command]
@@ -1432,7 +1512,6 @@ pub fn run() {
             clean_items,
             clean_check,
             clean_run,
-            clean_open_windows,
             list_big,
             list_packs,
             list_system,
@@ -1632,7 +1711,8 @@ mod tests {
         let used = |p: &Paths| sandbox_drives(p).into_iter().find(|d| d.id == "C:").unwrap().used_bytes;
         let used_before = used(&paths);
         let mut ticks = Vec::new();
-        let r = clean_drive(&state, &paths, "C:", &[target.clone(), busy.clone()], &mut |p| ticks.push(p)).unwrap();
+        let r =
+            clean_drive(&state, &paths, "C:", &[target.clone(), busy.clone()], None, &mut |p| ticks.push(p)).unwrap();
         assert_eq!(r.done.len(), 1);
         assert_eq!(r.done[0].id, target);
         assert!((r.freed_bytes as f64 / (1u64 << 30) as f64 - 19.8).abs() < 0.01);

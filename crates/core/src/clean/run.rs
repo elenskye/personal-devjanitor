@@ -13,9 +13,11 @@
 //! - Sandbox / rooted drives: every path must resolve inside the drive's folder (`Place::path_of`). Real
 //!   drives: the path must resolve to itself (no link anywhere above it), so nothing outside the item's
 //!   own path is touched.
+//! - Admin items (a real drive): the elevated helper deletes them ([`admin_here`], its own copy of the rule
+//!   table says where); it answers with what is left, since this process may not look in there itself.
 //! - Real Recycle Bin: emptied through the shell (`SHEmptyRecycleBinW`), drive by drive.
 
-use super::rules::{How, Rule};
+use super::rules::{self, How, Rule};
 use super::{holder, inuse::Snapshot, project_path, Found, Scope};
 use crate::actions::Place;
 use crate::error::{Error, Result};
@@ -23,6 +25,7 @@ use crate::protect::Protect;
 use crate::scan::labels::Labels;
 use crate::scan::tree::{NodeId, Tree};
 use serde::Serialize;
+use std::collections::HashSet;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -87,6 +90,8 @@ pub struct Outcome {
     /// Of `errors`: files another program has open (sharing violation): what is left is in use, not broken.
     pub locked: u64,
     pub first_error: Option<String>,
+    /// Admin items, cleaned by the helper: what is still on disk (paths below the drive root, lower-case).
+    pub left: Option<HashSet<String>>,
 }
 
 /// Another process has the file open (ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION).
@@ -99,7 +104,7 @@ fn skip(id: &str, reason: SkipReason, detail: Option<String>, bytes: u64) -> Ski
 }
 
 /// The page's `ids` against what the rules find now. Unknown ids are skipped as `gone` (or `private` /
-/// `protected` when their node now is); admin items as `protected`; protected or private targets too.
+/// `protected` when their node now is); protected or private targets too.
 pub fn plan(
     tree: &Tree,
     labels: &Labels,
@@ -110,7 +115,7 @@ pub fn plan(
 ) -> (Vec<Job>, Vec<SkippedItem>) {
     let mut jobs = Vec::new();
     let mut skipped = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     for id in ids {
         if !seen.insert(id.as_str()) {
             continue;
@@ -127,10 +132,6 @@ pub fn plan(
             skipped.push(skip(id, reason, None, bytes));
             continue;
         };
-        if f.rule.admin {
-            skipped.push(skip(id, SkipReason::Protected, Some("admin".into()), f.bytes));
-            continue;
-        }
         let targets: Vec<(NodeId, String)> = f.targets.iter().map(|&t| (t, tree.path(t))).collect();
         if targets.iter().any(|&(t, _)| labels.private(t) || labels.holds_private(t)) {
             skipped.push(skip(id, SkipReason::Private, None, f.bytes));
@@ -157,6 +158,7 @@ pub fn plan(
 /// Deletes one job's targets (after its in-use re-check). No tree needed.
 pub fn execute(job: &Job, place: &Place, snap: &Snapshot) -> Outcome {
     let mut out = Outcome::default();
+    let delete: fn(&Path) -> std::io::Result<()> = if job.rule.admin { delete_pinned } else { delete_entry };
     if let Some(p) = snap.holder(job.rule, job.project.as_deref()) {
         out.in_use = Some(p);
         return out;
@@ -196,7 +198,7 @@ pub fn execute(job: &Job, place: &Place, snap: &Snapshot) -> Outcome {
         }
         match job.how {
             How::Whole => {
-                if let Err(e) = delete_entry(&path) {
+                if let Err(e) = delete(&path) {
                     out.locked += u64::from(is_locked(&e));
                     fail(&mut out, format!("{}: {e}", path.display()));
                 }
@@ -206,6 +208,22 @@ pub fn execute(job: &Job, place: &Place, snap: &Snapshot) -> Outcome {
                     fail(&mut out, format!("{}: not a plain folder", path.display()));
                     continue;
                 }
+                // an admin delete compares each item's real path: start from the folder's own
+                let path = if job.rule.admin {
+                    match path.canonicalize() {
+                        Ok(real) if place.root().is_some() || same_path(&real, &path) => real,
+                        Ok(real) => {
+                            fail(&mut out, format!("{} leads elsewhere ({})", path.display(), real.display()));
+                            continue;
+                        }
+                        Err(e) => {
+                            fail(&mut out, format!("{}: {e}", path.display()));
+                            continue;
+                        }
+                    }
+                } else {
+                    path
+                };
                 let entries = match std::fs::read_dir(&path) {
                     Ok(rd) => rd,
                     Err(e) => {
@@ -221,7 +239,7 @@ pub fn execute(job: &Job, place: &Place, snap: &Snapshot) -> Outcome {
                             continue;
                         }
                     };
-                    if let Err(e) = delete_entry(&p) {
+                    if let Err(e) = delete(&p) {
                         out.locked += u64::from(is_locked(&e));
                         fail(&mut out, format!("{}: {e}", p.display()));
                     }
@@ -233,6 +251,63 @@ pub fn execute(job: &Job, place: &Place, snap: &Snapshot) -> Outcome {
     out
 }
 
+/// Cleans the places of admin rule `rule_id` in this process (the elevated helper, or an app already
+/// running as administrator). Nothing but that rule's own places on the Windows drive.
+pub fn admin_here(letter: char, rule_id: &str, targets: &[String]) -> Result<Outcome> {
+    let system = super::Env::for_mode(crate::mode::Mode::Real).system;
+    if system != Some(letter) {
+        return Err(Error::Refused(format!("{letter}: is not the Windows drive")));
+    }
+    admin_at(&Place::real(letter), rule_id, targets)
+}
+
+pub(super) fn admin_at(place: &Place, rule_id: &str, targets: &[String]) -> Result<Outcome> {
+    let rule = rules::rule(rule_id)
+        .filter(|r| r.admin)
+        .ok_or_else(|| Error::Refused(format!("not an admin rule: {rule_id}")))?;
+    if let Some(t) = targets.iter().find(|t| !rules::is_place(rule, t)) {
+        return Err(Error::Refused(format!("{t}: not a place of {rule_id}")));
+    }
+    let job = Job {
+        id: rule_id.to_owned(),
+        rule,
+        bytes: 0,
+        how: How::Contents,
+        targets: targets.iter().map(|t| (0, t.clone())).collect(),
+        project: None,
+        path: String::new(),
+    };
+    let mut out = execute(&job, place, &Snapshot::default());
+    let mut left = HashSet::new();
+    for t in targets {
+        if let Ok(p) = place.path_of(t) {
+            still_there(&p, t.to_lowercase(), &mut left);
+        }
+    }
+    out.left = Some(left);
+    Ok(out)
+}
+
+/// `path` (as `rel`) and what is below it, links not followed. A folder that can't be listed is marked
+/// `rel\*`: what is in it may all still be there.
+fn still_there(path: &Path, rel: String, out: &mut HashSet<String>) {
+    let Ok(md) = std::fs::symlink_metadata(path) else { return };
+    if md.is_dir() && !is_link(&md) {
+        match std::fs::read_dir(path) {
+            Ok(rd) => {
+                for e in rd.flatten() {
+                    let name = e.file_name().to_string_lossy().to_lowercase();
+                    still_there(&e.path(), format!("{rel}\\{name}"), out);
+                }
+            }
+            Err(_) => {
+                out.insert(format!("{rel}\\*"));
+            }
+        }
+    }
+    out.insert(rel);
+}
+
 /// Real drives: `path` must resolve to itself (no symlink / junction above it, so a delete can't land
 /// outside the item's own path). Rooted drives: `Place::path_of` already holds it inside the drive's folder.
 fn no_link_above(place: &Place, path: &Path) -> Result<()> {
@@ -241,11 +316,15 @@ fn no_link_above(place: &Place, path: &Path) -> Result<()> {
     }
     let Some(parent) = path.parent() else { return Err(Error::Refused("the drive root".into())) };
     let real = parent.canonicalize().map_err(|e| Error::io(parent, e))?;
-    let norm = |p: &Path| crate::actions::shell_path(p).trim_end_matches('\\').to_lowercase();
-    if norm(&real) != norm(parent) {
+    if !same_path(&real, parent) {
         return Err(Error::Refused(format!("{} leads elsewhere ({})", parent.display(), real.display())));
     }
     Ok(())
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| crate::actions::shell_path(p).trim_end_matches('\\').to_lowercase();
+    norm(a) == norm(b)
 }
 
 /// A symlink, or on Windows also a junction / mount point (std reports every name-surrogate reparse point
@@ -286,6 +365,71 @@ pub fn delete_entry(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// [`delete_entry`] for the elevated helper, whose places ordinary programs may write to: each item is opened
+/// without following a link, its real path compared with `path` (absolute, canonical), and deleted through
+/// that handle. A folder swapped for a junction on the way thus never leads outside.
+#[cfg(windows)]
+pub(super) fn delete_pinned(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        FileDispositionInfoEx, GetFinalPathNameByHandleW, SetFileInformationByHandle, DELETE,
+        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+        FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES,
+    };
+    let md = std::fs::symlink_metadata(path)?;
+    if md.is_dir() && !is_link(&md) {
+        let mut first = None;
+        for entry in std::fs::read_dir(path)? {
+            if let Err(e) = entry.and_then(|e| delete_pinned(&e.path())) {
+                first.get_or_insert(e);
+            }
+        }
+        if let Some(e) = first {
+            return Err(e);
+        }
+    }
+    let f = std::fs::OpenOptions::new()
+        .access_mode((DELETE | FILE_READ_ATTRIBUTES).0)
+        .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
+        .open(path)?;
+    let h = HANDLE(f.as_raw_handle());
+    let mut buf = vec![0u16; 32768];
+    // SAFETY: `h` is open while `f` lives; the buffer's length goes with it.
+    let n = unsafe { GetFinalPathNameByHandleW(h, &mut buf, FILE_NAME_NORMALIZED) } as usize;
+    if n == 0 || n >= buf.len() {
+        return Err(std::io::Error::last_os_error());
+    }
+    let real = String::from_utf16_lossy(&buf[..n]);
+    if real.to_lowercase() != path.to_string_lossy().to_lowercase() {
+        return Err(std::io::Error::other(format!("leads elsewhere ({real})")));
+    }
+    let info = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_INFO_EX_FLAGS(
+            FILE_DISPOSITION_FLAG_DELETE.0
+                | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0
+                | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE.0,
+        ),
+    };
+    // SAFETY: the struct this class takes, with its size.
+    unsafe {
+        SetFileInformationByHandle(
+            h,
+            FileDispositionInfoEx,
+            &info as *const _ as *const _,
+            std::mem::size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+        )
+    }
+    .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xffff))
+}
+
+#[cfg(not(windows))]
+pub(super) fn delete_pinned(path: &Path) -> std::io::Result<()> {
+    delete_entry(path)
+}
+
 #[cfg(windows)]
 fn unlink(path: &Path, md: &std::fs::Metadata) -> std::io::Result<()> {
     use std::os::windows::fs::MetadataExt;
@@ -322,8 +466,12 @@ pub struct Pruned {
 }
 
 /// Drops from `tree` what of `job` is no longer on disk; counts what was freed and what stayed.
-pub fn prune(tree: &mut Tree, place: &Place, job: &Job) -> Pruned {
+pub fn prune(tree: &mut Tree, place: &Place, job: &Job, outcome: &Outcome) -> Pruned {
     let mut out = Pruned::default();
+    let there = |rel: &str| match &outcome.left {
+        Some(left) => left.contains(&rel.to_lowercase()),
+        None => on_disk(place, rel),
+    };
     let drop = |tree: &mut Tree, id: NodeId, out: &mut Pruned| {
         if let Some(r) = tree.remove(id) {
             out.freed += r.alloc;
@@ -334,7 +482,7 @@ pub fn prune(tree: &mut Tree, place: &Place, job: &Job) -> Pruned {
         if !tree.is_live(*t) {
             continue;
         }
-        if !on_disk(place, rel) {
+        if !there(rel) {
             drop(tree, *t, &mut out);
             continue;
         }
@@ -345,9 +493,12 @@ pub fn prune(tree: &mut Tree, place: &Place, job: &Job) -> Pruned {
         // contents: walk what is still there
         let mut stack: Vec<(NodeId, String)> = vec![(*t, rel.clone())];
         while let Some((d, drel)) = stack.pop() {
+            if outcome.left.as_ref().is_some_and(|l| l.contains(&format!("{}\\*", drel.to_lowercase()))) {
+                continue;
+            }
             for c in tree.children(d).to_vec() {
                 let crel = format!("{drel}\\{}", tree.name(c));
-                if !on_disk(place, &crel) {
+                if !there(&crel) {
                     drop(tree, c, &mut out);
                 } else if tree.node(c).is_dir {
                     stack.push((c, crel));
@@ -429,7 +580,7 @@ pub fn clean(
     for (i, job) in jobs.iter().enumerate() {
         progress(CleanProgress { done: i as u64, total, freed_bytes: out.freed_bytes, at: Some(job.path.clone()) });
         let o = execute(job, place, snap);
-        let p = prune(tree, place, job);
+        let p = prune(tree, place, job, &o);
         out.freed_bytes += p.freed;
         let (d, s) = report(job, &o, &p);
         out.done.extend(d);

@@ -1,14 +1,21 @@
-//! The DeepSeek Key: Windows Credential Manager (a generic credential, target [`TARGET`]); elsewhere (Linux
-//! tests) an in-memory store. Never in app.db, logs, events or errors: [`Key`]'s `Debug` is redacted and it
+//! The model Keys, one per [`Provider`]: Windows Credential Manager (generic credentials, [`target`]);
+//! elsewhere (Linux tests) an in-memory store. Never in app.db, logs, events or errors: [`Key`]'s `Debug` is redacted and it
 //! has no `Display` / `Serialize`.
 
+use super::provider::Provider;
 use crate::error::{Error, Result};
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
 
 /// The credential's target name in Credential Manager.
-pub const TARGET: &str = "DevJanitor/DeepSeek";
+pub const fn target(who: Provider) -> &'static str {
+    match who {
+        Provider::DeepSeek => "DevJanitor/DeepSeek",
+        Provider::Anthropic => "DevJanitor/Anthropic",
+    }
+}
 
-/// A secret. Only [`Key::expose`] hands out the text (for the `Authorization` header).
+/// A secret. Only [`Key::expose`] hands out the text (for the request's header).
 #[derive(Clone, PartialEq, Eq)]
 pub struct Key(String);
 
@@ -17,7 +24,7 @@ impl Key {
     pub fn new(text: &str) -> Result<Key> {
         let t = text.trim();
         if t.is_empty() || t.len() > 512 || t.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(Error::Refused("not a DeepSeek Key".into()));
+            return Err(Error::Refused("not a Key".into()));
         }
         Ok(Key(t.to_owned()))
     }
@@ -33,29 +40,29 @@ impl std::fmt::Debug for Key {
     }
 }
 
-/// Where the Key lives.
+/// Where the Keys live.
 pub trait KeyStore: Send + Sync {
-    fn get(&self) -> Result<Option<Key>>;
-    fn set(&self, key: &Key) -> Result<()>;
-    fn clear(&self) -> Result<()>;
+    fn get(&self, who: Provider) -> Result<Option<Key>>;
+    fn set(&self, who: Provider, key: &Key) -> Result<()>;
+    fn clear(&self, who: Provider) -> Result<()>;
 }
 
 /// In memory (tests, non-Windows builds): gone when the app quits.
 #[derive(Default)]
-pub struct MemoryStore(Mutex<Option<Key>>);
+pub struct MemoryStore(Mutex<HashMap<Provider, Key>>);
 
 impl KeyStore for MemoryStore {
-    fn get(&self) -> Result<Option<Key>> {
-        Ok(self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone())
+    fn get(&self, who: Provider) -> Result<Option<Key>> {
+        Ok(self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&who).cloned())
     }
 
-    fn set(&self, key: &Key) -> Result<()> {
-        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(key.clone());
+    fn set(&self, who: Provider, key: &Key) -> Result<()> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(who, key.clone());
         Ok(())
     }
 
-    fn clear(&self) -> Result<()> {
-        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    fn clear(&self, who: Provider) -> Result<()> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&who);
         Ok(())
     }
 }
@@ -74,7 +81,7 @@ pub fn system_store() -> Box<dyn KeyStore> {
 
 #[cfg(windows)]
 mod win {
-    use super::{Key, KeyStore, TARGET};
+    use super::{target, Key, KeyStore, Provider};
     use crate::error::{Error, Result};
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{ERROR_NOT_FOUND, FILETIME};
@@ -93,20 +100,20 @@ mod win {
         e.code() == ERROR_NOT_FOUND.to_hresult()
     }
 
-    fn fail(what: &str, e: windows::core::Error) -> Error {
+    fn fail(who: Provider, what: &str, e: windows::core::Error) -> Error {
         // the message is Windows' own words about the call; the Key is never part of it
-        Error::io(TARGET, std::io::Error::other(format!("{what}: {e}")))
+        Error::io(target(who), std::io::Error::other(format!("{what}: {e}")))
     }
 
     impl KeyStore for CredStore {
-        fn get(&self) -> Result<Option<Key>> {
-            let target = wide(TARGET);
+        fn get(&self, who: Provider) -> Result<Option<Key>> {
+            let target = wide(target(who));
             let mut cred: *mut CREDENTIALW = std::ptr::null_mut();
             // SAFETY: `target` is NUL-terminated; `cred` is freed with CredFree below.
             let r = unsafe { CredReadW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None, &mut cred) };
             match r {
                 Err(e) if not_found(&e) => return Ok(None),
-                Err(e) => return Err(fail("CredReadW", e)),
+                Err(e) => return Err(fail(who, "CredReadW", e)),
                 Ok(()) => {}
             }
             // SAFETY: CredReadW succeeded: `cred` points at a CREDENTIALW whose blob is `CredentialBlobSize` bytes.
@@ -122,9 +129,9 @@ mod win {
             Ok(Key::new(&text).ok())
         }
 
-        fn set(&self, key: &Key) -> Result<()> {
-            let mut target = wide(TARGET);
-            let mut user = wide("deepseek");
+        fn set(&self, who: Provider, key: &Key) -> Result<()> {
+            let mut target = wide(target(who));
+            let mut user = wide(&who.name().to_lowercase());
             let mut blob: Vec<u8> = key.expose().encode_utf16().flat_map(u16::to_le_bytes).collect();
             let cred = CREDENTIALW {
                 Flags: CRED_FLAGS(0),
@@ -143,15 +150,15 @@ mod win {
             // SAFETY: every pointer in `cred` outlives the call.
             let r = unsafe { CredWriteW(&cred, 0) };
             blob.iter_mut().for_each(|b| *b = 0);
-            r.map_err(|e| fail("CredWriteW", e))
+            r.map_err(|e| fail(who, "CredWriteW", e))
         }
 
-        fn clear(&self) -> Result<()> {
-            let target = wide(TARGET);
+        fn clear(&self, who: Provider) -> Result<()> {
+            let target = wide(target(who));
             // SAFETY: `target` is NUL-terminated.
             match unsafe { CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None) } {
                 Err(e) if not_found(&e) => Ok(()),
-                r => r.map_err(|e| fail("CredDeleteW", e)),
+                r => r.map_err(|e| fail(who, "CredDeleteW", e)),
             }
         }
     }
@@ -171,10 +178,14 @@ mod tests {
             assert!(Key::new(bad).is_err(), "{bad:?}");
         }
         let s = MemoryStore::default();
-        assert_eq!(s.get().unwrap(), None);
-        s.set(&k).unwrap();
-        assert_eq!(s.get().unwrap(), Some(k));
-        s.clear().unwrap();
-        assert_eq!(s.get().unwrap(), None);
+        let (ds, an) = (Provider::DeepSeek, Provider::Anthropic);
+        assert_eq!(s.get(ds).unwrap(), None);
+        s.set(ds, &k).unwrap();
+        assert_eq!((s.get(ds).unwrap(), s.get(an).unwrap()), (Some(k), None), "each its own");
+        s.clear(an).unwrap();
+        assert!(s.get(ds).unwrap().is_some());
+        s.clear(ds).unwrap();
+        assert_eq!(s.get(ds).unwrap(), None);
+        assert_ne!(target(ds), target(an));
     }
 }

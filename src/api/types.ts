@@ -16,7 +16,7 @@ export interface Settings {
   /** Privacy folders, full paths (`D:\Diary`): never looked into, never cleaned or listed, names never sent to the model. */
   privacy: string[];
   // Phase 7 (AGENT)
-  /** DeepSeek model: 'deepseek-flash' (default) | 'deepseek-v4-pro'. The Key is never here (agent_key_*). */
+  /** The Agent's model: 'deepseek-flash' (default) | 'deepseek-v4-pro' | 'claude-sonnet-5-5' | 'claude-opus-5-5' | 'claude-haiku-5-5'. The Keys are never here (agent_key_*). */
   agentModel: string;
 }
 export interface Drive {
@@ -46,7 +46,7 @@ export type ErrorCode =
   | 'protected'    // item_recycle on a protected place
   | 'gone'         // the item is no longer on disk (item_show / item_recycle); the tree drops it
   | 'unsupported'  // not available here (e.g. real-mode actions off Windows)
-  | 'noKey'        // agent_ask without a DeepSeek Key
+  | 'noKey'        // agent_ask without a Key for the chosen model
   | 'busy';        // agent_ask while a turn runs, or a card action while that card runs
 
 export type Source = 'mft' | 'walk';
@@ -216,7 +216,7 @@ export interface CleanRule {
   id: string;           // 'node_modules' | 'npm' | 'chrome' | 'user-temp' | 'windows-update' …
   group: CleanGroup;
   name: string;         // 'npm' · 'Chrome' · '用户 Temp' · 'Windows 更新缓存'
-  /** Needs admin: listed with its size, never cleaned by the app (OPEN WINDOWS hands it to Windows). */
+  /** Needs admin: cleaned by the elevated helper (one UAC prompt per app run); never checked by default. */
   admin: boolean;
 }
 
@@ -315,9 +315,8 @@ export interface RecycleManyResult {
 //
 // clean_rules() -> CleanRule[]
 // clean_items(driveId) -> CleanItem[]                           // from the latest scan; settings.skipRules / privacy / protected left out
-// clean_check(ids) -> { id: string; inUse: string | null }[]    // RECHECK
+// clean_check(driveId, ids) -> { id: string; inUse: string | null }[]    // RECHECK
 // clean_run(driveId, ids) -> CleanReport                        // deletes for good (not the Recycle Bin); in use / protected / private re-checked per item
-// clean_open_windows() -> void                                  // Windows Settings → Storage (the admin-only items)
 // list_big(driveId, limit) -> ListResult                        // settings.bigMinBytes / bigOldDays
 // list_packs(driveId, limit) -> ListResult                      // installers and archives under Downloads and Desktop
 // list_system(driveId) -> SystemItem[]
@@ -419,7 +418,7 @@ export interface AgentTally {
 }
 
 export type AgentErrorCode = 'network' | 'auth' | 'balance' | 'rate' | 'server' | 'bad' | 'rounds' | 'noKey';
-/** A failed DeepSeek call: 401 auth · 402 balance · 429 rate (retryAfterSec) · 5xx server · 400 bad · network · rounds (12 tool rounds used up). */
+/** A failed model call: 401 auth · 402 balance · 429 rate (retryAfterSec) · 5xx server · 400 bad · network · rounds (12 tool rounds used up). */
 export interface AgentError { code: AgentErrorCode; status: number | null; message: string; detail: string | null; retryAfterSec: number | null }
 
 /** One question and the Agent's answer. A card's result goes back to the model as a turn with `ask: null`, `fromCard` set. */
@@ -473,7 +472,7 @@ export interface CommandCard extends CardBase {
   /** '不能，卷里的数据回不来'; null = nothing to undo. */
   undo: string | null;
   risk: 'low' | 'medium' | 'high';
-  /** Needs an administrator: only COPY (paste into an admin PowerShell), never run by the app. */
+  /** Needs an administrator: RUN asks once more ('confirm'), then the elevated helper runs it. */
   admin: boolean;
   exitCode: number | null;
   /** The output's last part (≤ 8 KiB), streamed while running. */
@@ -515,9 +514,15 @@ export interface AgentRule { id: string; name: string; pattern: string; rebuild:
 /** The instructions sent to the model. `fixed`: the parts always sent after it that editing can't change. */
 export interface AgentSkill { text: string; isDefault: boolean; defaultText: string; fixed: string[] }
 
+/** Whose API a model is (settings.agentModel: `claude-*` = anthropic). */
+export type Provider = 'deepseek' | 'anthropic';
+export type AgentKeys = Record<Provider, boolean>;
+
 /** The one conversation (NEW starts another; the old one is gone). */
 export interface AgentState {
+  /** The chosen model's Key is there. */
   keySet: boolean;
+  keys: AgentKeys;
   model: string;
   turns: AgentTurn[];
   cards: AgentCard[];
@@ -527,8 +532,8 @@ export interface AgentState {
 
 export type CardAction =
   | { act: 'approve'; items?: string[] }   // TRASH: the checked item ids (protected ones → state 'confirm' first) · COMMAND: run · RULE: add · ASK: needs option
-  | { act: 'confirm' }                     // TRASH in 'confirm': move the protected ones too
-  | { act: 'back' }                        // TRASH in 'confirm': back to 'waiting'
+  | { act: 'confirm' }                     // in 'confirm': TRASH moves the protected ones too · admin COMMAND runs
+  | { act: 'back' }                        // in 'confirm': back to 'waiting'
   | { act: 'answer'; option: string }      // ASK
   | { act: 'skip' }                        // SKIP / LATER
   | { act: 'retry' }                       // TRASH partial / COMMAND failed
@@ -541,7 +546,7 @@ export type CardAction =
 // agent_retry(turnId) -> AgentTurn                             // a failed / stopped turn again (same ask)
 // agent_new() -> AgentState                                    // a fresh conversation; waiting cards are dropped
 // agent_card(cardId, action: CardAction) -> AgentCard          // then agent://card events; a finished card's result goes to the model (a turn with fromCard)
-// agent_key_set(key) -> void · agent_key_clear() -> void        // Windows Credential Manager; never in app.db, logs or events
+// agent_key_set(provider, key) -> void · agent_key_clear(provider) -> void   // Windows Credential Manager; never in app.db, logs or events
 // agent_skill_get() -> AgentSkill · agent_skill_set(text | null) -> AgentSkill   // null = back to the default
 // agent_rules() -> AgentRule[] · agent_rule_remove(id) -> AgentRule[]
 // open_bin() -> void                                           // the Recycle Bin in Explorer (TRASH done → BIN)
@@ -554,8 +559,8 @@ export interface AgentApi {
   retry(turnId: string): Promise<AgentTurn>;
   fresh(): Promise<AgentState>;
   card(cardId: string, action: CardAction): Promise<AgentCard>;
-  keySet(key: string): Promise<void>;
-  keyClear(): Promise<void>;
+  keySet(provider: Provider, key: string): Promise<void>;
+  keyClear(provider: Provider): Promise<void>;
   skillGet(): Promise<AgentSkill>;
   skillSet(text: string | null): Promise<AgentSkill>;
   rules(): Promise<AgentRule[]>;
@@ -628,9 +633,8 @@ export interface ScanApi {
 export interface CleanApi {
   rules(): Promise<CleanRule[]>;
   items(driveId: string): Promise<CleanItem[]>;
-  check(ids: string[]): Promise<{ id: string; inUse: string | null }[]>;
+  check(driveId: string, ids: string[]): Promise<{ id: string; inUse: string | null }[]>;
   run(driveId: string, ids: string[]): Promise<CleanReport>;
-  openWindows(): Promise<void>;
   onProgress(cb: (p: CleanProgress) => void): Promise<() => void>;
 }
 

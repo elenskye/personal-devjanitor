@@ -38,7 +38,7 @@ pub enum Error {
     NotScanned(String),
     /// Not available here (e.g. real-mode actions off Windows).
     Unsupported(String),
-    /// `agent_ask` (or a real-mode turn) without a DeepSeek Key.
+    /// `agent_ask` (or a real-mode turn) without a Key for the chosen model.
     NoKey,
     /// `agent_ask` while a turn runs, or a card action while that card runs.
     Busy(String),
@@ -93,7 +93,7 @@ impl fmt::Display for Error {
             Error::Gone(what) => write!(f, "no longer on disk: {what}"),
             Error::NotScanned(what) => write!(f, "not scanned: {what}"),
             Error::Unsupported(what) => write!(f, "not supported here: {what}"),
-            Error::NoKey => f.write_str("no DeepSeek key"),
+            Error::NoKey => f.write_str("no key for the chosen model"),
             Error::Busy(what) => write!(f, "busy: {what}"),
         }
     }

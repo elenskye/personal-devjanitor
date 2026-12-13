@@ -1,15 +1,17 @@
-// CLEAN: the rail (ONE-CLICK · BIG · DUPES · INSTALLERS · LEFTOVERS · SYSTEM) and the chosen view, for the top bar's drive. Works
-// from the drive's latest scan; without one it points to DISK. The view lives in the hash (#/clean/dupes) so a reload
+// CLEAN: the rail (ONE-CLICK · BIG · DUPES · INSTALLERS · LEFTOVERS · SYSTEM) and the chosen view, for C: or for all the other
+// drives at once (the top bar's two chips). Works from each drive's latest scan; drives without one are named under the rail
+// with a SCAN button. The view lives in the hash (#/clean/dupes) so a reload
 // or a screenshot lands on it.
-import { useCallback, useEffect, useState } from 'react';
-import type { Settings } from '../../api/types';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { Drive, Settings } from '../../api/types';
+import { scopeDrives } from '../../lib/drives';
 import { ScanMeta } from '../disk/ScanMeta';
 import { useDisk, type DiskStore } from '../disk/store';
 import { applyDemo, applyDupesDemo } from './demo';
 import { DupesView, FileListView, LeftoversView, SystemView } from './Lists';
 import { OneClick } from './OneClick';
 import { Rail } from './Rail';
-import { useClean, type CleanStore, type View } from './store';
+import { useClean, type CleanState, type CleanStore, type View } from './store';
 import './clean.css';
 
 const VIEWS: readonly View[] = ['one', 'big', 'dupes', 'packs', 'left', 'sys'];
@@ -33,50 +35,73 @@ function useView(): [View, (v: View) => void] {
   return [view, go];
 }
 
-export function CleanPage({ store, disk, settings, toDisk }: { store: CleanStore; disk: DiskStore; settings: Settings | null; toDisk: () => void }) {
+/** The shown drives without a scan: what each is doing, SCAN. */
+function Unscanned({ disk, drives }: { disk: DiskStore; drives: Drive[] }) {
+  const running = useDisk(disk, (s) => s.run?.driveId);
+  const queue = useDisk(disk, (s) => s.queue);
+  const fails = useDisk(disk, (s) => s.fails);
+  return (
+    <div className="dj-cl-miss" role="group" aria-label="还没扫的盘">
+      {drives.map((d) => {
+        const busy = running === d.id ? '正在扫' : queue.includes(d.id) ? '排着队' : null;
+        return (
+          <p key={d.id}><span className="dj-code">{d.letter}</span><span className="t-small">{busy ?? (fails[d.id] ? '没扫成' : '还没扫')}</span>
+            {!busy && <button type="button" className="pk-btn pk-btn--sm" aria-label={`扫 ${d.letter}`} onClick={() => disk.scan([d.id])}><i className="pk-i pk-i--play pk-i--12" />SCAN</button>}</p>);
+      })}
+    </div>
+  );
+}
+
+/** A rail size over the shown drives: null until every one is in. */
+function sum<T>(by: Readonly<Record<string, T>>, ids: readonly string[], of: (x: T) => number | undefined): number | null {
+  let n = 0;
+  for (const d of ids) { const v = by[d] && of(by[d]); if (v === undefined) return null; n += v; }
+  return n;
+}
+const bytes = (xs: readonly { bytes: number }[] | null | undefined) => xs?.reduce((a, x) => a + x.bytes, 0);
+
+export function CleanPage({ store, disk, settings }: { store: CleanStore; disk: DiskStore; settings: Settings | null }) {
   const [view, go] = useView();
   const loaded = useDisk(disk, (s) => s.loaded);
   const current = useDisk(disk, (s) => s.current);
-  const drive = useDisk(disk, (s) => s.drives.find((d) => d.id === s.current) ?? null);
-  const summary = useDisk(disk, (s) => (current ? s.summaries[current] : undefined));
-  const version = useDisk(disk, (s) => (current ? s.version[current] ?? 0 : 0));
-  const scanning = useDisk(disk, (s) => s.run?.driveId === current);
-  const others = useDisk(disk, (s) => Object.keys(s.summaries).filter((d) => d !== s.current).join(','));
+  const all = useDisk(disk, (s) => s.drives);
+  const summaries = useDisk(disk, (s) => s.summaries);
+  const version = useDisk(disk, (s) => s.version);
   const toast = useDisk(disk, (s) => s.toast);
-  const d = current ?? '';
-  const items = useClean(store, (s) => s.one[d]?.items);
-  const big = useClean(store, (s) => s.big[d]?.data);
-  const packs = useClean(store, (s) => s.packs[d]?.data);
-  const sys = useClean(store, (s) => s.sys[d]?.data);
-  const left = useClean(store, (s) => s.left[d]?.data);
-  const dupes = useClean(store, (s) => s.dupes.result);
+  const scope = useMemo(() => scopeDrives(all, current), [all, current]);
+  const drives = scope.filter((d) => summaries[d.id]), ids = drives.map((d) => d.id);
+  const missing = scope.filter((d) => !summaries[d.id]);
+  const others = Object.keys(summaries).filter((d) => !ids.includes(d));
+  const st = useClean<CleanState>(store, (s) => s);
+  const dupes = st.dupes.result;
   const sizes = {
-    one: items ? items.reduce((a, i) => a + i.bytes, 0) : null, big: big?.totalBytes ?? null, packs: packs?.totalBytes ?? null,
-    dupes: dupes?.wasteBytes ?? null, sys: sys ? sys.reduce((a, x) => a + x.bytes, 0) : null,
-    left: left ? left.reduce((a, x) => a + x.bytes, 0) : null,
+    one: sum(st.one, ids, (o) => bytes(o.items)), big: sum(st.big, ids, (x) => x.data?.totalBytes), packs: sum(st.packs, ids, (x) => x.data?.totalBytes),
+    dupes: dupes?.wasteBytes ?? null, sys: sum(st.sys, ids, (x) => bytes(x.data)), left: sum(st.left, ids, (x) => bytes(x.data)),
   };
 
   useEffect(() => { store.start(); }, [store]);
-  // everything the rail sums, for the current drive's current scan
+  // everything the rail sums, for the shown drives' current scans
+  const key = ids.map((d) => `${d}${version[d] ?? 0}`).join(' ');
   useEffect(() => {
-    if (!current || !summary) return;
-    store.loadItems(current);
-    store.loadList('big', current); store.loadList('packs', current); store.loadList('left', current); store.loadList('sys', current);
-  }, [store, current, summary, version]);
+    for (const d of ids) {
+      store.loadItems(d);
+      store.loadList('big', d); store.loadList('packs', d); store.loadList('left', d); store.loadList('sys', d);
+    }
+  }, [store, key]); // eslint-disable-line react-hooks/exhaustive-deps
   // mock: run the board's selection (?mock&state=clean-done)
   const ready = useClean(store, (s) => !!(current && s.one[current]?.items));
   useEffect(() => { if (ready && current) void applyDemo(store, current); }, [ready, current, store]);
   useEffect(() => { if (dupes) applyDupesDemo(store); }, [dupes, store]);
 
   if (!loaded) return null;
-  if (!current || !drive || !summary) {
+  if (!current || !drives.length) {
     return (
       <div className="dj-cl">
         <div className="dj-cl-empty">
           <section className="pk-mod" aria-label="清理">
             <p className="pk-mod-head"><span className="pk-mod-label">CLEAN</span></p>
-            <p className="t-small"><i className="pk-i pk-i--clock pk-i--12" />{scanning ? `${drive?.letter ?? ''} 正在扫，扫完就能清` : `清理用的是扫描的结果：先在磁盘页扫一遍${drive ? ` ${drive.letter}` : ''}`}</p>
-            {!scanning && <button type="button" className="pk-btn pk-btn--primary pk-btn--sm" onClick={toDisk}><i className="pk-i pk-i--play pk-i--12" />DISK</button>}
+            <p className="t-small"><i className="pk-i pk-i--clock pk-i--12" />清理用的是扫描的结果：先扫一遍</p>
+            <Unscanned disk={disk} drives={missing} />
           </section>
         </div>
       </div>
@@ -85,14 +110,14 @@ export function CleanPage({ store, disk, settings, toDisk }: { store: CleanStore
   const s = settings ?? { idleDays: 30, bigMinBytes: 500 * 1024 ** 2, bigOldDays: 90 };
   return (
     <div className="dj-cl">
-      <Rail view={view} go={go} sizes={sizes} />
-      {view === 'one' && <OneClick store={store} drive={drive} idleDays={s.idleDays} />}
-      {view === 'dupes' && <DupesView store={store} driveId={current} others={others ? others.split(',') : []} go={go} />}
-      {(view === 'big' || view === 'packs') && <FileListView key={view} store={store} driveId={current} kind={view} bigMinBytes={s.bigMinBytes} bigOldDays={s.bigOldDays} />}
-      {view === 'left' && <LeftoversView store={store} driveId={current} />}
-      {view === 'sys' && <SystemView store={store} driveId={current} />}
+      <Rail view={view} go={go} sizes={sizes} foot={missing.length ? <Unscanned disk={disk} drives={missing} /> : null} />
+      {view === 'one' && <OneClick store={store} drives={drives} idleDays={s.idleDays} />}
+      {view === 'dupes' && <DupesView store={store} driveIds={ids} others={others} go={go} />}
+      {(view === 'big' || view === 'packs') && <FileListView key={view} store={store} driveIds={ids} kind={view} bigMinBytes={s.bigMinBytes} bigOldDays={s.bigOldDays} />}
+      {view === 'left' && <LeftoversView store={store} driveIds={ids} />}
+      {view === 'sys' && <SystemView store={store} driveIds={ids} />}
       {toast && <div className="dj-toast" role="status" key={toast.id}><p className="pk-toast">{toast.tone === 'bad' ? <i className="pk-i pk-i--bang" /> : <i className="pk-i pk-i--check" />}{toast.text}</p></div>}
-      <ScanMeta store={disk} driveId={current} />
+      <ScanMeta store={disk} drives={ids} />
     </div>
   );
 }

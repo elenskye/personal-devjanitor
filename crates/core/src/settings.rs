@@ -22,8 +22,9 @@ pub const DEFAULT_BIG_MIN_BYTES: u64 = 500 * MIB;
 pub const DEFAULT_BIG_OLD_DAYS: u32 = 90;
 /// Day settings: 1 ..= this.
 pub const MAX_DAYS: u32 = 3650;
-/// The DeepSeek models the Agent may use; the first is the default.
-pub const AGENT_MODELS: [&str; 2] = ["deepseek-flash", "deepseek-v4-pro"];
+/// The models the Agent may use; the first is the default. `agent::provider::Provider::of` says whose.
+pub const AGENT_MODELS: [&str; 5] =
+    ["deepseek-flash", "deepseek-v4-pro", "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
 
 /// What the page sees (`Settings` in `src/api/types.ts`). Add a field: its key constant, a line in `get`,
 /// in `patch` and in `SettingsPatch`.
@@ -41,7 +42,7 @@ pub struct Settings {
     pub skip_rules: Vec<String>,
     /// Privacy folders, full paths (`D:\Diary`), normalised (see [`normalize_folder`]).
     pub privacy: Vec<String>,
-    /// The Agent's DeepSeek model, one of [`AGENT_MODELS`]. The Key is never here (`agent::key`).
+    /// The Agent's model, one of [`AGENT_MODELS`]. The Keys are never here (`agent::key`).
     pub agent_model: String,
 }
 

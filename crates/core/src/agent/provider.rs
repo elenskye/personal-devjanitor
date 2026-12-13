@@ -1,5 +1,6 @@
 //! The model behind the Agent: one trait ([`Model`]: stream a chat with tools as [`Event`]s), DeepSeek's
-//! OpenAI-style API ([`DeepSeek`]) and, in `mock.rs`, the scripted model tests and the sandbox use.
+//! OpenAI-style API ([`DeepSeek`]), Claude's in `claude.rs` (it shares the plumbing here: retries, SSE
+//! framing, error words) and, in `mock.rs`, the scripted model tests and the sandbox use.
 //!
 //! DeepSeek (what Pomelo's `provider.rs` learned): `POST {base}/chat/completions`, `stream: true` with
 //! `stream_options.include_usage`, thinking on (`"thinking": {"type": "enabled"}`). With tools, every
@@ -17,7 +18,43 @@ use super::types::{AgentError, AgentErrorCode};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
+
+/// Whose API a model is on: which Key it takes, and the name errors use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Provider {
+    DeepSeek,
+    Anthropic,
+}
+
+impl Provider {
+    /// Who serves `model` (one of `settings::AGENT_MODELS`).
+    pub fn of(model: &str) -> Provider {
+        if model.starts_with("claude-") {
+            Provider::Anthropic
+        } else {
+            Provider::DeepSeek
+        }
+    }
+
+    /// What the page and the error texts call it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Provider::DeepSeek => "DeepSeek",
+            Provider::Anthropic => "Claude",
+        }
+    }
+}
+
+/// `model` with the owner's `key`.
+pub fn connect(key: Key, model: &str) -> Arc<dyn Model> {
+    match Provider::of(model) {
+        Provider::DeepSeek => Arc::new(DeepSeek::new(key, model)),
+        Provider::Anthropic => Arc::new(super::claude::Claude::new(key, model)),
+    }
+}
 
 pub const DEEPSEEK_BASE: &str = "https://api.deepseek.com";
 /// Output tokens a reply may take (thinking included).
@@ -37,6 +74,8 @@ pub struct Msg {
     pub tool_call_id: Option<String>,
     /// Assistant messages: their reasoning (sent back as `reasoning_content`).
     pub reasoning: Option<String>,
+    /// Assistant messages of Claude: the reply's blocks as they came ([`Event::Blocks`]), sent back as is.
+    pub blocks: Vec<Value>,
 }
 
 impl Msg {
@@ -82,6 +121,8 @@ pub enum Event {
     Text(String),
     /// The calls of this reply, whole (before `Done`).
     ToolCalls(Vec<ToolCall>),
+    /// Claude: the reply's blocks, to send back with the next round ([`Msg::blocks`]).
+    Blocks(Vec<Value>),
     Usage {
         prompt: u64,
         completion: u64,
@@ -143,24 +184,14 @@ impl DeepSeek {
     }
 
     fn once(&self, body: &str, stop: &AtomicBool, on: &mut dyn FnMut(Event)) -> Result<(), AgentError> {
-        let local = self.base.starts_with("http://127.0.0.1") || self.base.starts_with("http://localhost");
-        let mut b = reqwest::blocking::Client::builder()
-            .connect_timeout(Duration::from_secs(20))
-            // per read: DeepSeek keeps the stream alive while it thinks
-            .timeout(Duration::from_secs(180))
-            .redirect(reqwest::redirect::Policy::none());
-        if local {
-            b = b.no_proxy();
-        }
-        let client = b.build().map_err(|e| net_error(&e.to_string()))?;
-        let resp = client
+        let resp = client(WHO, &self.base)?
             .post(format!("{}/chat/completions", self.base))
             .bearer_auth(self.key.expose())
             .header("Accept", "text/event-stream")
             .header("Content-Type", "application/json")
             .body(body.to_owned())
             .send()
-            .map_err(|e| net_error(&without_url(&e)))?;
+            .map_err(|e| net_error(WHO, &without_url(&e)))?;
         let status = resp.status().as_u16();
         if status != 200 {
             let retry_after = resp
@@ -170,14 +201,29 @@ impl DeepSeek {
                 .and_then(|v| v.trim().parse::<u64>().ok());
             let mut text = String::new();
             let _ = resp.take(64 * 1024).read_to_string(&mut text);
-            return Err(http_error(status, retry_after, &text));
+            return Err(http_error(WHO, status, retry_after, &text));
         }
         read_stream(resp, stop, on)
     }
 }
 
+const WHO: Provider = Provider::DeepSeek;
+
+pub(super) fn client(who: Provider, base: &str) -> Result<reqwest::blocking::Client, AgentError> {
+    let local = base.starts_with("http://127.0.0.1") || base.starts_with("http://localhost");
+    let mut b = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        // per read: both keep the stream alive while the model thinks
+        .timeout(Duration::from_secs(180))
+        .redirect(reqwest::redirect::Policy::none());
+    if local {
+        b = b.no_proxy();
+    }
+    b.build().map_err(|e| net_error(who, &e.to_string()))
+}
+
 /// A reqwest error's words without the URL (it holds no Key either way; shorter for the page).
-fn without_url(e: &reqwest::Error) -> String {
+pub(super) fn without_url(e: &reqwest::Error) -> String {
     let mut s = e.to_string();
     if let Some(u) = e.url() {
         s = s.replace(&format!(" ({u})"), "").replace(u.as_str(), "");
@@ -192,34 +238,45 @@ impl Model for DeepSeek {
 
     fn stream(&self, req: &Request, stop: &AtomicBool, on: &mut dyn FnMut(Event)) -> Result<(), AgentError> {
         let body = body(&self.model, req).to_string();
-        let mut attempt = 0;
-        loop {
-            let mut shown = false;
-            let r = self.once(&body, stop, &mut |e| {
-                shown |= matches!(e, Event::Reasoning(_) | Event::Text(_) | Event::ToolCalls(_));
-                on(e)
-            });
-            match r {
-                Err(e)
-                    if !shown
-                        && attempt < self.retries
-                        && matches!(
-                            e.code,
-                            AgentErrorCode::Rate | AgentErrorCode::Server | AgentErrorCode::Network
-                        ) =>
-                {
-                    let wait = backoff(attempt, e.retry_after_sec);
-                    let t = std::time::Instant::now();
-                    while t.elapsed() < wait {
-                        if stop.load(Ordering::SeqCst) {
-                            return Ok(());
-                        }
-                        std::thread::sleep(Duration::from_millis(100));
+        retrying(self.retries, stop, on, &mut |on| self.once(&body, stop, on))
+    }
+}
+
+/// One call of a model, its events handed over.
+type Once<'a> = dyn FnMut(&mut dyn FnMut(Event)) -> Result<(), AgentError> + 'a;
+
+/// `once`, asked again (`retries` times) after a rate limit, an outage or no connection, as long as nothing
+/// was shown yet.
+pub(super) fn retrying(
+    retries: usize,
+    stop: &AtomicBool,
+    on: &mut dyn FnMut(Event),
+    once: &mut Once,
+) -> Result<(), AgentError> {
+    let mut attempt = 0;
+    loop {
+        let mut shown = false;
+        let r = once(&mut |e| {
+            shown |= matches!(e, Event::Reasoning(_) | Event::Text(_) | Event::ToolCalls(_));
+            on(e)
+        });
+        match r {
+            Err(e)
+                if !shown
+                    && attempt < retries
+                    && matches!(e.code, AgentErrorCode::Rate | AgentErrorCode::Server | AgentErrorCode::Network) =>
+            {
+                let wait = backoff(attempt, e.retry_after_sec);
+                let t = std::time::Instant::now();
+                while t.elapsed() < wait {
+                    if stop.load(Ordering::SeqCst) {
+                        return Ok(());
                     }
-                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(100));
                 }
-                r => return r,
+                attempt += 1;
             }
+            r => return r,
         }
     }
 }
@@ -229,36 +286,31 @@ fn backoff(attempt: usize, retry_after: Option<u64>) -> Duration {
     Duration::from_secs(retry_after.map_or([2, 5][attempt.min(1)], |s| s.clamp(1, 20)))
 }
 
-fn net_error(detail: &str) -> AgentError {
+pub(super) fn net_error(who: Provider, detail: &str) -> AgentError {
     AgentError {
         detail: Some(detail.chars().take(300).collect()),
-        ..AgentError::new(AgentErrorCode::Network, "连不上 DeepSeek，看看网络。")
+        ..AgentError::new(AgentErrorCode::Network, format!("连不上 {}，看看网络。", who.name()))
     }
 }
 
-fn cut() -> AgentError {
-    AgentError::new(AgentErrorCode::Network, "DeepSeek 的回复中途断了。")
+pub(super) fn cut(who: Provider) -> AgentError {
+    AgentError::new(AgentErrorCode::Network, format!("{} 的回复中途断了。", who.name()))
 }
 
 /// An HTTP failure (or an error object in the stream, `status` = its code) as the page sees it.
-pub fn http_error(status: u16, retry_after: Option<u64>, body: &str) -> AgentError {
+pub fn http_error(who: Provider, status: u16, retry_after: Option<u64>, body: &str) -> AgentError {
     use AgentErrorCode::*;
+    let who = who.name();
     let (code, message) = match status {
-        401 | 403 => (Auth, "DeepSeek 不认这把 Key，去设置里重新填。"),
-        402 => (Balance, "DeepSeek 账户余额不足，充值后再问。"),
-        429 => (Rate, "问得太快了，DeepSeek 让等一会儿再问。"),
-        400 | 404 | 413 | 422 => (Bad, "DeepSeek 拒绝了这次请求。"),
-        _ => (Server, "DeepSeek 暂时不可用，稍后再试。"),
+        401 | 403 => (Auth, format!("{who} 不认这把 Key，去设置里重新填。")),
+        402 => (Balance, format!("{who} 账户余额不足，充值后再问。")),
+        429 => (Rate, format!("问得太快了，{who} 让等一会儿再问。")),
+        400 | 404 | 413 | 422 => (Bad, format!("{who} 拒绝了这次请求。")),
+        _ => (Server, format!("{who} 暂时不可用，稍后再试。")),
     };
     let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     let detail = v["error"]["message"].as_str().or(v["message"].as_str()).map(|m| m.chars().take(300).collect());
-    AgentError {
-        code,
-        status: Some(status),
-        message: message.into(),
-        detail,
-        retry_after_sec: retry_after.filter(|_| code == Rate),
-    }
+    AgentError { code, status: Some(status), message, detail, retry_after_sec: retry_after.filter(|_| code == Rate) }
 }
 
 /// Reads an SSE body to its end (or `[DONE]`, or a stop) into `on`.
@@ -273,7 +325,7 @@ pub fn read_stream(mut r: impl Read, stop: &AtomicBool, on: &mut dyn FnMut(Event
             Ok(0) => break,
             Ok(n) => n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return Err(cut()),
+            Err(_) => return Err(cut(WHO)),
         };
         for e in p.push(&buf[..n])? {
             on(e);
@@ -288,17 +340,63 @@ pub fn read_stream(mut r: impl Read, stop: &AtomicBool, on: &mut dyn FnMut(Event
     if p.done || p.saw_finish {
         Ok(())
     } else {
-        Err(cut())
+        Err(cut(WHO))
     }
 }
 
-/// SSE → events (OpenAI-style chunks). Lines split on bytes (a newline never sits inside UTF-8); a blank
-/// line ends an event; `data:` lines join with "\n"; comments (`: keep-alive`) and other fields ignored.
+/// SSE framing: bytes in, each event's `data` out. Lines split on bytes (a newline never sits inside
+/// UTF-8); a blank line ends an event; `data:` lines join with "\n"; comments (`: keep-alive`) and other
+/// fields ignored.
 #[derive(Default)]
-pub struct Parser {
+pub(super) struct Sse {
     line: Vec<u8>,
     payload: Vec<String>,
     payload_bytes: usize,
+}
+
+impl Sse {
+    /// `Err`: a line or event past [`FRAME_LIMIT`].
+    pub fn feed(&mut self, b: u8) -> Result<Option<String>, ()> {
+        if b != b'\n' {
+            self.line.push(b);
+            return if self.line.len() > FRAME_LIMIT { Err(()) } else { Ok(None) };
+        }
+        if self.line.is_empty() || self.line == b"\r" {
+            self.line.clear();
+            return Ok(self.take());
+        }
+        self.read();
+        if self.payload_bytes > FRAME_LIMIT {
+            return Err(());
+        }
+        Ok(None)
+    }
+
+    /// End of body: a last unterminated line / event still counts.
+    pub fn end(&mut self) -> Option<String> {
+        self.read();
+        self.take()
+    }
+
+    fn read(&mut self) {
+        let line = std::mem::take(&mut self.line);
+        let text = String::from_utf8_lossy(&line);
+        let Some(data) = text.strip_prefix("data:") else { return };
+        let data = data.strip_prefix(' ').unwrap_or(data).trim_end();
+        self.payload_bytes += data.len();
+        self.payload.push(data.to_owned());
+    }
+
+    fn take(&mut self) -> Option<String> {
+        self.payload_bytes = 0;
+        (!self.payload.is_empty()).then(|| std::mem::take(&mut self.payload).join("\n"))
+    }
+}
+
+/// DeepSeek's stream (OpenAI-style chunks) → events.
+#[derive(Default)]
+pub struct Parser {
+    sse: Sse,
     pub done: bool,
     saw_finish: bool,
     /// Tool calls being streamed, by `index`.
@@ -316,22 +414,8 @@ impl Parser {
             if self.done {
                 break;
             }
-            if b != b'\n' {
-                self.line.push(b);
-                if self.line.len() > FRAME_LIMIT {
-                    return Err(too_large());
-                }
-                continue;
-            }
-            if self.line.last() == Some(&b'\r') {
-                self.line.pop();
-            }
-            let text = String::from_utf8_lossy(&self.line).into_owned();
-            self.line.clear();
-            if text.is_empty() {
-                out.extend(self.emit()?);
-            } else {
-                self.read(&text)?;
+            if let Some(data) = self.sse.feed(b).map_err(|()| too_large(WHO))? {
+                out.extend(self.event(&data)?);
             }
         }
         Ok(out)
@@ -342,28 +426,12 @@ impl Parser {
         if self.done {
             return Ok(vec![]);
         }
-        if !self.line.is_empty() {
-            if self.line.last() == Some(&b'\r') {
-                self.line.pop();
-            }
-            let text = String::from_utf8_lossy(&self.line).into_owned();
-            self.line.clear();
-            self.read(&text)?;
-        }
-        let mut out = self.emit()?;
+        let mut out = match self.sse.end() {
+            Some(data) => self.event(&data)?,
+            None => vec![],
+        };
         out.extend(self.take_calls());
         Ok(out)
-    }
-
-    fn read(&mut self, text: &str) -> Result<(), AgentError> {
-        let Some(data) = text.strip_prefix("data:") else { return Ok(()) };
-        let data = data.strip_prefix(' ').unwrap_or(data);
-        self.payload_bytes += data.len();
-        if self.payload_bytes > FRAME_LIMIT {
-            return Err(too_large());
-        }
-        self.payload.push(data.trim_end().to_string());
-        Ok(())
     }
 
     /// A piece of content: shown unless it may begin (or is inside) a tool call written as text.
@@ -422,7 +490,7 @@ impl Parser {
             .as_u64()
             .map_or(self.calls.len().saturating_sub(usize::from(d.get("id").is_none())), |i| i as usize);
         if i > 64 {
-            return Err(too_large());
+            return Err(too_large(WHO));
         }
         if self.calls.len() <= i {
             self.calls.resize(i + 1, ToolCall::default());
@@ -440,21 +508,15 @@ impl Parser {
         Ok(())
     }
 
-    fn emit(&mut self) -> Result<Vec<Event>, AgentError> {
-        if self.payload.is_empty() {
-            return Ok(vec![]);
-        }
-        let text = self.payload.join("\n");
-        self.payload.clear();
-        self.payload_bytes = 0;
+    fn event(&mut self, text: &str) -> Result<Vec<Event>, AgentError> {
         if text.trim() == "[DONE]" {
             self.done = true;
             return Ok(self.take_calls());
         }
-        let v: Value = serde_json::from_str(&text).map_err(|_| odd())?;
+        let v: Value = serde_json::from_str(text).map_err(|_| odd(WHO))?;
         if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
             let code = e["code"].as_u64().or_else(|| e["code"].as_str().and_then(|c| c.parse().ok())).unwrap_or(500);
-            return Err(http_error(code.min(999) as u16, None, &json!({ "error": e }).to_string()));
+            return Err(http_error(WHO, code.min(999) as u16, None, &json!({ "error": e }).to_string()));
         }
         let mut out = vec![];
         for c in v["choices"].as_array().into_iter().flatten() {
@@ -480,7 +542,7 @@ impl Parser {
                     continue;
                 }
                 if !["stop", "length", "content_filter", "tool_calls"].contains(&r) {
-                    return Err(odd());
+                    return Err(odd(WHO));
                 }
                 self.saw_finish = true;
                 out.extend(self.take_calls());
@@ -495,12 +557,12 @@ impl Parser {
     }
 }
 
-fn too_large() -> AgentError {
-    AgentError::new(AgentErrorCode::Server, "DeepSeek 回了一段过大的数据。")
+pub(super) fn too_large(who: Provider) -> AgentError {
+    AgentError::new(AgentErrorCode::Server, format!("{} 回了一段过大的数据。", who.name()))
 }
 
-fn odd() -> AgentError {
-    AgentError::new(AgentErrorCode::Server, "DeepSeek 回了看不懂的数据。")
+pub(super) fn odd(who: Provider) -> AgentError {
+    AgentError::new(AgentErrorCode::Server, format!("{} 回了看不懂的数据。", who.name()))
 }
 
 /// Tool calls DeepSeek wrote into its reply as text: `<|open|>tools<|sep|><|open|>call tool="x" index="1"
@@ -767,19 +829,19 @@ mod tests {
     #[test]
     fn http_errors_map_to_codes() {
         let body = r#"{"error":{"message":"Authentication Fails (no such user)","type":"authentication_error"}}"#;
-        let e = http_error(401, None, body);
+        let e = http_error(WHO, 401, None, body);
         assert_eq!((e.code, e.status), (AgentErrorCode::Auth, Some(401)));
         assert_eq!(e.detail.as_deref(), Some("Authentication Fails (no such user)"));
         assert_eq!(
-            http_error(402, None, "{\"error\":{\"message\":\"Insufficient Balance\"}}").code,
+            http_error(WHO, 402, None, "{\"error\":{\"message\":\"Insufficient Balance\"}}").code,
             AgentErrorCode::Balance
         );
-        let e = http_error(429, Some(7), "");
+        let e = http_error(WHO, 429, Some(7), "");
         assert_eq!((e.code, e.retry_after_sec, e.detail), (AgentErrorCode::Rate, Some(7), None));
-        assert_eq!(http_error(500, Some(7), "").retry_after_sec, None);
-        assert_eq!(http_error(503, None, "<html>").code, AgentErrorCode::Server);
-        assert_eq!(http_error(400, None, "{\"error\":{\"message\":\"bad tools\"}}").code, AgentErrorCode::Bad);
-        assert_eq!(http_error(422, None, "").code, AgentErrorCode::Bad);
+        assert_eq!(http_error(WHO, 500, Some(7), "").retry_after_sec, None);
+        assert_eq!(http_error(WHO, 503, None, "<html>").code, AgentErrorCode::Server);
+        assert_eq!(http_error(WHO, 400, None, "{\"error\":{\"message\":\"bad tools\"}}").code, AgentErrorCode::Bad);
+        assert_eq!(http_error(WHO, 422, None, "").code, AgentErrorCode::Bad);
         assert_eq!(backoff(0, Some(99)), Duration::from_secs(20));
         assert_eq!(backoff(3, None), Duration::from_secs(5));
     }

@@ -2,7 +2,7 @@
 
 给在站主的 Windows 电脑上跑的 Agent（本机的 Claude Code）照着做：云端会话和 Actions 验不了的都在这里。规则照 `CLAUDE.md`：修 Bug 升最后一位；拿不准的问站主；做完一项勾一项，没过的写进 `HANDOFF.md`「没做完的」。
 
-**v1.0.0 还没出**：这份清单走完、站主点头，再按 `architecture.md`「正式版」出（站主 2026-12-09 定）。
+**还没有正式版**：第一个是 v1.0.4（站主 2026-12-13 定）；这份清单走完、站主点头，再按 `architecture.md`「正式版」出。
 
 ## 准备
 
@@ -53,7 +53,8 @@
 - [x] 在用：开着 Chrome / VS Code 时它们的缓存标 IN USE · 程序名；在项目里跑着 `pnpm dev` 时那个项目标在用；关掉后 RECHECK 能清。
 - [x] 真删：缓存文件夹删里面、留文件夹；项目的 `node_modules` 整个删；删完空间真的回来了（看盘的剩余）。
 - [x] 删的时候碰到目录联接（如 pnpm 的 `node_modules`）：只删链接，不往里删。
-- [x] 要管理员的系统项只列大小，按钮打开 Windows 的「存储」页。
+- [ ] 要管理员的系统项：默认不勾；勾了清，弹一次 UAC（这次开 App 问过就不弹），清完列表里没了。
+- [ ] 顶栏 C: 和 OTHERS：OTHERS 把其他盘合在一起，一次清完；没扫过的盘在左边有 SCAN。
 - [x] 清空回收站。
 - [x] 三张列表：大文件、重复文件（用户文件夹 + 别的盘）、下载和桌面里的安装包；挑几项一次回收。
 - [x] 隐私文件夹：设置里加一个，树上只显示文件夹本身（关着、锁），清理和列表里都没有它。
@@ -69,13 +70,17 @@
 - [ ] OLD 标得对；没扫过的盘大小写「—」。
 - [x] 认不出来的大文件夹那一节：列出来的确实认不出，ASK 能交给 Agent。
 
-## 6 Agent（真 DeepSeek）
+## 6 Agent（真模型）
 
-- [ ] 设置里填 Key：进凭据管理器（「Windows 凭据」里有 `DevJanitor/DeepSeek`），`app.db` 里没有；CLEAR 后凭据没了。
-- [x] 两个模型都问一遍「C 盘能腾出多少」：步骤、思考、流式都正常；报的数分开「直接腾出」和「进回收站」。
+- [ ] 设置里填 Key：进凭据管理器（「Windows 凭据」里有 `DevJanitor/DeepSeek`、`DevJanitor/Anthropic`），`app.db` 里没有；CLEAR 后凭据没了。
+- [ ] 三个 Claude 模型都问一遍「C 盘能腾出多少」：步骤、流式、卡片都正常。
+- [x] 两个 DeepSeek 模型都问一遍「C 盘能腾出多少」：步骤、思考、流式都正常；报的数分开「直接腾出」和「进回收站」。
 - [x] 只读命令（`dir`、`winget list`、`docker system df`）真跑出结果；带管道、重定向的被拦。
 - [x] 回收站卡片：点了真进回收站；隐私、受保护、在用的逐项重查；移完有 BIN，点了打开回收站。
-- [x] 命令卡片：普通权限的 PowerShell 命令真跑、输出回来；跑一个长的（如 `ping -n 100 127.0.0.1`）点 STOP 能停（整棵进程树）；要管理员的（如关休眠）只有 COPY 没有执行。
+- [x] 命令卡片：普通权限的 PowerShell 命令真跑、输出回来；跑一个长的（如 `ping -n 100 127.0.0.1`）点 STOP 能停（整棵进程树）。
+- [x] 管理员命令卡片：标红「管理员」，RUN 后要再点 CONFIRM 才跑（双击 RUN 也不会直接跑）；输出回到卡片上。
+- [ ] 管理员命令跑到一半点 STOP 能停。
+- [x] 问「C 盘还能清掉什么」：能做的直接出卡片，不问要不要出。
 - [x] 规则卡片：加了在一键清理里归「Agent 加的」，能撤销。
 - [ ] 问我卡片；别的页底栏带选中的东西问，浮动面板出答复；ENV 的 ASK。
 - [x] 隐私文件夹的名字不出现在发给模型的内容里（看对话里的步骤）。
@@ -94,10 +99,10 @@
 1. [ ] 生成密钥：`pnpm tauri signer generate -w %USERPROFILE%\.tauri\devjanitor.key`，问密码时直接回车两次（不设密码，发版流程不传密码）。私钥文件给站主存进密码管理器；**丢了以后的更新旧版不认**。
 2. [ ] 站主在 GitHub 网页：仓库 Settings → Secrets and variables → Actions → New repository secret，名字 `TAURI_SIGNING_PRIVATE_KEY`，值是私钥文件的全部内容。
 3. [ ] 公钥（`.key.pub` 文件的全部内容）填进 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，提交推上去，等 CI 绿。
-4. [ ] `node scripts/ci/release-check.mjs v1.0.0` 通过；打带说明的 tag 推上去：`git tag -a v1.0.0 -m "<更新说明>"`、`git push origin v1.0.0`。
-5. [ ] Actions 的 Release 跑完，Release 页上有 `DevJanitor_1.0.0_x64-setup.exe`、`.sig`、`latest.json`。
-6. [ ] 卸掉开发时装的，装 Release 上的 1.0.0；ABOUT 写「已是最新」。
-7. [ ] 之后第一次出 1.0.1 时：开着的 1.0.0 几秒后顶栏出 UPDATE 1.0.1；LATER 后标不见、重开又出现；INSTALL 后 App 关掉、装好、自己重开，ABOUT 写 1.0.1，数据都在。
+4. [ ] `node scripts/ci/release-check.mjs v1.0.4` 通过；打带说明的 tag 推上去：`git tag -a v1.0.4 -m "<更新说明>"`、`git push origin v1.0.4`。
+5. [ ] Actions 的 Release 跑完，Release 页上有 `DevJanitor_1.0.4_x64-setup.exe`、`.sig`、`latest.json`。
+6. [ ] 卸掉开发时装的，装 Release 上的 1.0.4；ABOUT 写「已是最新」。
+7. [ ] 之后第一次出新版时：开着的旧版几秒后顶栏出 UPDATE；LATER 后标不见、重开又出现；INSTALL 后 App 关掉、装好、自己重开，ABOUT 写新版本号，数据都在。
 
 ## 已知的、不算问题的
 

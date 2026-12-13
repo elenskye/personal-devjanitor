@@ -9,6 +9,8 @@
 //!   file patterns (`thumbcache_*.db`) are deleted file by file.
 //! - admin rules: places only an administrator can empty. The elevated helper cleans them and takes
 //!   nothing but the paths written here ([`is_place`]).
+//! - age ([`Age`]): places other programs may be writing to right now (Temp, dumps, what an update left) only
+//!   give up what nothing has touched for a while; checked in the scan and again on disk before deleting.
 //! - agent: rules the Agent added (RULE cards, `agent::store`): a pattern below the user profile, each
 //!   match deleted whole. Made at run time ([`agent_rule`]) and handed to [`super::Scope::agent`].
 
@@ -49,6 +51,26 @@ pub enum How {
     Whole,
 }
 
+/// How long something must have been left alone before a rule takes it (days).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Age {
+    Any,
+    /// Every entry of the place by itself, each deleted whole: a folder is as new as the newest thing in it.
+    /// A place that is a file is its own entry.
+    Each(u32),
+    /// The place as a whole: one newer file anywhere in it and it isn't offered.
+    All(u32),
+}
+
+impl Age {
+    pub fn days(self) -> u32 {
+        match self {
+            Age::Any => 0,
+            Age::Each(d) | Age::All(d) => d,
+        }
+    }
+}
+
 /// The project marker a dependency / build folder must have.
 #[derive(Clone, Copy, Debug)]
 pub enum Marker {
@@ -78,7 +100,12 @@ pub enum Find {
     /// Squirrel apps (`AppData\Local\<app>` holding `Update.exe`): the `app-<version>` folders but the
     /// newest, and the downloaded `packages\*.nupkg`. One item per app, held while anything of it runs.
     Squirrel,
+    /// `Windows\Installer`: packages and patches Windows Installer has no record of (`Env::msi`).
+    InstallerOrphans,
 }
+
+/// Where [`Find::InstallerOrphans`] looks, below the system drive.
+pub const INSTALLER_DIR: &str = r"Windows\Installer";
 
 /// The programs that hold a rule's folders (`clean::inuse`). A process holds them if its exe name is in
 /// `exe`; or its exe is in `host` and its command line contains one of `args`; or its image path
@@ -104,6 +131,7 @@ pub struct Rule {
     /// Checked in the one-click list by default (besides the groups that always are: download caches, idle projects).
     pub default_on: bool,
     pub find: Find,
+    pub age: Age,
     pub holders: Holders,
 }
 
@@ -160,6 +188,7 @@ const fn proj(id: &'static str, name: &'static str, names: &'static [&'static st
         in_protected: false,
         default_on: false,
         find: Find::Proj { names, marker, merge: false },
+        age: Age::Any,
         holders: NONE,
     }
 }
@@ -181,19 +210,28 @@ const fn at(
         in_protected: false,
         default_on: false,
         find: Find::Paths { base, paths, how: How::Contents, show },
+        age: Age::Any,
         holders,
     }
 }
 
-const fn admin(id: &'static str, name: &'static str, paths: &'static [&'static str]) -> Rule {
+const fn admin(
+    id: &'static str,
+    group: Group,
+    name: &'static str,
+    default_on: bool,
+    age: Age,
+    paths: &'static [&'static str],
+) -> Rule {
     Rule {
         id,
-        group: Group::Sys,
+        group,
         name,
         admin: true,
         in_protected: true,
-        default_on: false,
+        default_on,
         find: Find::Paths { base: Base::System, paths, how: How::Contents, show: None },
+        age,
         holders: NONE,
     }
 }
@@ -209,7 +247,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "pycache", group: Group::Proj, name: "__pycache__", admin: false, in_protected: false, default_on: false,
         find: Find::Proj { names: &["__pycache__"], marker: Marker::InProject(&["*.py"]), merge: true },
-        holders: NONE,
+        age: Age::Any, holders: NONE,
     },
     proj("cargo-target", "Rust target", &["target"], Marker::Sibling(&["Cargo.toml"])),
     proj("web-build", "前端构建产物",
@@ -257,6 +295,8 @@ pub const RULES: &[Rule] = &[
         r"AppData\Local\Google\Chrome\User Data\*\Service Worker\CacheStorage",
         r"AppData\Local\Google\Chrome\User Data\ShaderCache",
         r"AppData\Local\Google\Chrome\User Data\GrShaderCache",
+        r"AppData\Local\Google\Chrome\User Data\component_crx_cache",
+        r"AppData\Local\Google\Chrome\User Data\extensions_crx_cache",
     ], Some(r"AppData\Local\Google\Chrome\User Data"), exe(&["chrome.exe"])),
     at("edge", App, "Edge", Profile, &[
         r"AppData\Local\Microsoft\Edge\User Data\*\Cache",
@@ -265,6 +305,8 @@ pub const RULES: &[Rule] = &[
         r"AppData\Local\Microsoft\Edge\User Data\*\Service Worker\CacheStorage",
         r"AppData\Local\Microsoft\Edge\User Data\ShaderCache",
         r"AppData\Local\Microsoft\Edge\User Data\GrShaderCache",
+        r"AppData\Local\Microsoft\Edge\User Data\component_crx_cache",
+        r"AppData\Local\Microsoft\Edge\User Data\extensions_crx_cache",
     ], Some(r"AppData\Local\Microsoft\Edge"), exe(&["msedge.exe"])),
     at("brave", App, "Brave", Profile, &[
         r"AppData\Local\BraveSoftware\Brave-Browser\User Data\*\Cache",
@@ -273,6 +315,8 @@ pub const RULES: &[Rule] = &[
         r"AppData\Local\BraveSoftware\Brave-Browser\User Data\*\Service Worker\CacheStorage",
         r"AppData\Local\BraveSoftware\Brave-Browser\User Data\ShaderCache",
         r"AppData\Local\BraveSoftware\Brave-Browser\User Data\GrShaderCache",
+        r"AppData\Local\BraveSoftware\Brave-Browser\User Data\component_crx_cache",
+        r"AppData\Local\BraveSoftware\Brave-Browser\User Data\extensions_crx_cache",
     ], Some(r"AppData\Local\BraveSoftware\Brave-Browser\User Data"), exe(&["brave.exe"])),
     at("firefox", App, "Firefox", Profile, &[r"AppData\Local\Mozilla\Firefox\Profiles\*\cache2"],
         Some(r"AppData\Local\Mozilla\Firefox\Profiles"), exe(&["firefox.exe"])),
@@ -312,26 +356,40 @@ pub const RULES: &[Rule] = &[
         r"AppData\Local\Packages\MSTeams_*\LocalCache\Microsoft\MSTeams\EBWebView\*\GPUCache",
     ], None, exe(&["ms-teams.exe", "teams.exe"])),
     // Chromium-based app browsers: cache subfolders of their user-data dir (never cookies, local storage)
-    at("steam", App, "Steam 网页缓存", Profile, &[
+    Rule { default_on: true, ..at("steam", App, "Steam 网页缓存", Profile, &[
         r"AppData\Local\Steam\htmlcache\*\Cache",
         r"AppData\Local\Steam\htmlcache\*\Code Cache",
         r"AppData\Local\Steam\htmlcache\*\GPUCache",
         r"AppData\Local\Steam\htmlcache\ShaderCache",
         r"AppData\Local\Steam\htmlcache\GrShaderCache",
         r"AppData\Local\Steam\htmlcache\GraphiteDawnCache",
-    ], Some(r"AppData\Local\Steam\htmlcache"), exe(&["steam.exe", "steamwebhelper.exe"])),
-    at("overwolf", App, "Overwolf", Profile, &[
+    ], Some(r"AppData\Local\Steam\htmlcache"), exe(&["steam.exe", "steamwebhelper.exe"])) },
+    // Rebuilt by Steam per game; on whichever drive a library is (below Program Files it is protected)
+    Rule { default_on: true, ..at("steam-shaders", App, "Steam 着色器缓存", Drive, &[
+        r"SteamLibrary\steamapps\shadercache",
+        r"*\SteamLibrary\steamapps\shadercache",
+        r"Steam\steamapps\shadercache",
+        r"*\Steam\steamapps\shadercache",
+    ], None, exe(&["steam.exe"])) },
+    Rule { default_on: true, ..at("overwolf", App, "Overwolf", Profile, &[
         r"AppData\Local\Overwolf\CefBrowserCache\*\Cache",
         r"AppData\Local\Overwolf\CefBrowserCache\*\Code Cache",
         r"AppData\Local\Overwolf\CefBrowserCache\*\GPUCache",
         r"AppData\Local\Overwolf\CefBrowserCache\GrShaderCache",
         r"AppData\Local\Overwolf\CefBrowserCache\GraphiteDawnCache",
     ], Some(r"AppData\Local\Overwolf\CefBrowserCache"),
-        exe(&["overwolf.exe", "overwolfbrowser.exe", "overwolfhelper.exe", "overwolfhelper64.exe"])),
+        exe(&["overwolf.exe", "overwolfbrowser.exe", "overwolfhelper.exe", "overwolfhelper64.exe"])) },
+    // Full packages its updater fetched and never drops; installed wherever its owner put it
+    Rule { default_on: true, ..at("baidu-update", App, "百度网盘更新包", Drive, &[
+        r"BaiduNetdisk\AutoUpdate\Download",
+        r"*\BaiduNetdisk\AutoUpdate\Download",
+        r"*\*\BaiduNetdisk\AutoUpdate\Download",
+        r"Users\*\AppData\Roaming\baidu\BaiduNetdisk\AutoUpdate\Download",
+    ], None, Holders { exe: &["baidunetdisk.exe"], host: &[], args: &[], path: &[r"\baidunetdisk\autoupdate\"] }) },
     // Old versions Squirrel updaters leave (Discord, WeMod / Wand, GitHub Desktop, Postman …)
     Rule {
         id: "squirrel-old", group: App, name: "旧版本", admin: false, in_protected: false, default_on: true,
-        find: Find::Squirrel, holders: NONE,
+        find: Find::Squirrel, age: Age::Any, holders: NONE,
     },
     // GPU shader caches: rebuilt by the driver (first game start after cleaning recompiles). Files a running
     // game holds just stay (reported as partly failed).
@@ -354,9 +412,9 @@ pub const RULES: &[Rule] = &[
     Rule { default_on: true, ..at("d3dscache", App, "DirectX 着色器缓存", Profile, &[r"AppData\Local\D3DSCache"], None, NONE) },
 
     // ---- sys, no admin
-    at("user-temp", Sys, "用户 Temp", Profile, &[r"AppData\Local\Temp"], None, NONE),
-    at("crash-dumps", Sys, "崩溃转储", Profile, &[r"AppData\Local\CrashDumps"], None, NONE),
-    at("wer", Sys, "错误报告", Profile, &[r"AppData\Local\Microsoft\Windows\WER"], None, NONE),
+    Rule { default_on: true, age: Age::Each(1), ..at("user-temp", Sys, "用户 Temp", Profile, &[r"AppData\Local\Temp"], None, NONE) },
+    Rule { default_on: true, ..at("crash-dumps", Sys, "崩溃转储", Profile, &[r"AppData\Local\CrashDumps"], None, NONE) },
+    Rule { default_on: true, ..at("wer", Sys, "错误报告", Profile, &[r"AppData\Local\Microsoft\Windows\WER"], None, NONE) },
     Rule {
         id: "thumbnails", group: Sys, name: "缩略图缓存", admin: false, in_protected: false, default_on: false,
         find: Find::Paths {
@@ -365,37 +423,97 @@ pub const RULES: &[Rule] = &[
             how: How::Whole,
             show: Some(r"AppData\Local\Microsoft\Windows\Explorer"),
         },
-        holders: NONE,
+        age: Age::Any, holders: NONE,
     },
     // Real mode empties it through the shell (SHEmptyRecycleBinW); `$*` is protected, this rule is why.
     Rule {
         id: "recycle-bin", group: Sys, name: "回收站", admin: false, in_protected: true, default_on: false,
         find: Find::Paths { base: Drive, paths: &["$Recycle.Bin"], how: How::Contents, show: None },
-        holders: NONE,
+        age: Age::Any, holders: NONE,
     },
 
-    // ---- sys, admin: the elevated helper empties these folders
-    admin("windows-temp", "系统 Temp", &[r"Windows\Temp"]),
-    admin("windows-update", "Windows 更新缓存", &[r"Windows\SoftwareDistribution\Download"]),
-    admin("system-wer", "系统错误报告", &[r"ProgramData\Microsoft\Windows\WER"]),
-    admin("delivery-optimization", "传递优化缓存", &[
+    // ---- admin: the elevated helper empties these places
+    admin("windows-temp", Sys, "系统 Temp", true, Age::Each(1), &[r"Windows\Temp", r"Windows\SystemTemp"]),
+    admin("windows-update", Sys, "Windows 更新缓存", true, Age::Any, &[r"Windows\SoftwareDistribution\Download"]),
+    admin("delivery-optimization", Sys, "传递优化缓存", true, Age::Any, &[
         r"Windows\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache",
         r"Windows\SoftwareDistribution\DeliveryOptimization",
     ]),
+    admin("system-wer", Sys, "系统错误报告", true, Age::Any, &[r"ProgramData\Microsoft\Windows\WER"]),
+    admin("system-logs", Sys, "系统日志", true, Age::Each(1), &[
+        r"Windows\Logs\CBS",
+        r"ProgramData\USOShared\Logs\System",
+        r"ProgramData\USOShared\Logs\User",
+    ]),
+    admin("system-dumps", Sys, "系统崩溃转储", true, Age::Each(1), &[
+        r"Windows\LiveKernelReports",
+        r"Windows\Minidump",
+        r"Windows\MEMORY.DMP",
+        r"Windows\System32\config\systemprofile\AppData\Local\CrashDumps",
+        r"Windows\SysWOW64\config\systemprofile\AppData\Local\CrashDumps",
+        r"Windows\ServiceProfiles\*\AppData\Local\CrashDumps",
+    ]),
+    // A package is copied here before Windows Installer records it: a day's grace
+    Rule {
+        id: "installer-orphans", group: Sys, name: "没人用的安装包", admin: true, in_protected: true, default_on: true,
+        find: Find::InstallerOrphans, age: Age::Each(1), holders: NONE,
+    },
+    // What a Windows update works in and may still need to finish or roll back: only when long untouched
+    admin("update-leftovers", Sys, "更新残留", true, Age::All(10), &["$WinREAgent", "$Windows.~BT", "$Windows.~WS"]),
+    // Vendors' leavings: off by default (decided 2026-12-13): SupportAssist can't go back without its snapshots,
+    // a program's REPAIR may ask for its installer
+    admin("dell-snapshots", App, "Dell SupportAssist 快照", false, Age::Any, &[
+        r"ProgramData\Dell\SARemediation\SystemRepair\Snapshots",
+    ]),
+    admin("vendor-installers", App, "厂商安装包", false, Age::Any, &[
+        r"Users\Public\Documents\Downloaded Installations",
+        r"ProgramData\Downloaded Installations",
+        r"ProgramData\*\Downloaded Installations",
+        r"Windows\System32\config\systemprofile\AppData\Local\Downloaded Installations",
+        r"Windows\SysWOW64\config\systemprofile\AppData\Local\Downloaded Installations",
+    ]),
+    admin("overwolf-setup", App, "Overwolf 安装包", false, Age::Each(1), &[r"ProgramData\Overwolf\Setup", r"ProgramData\Overwolf\Temp"]),
 ];
 
 pub fn rule(id: &str) -> Option<&'static Rule> {
     RULES.iter().find(|r| r.id == id)
 }
 
-/// Whether `rel` (below the drive root) is one of the places path rule `r` names.
+/// Whether rule `r` may delete `rel` (below the drive root): one of its places, or an entry right inside one
+/// for rules that go entry by entry ([`Age::Each`]).
 pub fn is_place(r: &Rule, rel: &str) -> bool {
-    let Find::Paths { paths, .. } = r.find else { return false };
     let segs: Vec<&str> = rel.split('\\').collect();
-    paths.iter().any(|p| {
+    if segs.iter().any(|s| s.is_empty() || *s == "." || *s == "..") {
+        return false;
+    }
+    let at = |p: &str, segs: &[&str]| {
         let want: Vec<&str> = p.split('\\').collect();
-        want.len() == segs.len() && want.iter().zip(&segs).all(|(w, s)| name_matches(w, s))
-    })
+        want.len() == segs.len() && want.iter().zip(segs).all(|(w, s)| name_matches(w, s))
+    };
+    let inside = &segs[..segs.len() - 1];
+    match (r.find, r.age) {
+        (Find::InstallerOrphans, _) => at(INSTALLER_DIR, inside) && is_package(segs[segs.len() - 1]),
+        // a place that is a file (`MEMORY.DMP`) is its own entry
+        (Find::Paths { paths, .. }, Age::Each(_)) => {
+            paths.iter().any(|p| at(p, inside) || (p.ends_with(".DMP") && at(p, &segs)))
+        }
+        (Find::Paths { paths, .. }, _) => paths.iter().any(|p| at(p, &segs)),
+        _ => false,
+    }
+}
+
+/// What cleaning one of `r`'s targets deletes.
+pub fn how(r: &Rule) -> How {
+    match (r.find, r.age) {
+        (_, Age::Each(_)) => How::Whole,
+        (Find::Paths { how, .. }, _) => how,
+        _ => How::Whole,
+    }
+}
+
+/// A Windows Installer package or patch by name.
+pub fn is_package(name: &str) -> bool {
+    name_matches("*.msi", name) || name_matches("*.msp", name)
 }
 
 /// `CleanRule.id` prefix of the Agent's rules: `agent:<id>`.
@@ -432,6 +550,7 @@ pub fn agent_rule(id: &str, name: &str, pattern: &str) -> &'static Rule {
         in_protected: false,
         default_on: false,
         find: Find::Paths { base: Base::Profile, paths, how: How::Whole, show: None },
+        age: Age::Any,
         holders: NONE,
     }));
     made.insert(key, rule);
@@ -492,7 +611,11 @@ mod tests {
         assert_eq!(ids.len(), n, "duplicate rule ids");
         for r in RULES {
             assert!(r.id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_'));
-            assert!(!r.admin || r.group == Group::Sys, "{}: only system rules need admin", r.id);
+            assert!(
+                !r.admin || matches!(r.find, Find::Paths { base: Base::System, .. } | Find::InstallerOrphans),
+                "{}",
+                r.id
+            );
         }
         for id in ["node_modules", "npm", "chrome", "user-temp", "windows-update", "recycle-bin"] {
             assert!(rule(id).is_some(), "{id}");
@@ -522,6 +645,34 @@ mod tests {
         for bad in ["agent:", "r1", "agent:a b", "agent:a:b"] {
             assert!(!is_agent_id(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn places_of_admin_rules() {
+        let is = |id: &str, rel: &str| is_place(rule(id).unwrap(), rel);
+        assert!(is("windows-update", r"windows\softwaredistribution\DOWNLOAD"));
+        assert!(!is("windows-update", r"Windows\SoftwareDistribution\Download\x"), "the place, not what is in it");
+        assert!(is("update-leftovers", "$WinREAgent") && !is("update-leftovers", r"$WinREAgent\Backup"));
+        // entry by entry: right inside the place, not the place, not deeper
+        assert!(is("windows-temp", r"Windows\Temp\x.log"));
+        for bad in [r"Windows\Temp", r"Windows\Temp\a\b", r"Windows\Temp\..", r"Windows\Temp\", r"Windows\System32", ""]
+        {
+            assert!(!is("windows-temp", bad), "{bad}");
+        }
+        assert!(is("system-dumps", r"Windows\MEMORY.DMP") && is("system-dumps", r"Windows\Minidump\1.dmp"));
+        assert!(!is("system-dumps", r"Windows\Minidump"));
+        assert!(is("system-dumps", r"Windows\ServiceProfiles\LocalService\AppData\Local\CrashDumps\a.dmp"));
+        assert!(
+            is("installer-orphans", r"Windows\Installer\1a2b.msi")
+                && is("installer-orphans", r"Windows\Installer\x.MSP")
+        );
+        for bad in
+            [r"Windows\Installer", r"Windows\Installer\{GUID}", r"Windows\Installer\{GUID}\a.msi", r"Windows\x.msi"]
+        {
+            assert!(!is("installer-orphans", bad), "{bad}");
+        }
+        assert!(is("vendor-installers", r"ProgramData\Alienware\Downloaded Installations"));
+        assert!(!is("npm", r"Users\me\Documents") && !is("node_modules", "x"));
     }
 
     #[test]

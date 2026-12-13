@@ -67,7 +67,7 @@ pub fn schemas() -> Vec<Value> {
             "limit": n("最多列多少个，默认 30"),
         }), &[]),
         tool(ENV, "看装了的开发环境和工具：版本、位置、大小、谁装的、默认用哪个、是否已停止支持，以及各自的缓存和数据；还有认不出来的大文件夹。只读。", json!({}), &[]),
-        tool(CLEAN, "看一键清理现在会清哪些（每项多大、在哪、默认勾不勾、正被谁用着），以及只列出来等用户挑的：大文件、安装包和压缩包、App 残留（没有已装程序认领的文件夹，sizeOnly 的在 Program Files 里）、系统占用。只读。", json!({
+        tool(CLEAN, "看一键清理现在会清哪些（每项多大、在哪、默认勾不勾、正被谁用着），以及只列出来等用户挑的：大文件、安装包和压缩包、App 残留（没有已装程序认领的文件夹，sizeOnly 的在 Program Files 里）、系统占用（其中 WinSxS 在清理页有 SLIM 按钮：叫用户点它，不用出命令卡片）。只读。", json!({
             "drive": s("哪块盘，默认 C:"),
         }), &[]),
         tool(COMMAND, "跑一条只读命令看情况（不改任何东西），马上拿到输出。只认只读清单里的：dir、where、winget list/show、scoop list/info/cache show、choco list、docker system df / images / ps -a / volume ls / info / version、wsl --list --verbose / --status、npm ls -g / config get cache / cache ls、pnpm store path、pip cache dir / list、conda env list / info、rustup toolchain list / show、dotnet --list-sdks / --list-runtimes / nuget locals all --list、go env、git -C <文件夹> status / count-objects -vH、各语言的 --version、Get-ChildItem（-Recurse 要带 -Depth）、Get-Item、Get-PSDrive、Get-Volume。一条普通命令：不接管道、重定向、变量。会改东西的用 propose_command。", json!({
@@ -568,7 +568,7 @@ fn clean_look(c: &Ctx, a: &Value) -> Result<(String, Value), String> {
         let big = list(clean::lists::big(v.tree, v.labels, &scope, v.drive_id, 15));
         let packs = list(clean::lists::packs(v.tree, v.labels, &scope, v.drive_id, 15));
         let installed = clean::leftovers::Installed::now(c.mode());
-        let system: Vec<Value> = clean::lists::system(v.tree, v.labels, &scope, &installed, v.drive_id)
+        let system: Vec<Value> = clean::lists::system(v.tree, v.labels, &scope, v.drive_id)
             .iter()
             .map(|s| json!({ "name": s.name, "path": s.path, "size": size(s.bytes), "bytes": s.bytes }))
             .collect();

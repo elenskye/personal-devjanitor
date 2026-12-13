@@ -1,9 +1,9 @@
 // The lists you pick from (R1-Clean-Lists), the shown drives merged, largest first: DUPES (left, with BIG / INSTALLERS / SYSTEM previews on the right), and the
-// full BIG / INSTALLERS / LEFTOVERS (a check per row) and SYSTEM (sizes and how each is handled, no buttons) views. What is checked
+// full BIG / INSTALLERS / LEFTOVERS (a check per row) and SYSTEM (sizes and how each is handled; only WinSxS has a button, SLIM) views. What is checked
 // goes to the Recycle Bin in one Windows operation: RECYCLE in the strip, CONFIRM in place.
 import { useMemo } from 'react';
 import type { DupeGroup, Leftover, ListResult, ListRow, SystemItem } from '../../api/types';
-import { formatDate, formatSize } from '../../lib/size';
+import { formatDate, formatSize, formatTook } from '../../lib/size';
 import { ConfirmButton } from '../../shell/ConfirmButton';
 import { Slot } from '../../shell/Slots';
 import { Blocks, Check, folderOf, tilde } from './parts';
@@ -42,14 +42,11 @@ export const SYS_NOTE: Record<SystemItem['kind'], string> = {
   pagefile: '虚拟内存：在系统设置里调小或换到别的盘',
   hiberfil: '休眠文件：关休眠可去掉',
   swapfile: '跟着虚拟内存走',
-  winsxs: '组件存储：用 DISM 清掉旧版本',
+  winsxs: '组件库：SLIM 清掉被新版本换下来的旧文件',
   restore: '还原点：在「系统保护」里删旧的',
   windowsOld: '旧的 Windows：在「存储」里删',
   wsl: 'WSL 的盘：里面清完再压缩',
   docker: 'Docker 的盘：清掉不用的镜像再压缩',
-  installerOrphans: 'Windows Installer 不再认的安装包：问 Agent 怎么安全地清',
-  dellSnapshots: 'Dell SupportAssist 的系统快照：在 SupportAssist 里删旧的',
-  downloadedInstallations: '厂商工具解出来的安装文件：对应软件装好后可以删',
 };
 const isFileName = (n: string) => /\.[a-z0-9]{2,5}$/i.test(n);
 
@@ -289,6 +286,27 @@ export function LeftoversView({ store, driveIds }: { store: CleanStore; driveIds
 
 // ---------------------------------------------------------------- SYSTEM (full)
 
+/** WinSxS' row: SLIM (asks once in place), its progress with STOP, what the last one freed. */
+function SlimCell({ store, driveId }: { store: CleanStore; driveId: string }) {
+  const { run, last, error } = useClean(store, (s) => s.slim);
+  if (run) {
+    return (
+      <span className="dj-cl-note dj-cl-slim" role="status" aria-label="正在瘦身">
+        <span className="pk-state">RUN</span><Blocks frac={(run.percent ?? 0) / 100} n={14} />
+        <span className="dj-code">{run.percent === null ? '…' : `${Math.floor(run.percent)} %`}</span>
+        <button type="button" className={`pk-btn pk-btn--ghost pk-btn--sm${run.stopping ? ' is-off' : ''}`} aria-disabled={run.stopping} onClick={() => { if (!run.stopping) store.slimStop(); }}>
+          <i className="pk-i pk-i--stop pk-i--12" />{run.stopping ? 'STOPPING…' : 'STOP'}</button>
+      </span>);
+  }
+  const said = error ? `没瘦成：${error}` : !last ? SYS_NOTE.winsxs
+    : `${last.stopped ? '停了，' : ''}${last.freedBytes > 0 ? `腾出 ${formatSize(last.freedBytes)}` : '没有能清的旧版本了'} · ${formatTook(last.tookMs)}`;
+  return (
+    <span className="dj-cl-note dj-cl-slim">
+      <span className={error ? 'is-bad' : undefined}>{said}</span>
+      <ConfirmButton label="SLIM" busyLabel="SLIM…" tone="primary" sm icon="play" title="Windows 自己的 DISM 来清，要管理员权限，几分钟到十几分钟；已装的更新照样能卸" onConfirm={() => store.slim(driveId)} />
+    </span>);
+}
+
 export function SystemView({ store, driveIds }: { store: CleanStore; driveIds: string[] }) {
   const st = useMerged(store, 'sys', driveIds, joinSys);
   const items = st.data;
@@ -298,7 +316,7 @@ export function SystemView({ store, driveIds }: { store: CleanStore; driveIds: s
       <section className="pk-mod" aria-label="系统占用">
         <p className="pk-mod-head"><span className="pk-mod-label">SYSTEM</span><span className="dj-name">系统占用</span>
           <span className="dj-cl-head-n">{items && <b>{formatSize(total)}</b>}</span></p>
-        <p className="dj-cl-hint t-small"><i className="pk-i pk-i--term pk-i--12" />只列大小：这些要用系统或厂商自己的办法处理，可以问 Agent 怎么清</p>
+        <p className="dj-cl-hint t-small"><i className="pk-i pk-i--term pk-i--12" />只列大小：这些要用系统自己的办法处理，可以问 Agent 怎么清；WinSxS 能在这里瘦身</p>
         {st.error && <p className="dj-cl-msg">读不出来：{st.error}</p>}
         <div className="pk-tree">
           {items?.map((s) => (
@@ -308,7 +326,7 @@ export function SystemView({ store, driveIds }: { store: CleanStore; driveIds: s
                 {isFileName(s.name) || /^[A-Za-z.]+$/.test(s.name) ? <span className="dj-code">{s.name}</span> : <span className="dj-name">{s.name}</span>}
                 <span className="dj-code dj-cl-where" title={s.path}>{tilde(s.path)}</span>
               </span>
-              <span className="dj-cl-note">{s.bytes ? SYS_NOTE[s.kind] : '没有'}</span>
+              {s.kind === 'winsxs' && s.bytes > 0 ? <SlimCell store={store} driveId={s.driveId} /> : <span className="dj-cl-note">{s.bytes ? SYS_NOTE[s.kind] : '没有'}</span>}
               <span className="dj-code dj-cl-sz">{s.bytes ? formatSize(s.bytes) : '—'}</span>
             </div>))}
           {items?.length === 0 && <p className="dj-cl-msg">没有</p>}

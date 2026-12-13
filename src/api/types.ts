@@ -216,7 +216,7 @@ export interface CleanRule {
   id: string;           // 'node_modules' | 'npm' | 'chrome' | 'user-temp' | 'windows-update' …
   group: CleanGroup;
   name: string;         // 'npm' · 'Chrome' · '用户 Temp' · 'Windows 更新缓存'
-  /** Needs admin: cleaned by the elevated helper (one UAC prompt per app run); never checked by default. */
+  /** Needs admin: cleaned by the elevated helper (one UAC prompt per app run). */
   admin: boolean;
 }
 
@@ -237,7 +237,7 @@ export interface CleanItem {
   bytes: number;
   /** proj items: days since anything in the project outside deps / build output changed; else null. */
   idleDays: number | null;
-  /** Checked by default: download caches, and project items idle ≥ settings.idleDays. */
+  /** Checked by default: download caches, project items idle ≥ settings.idleDays, and the rules that say so (docs/requirements.md「清理」). */
   defaultOn: boolean;
   /** Who holds it now (`node.exe`, `chrome.exe`); null = free. Checked again right before deleting. */
   inUse: string | null;
@@ -262,16 +262,18 @@ export interface CleanProgress { done: number; total: number; freedBytes: number
 export interface ListRow extends Row { path: string; driveId: string; /** BIG: unchanged ≥ settings.bigOldDays. */ old: boolean }
 export interface ListResult { total: number; totalBytes: number; rows: ListRow[] }
 
-/** Size-only system items (no button: handled by system commands, later through the Agent). */
+/** Size-only system items, handled by system commands through the Agent; WinSxS has SLIM. */
 export interface SystemItem {
-  kind: 'pagefile' | 'hiberfil' | 'swapfile' | 'winsxs' | 'restore' | 'windowsOld' | 'wsl' | 'docker'
-    | 'installerOrphans' | 'dellSnapshots' | 'downloadedInstallations';
+  kind: 'pagefile' | 'hiberfil' | 'swapfile' | 'winsxs' | 'restore' | 'windowsOld' | 'wsl' | 'docker';
   name: string;         // 'pagefile.sys' · '还原点' · 'WSL 虚拟磁盘'
   path: string;
   bytes: number;
   driveId: string;
   nodeId: number | null;
 }
+
+/** SLIM: DISM took the replaced versions out of WinSxS. `freedBytes`: what the drive has more free than before. */
+export interface SlimReport { /** STOP was pressed; what was done stays done. */ stopped: boolean; freedBytes: number; tookMs: number }
 
 /** LEFTOVERS: an app folder nothing installed refers to (≥ 20 MB, unchanged ≥ 30 days). */
 export interface Leftover {
@@ -302,6 +304,7 @@ export interface RecycleManyResult {
 
 // scan_list() -> StoredScan[]                                   // drives with a stored scan
 // scan_start(driveId) -> { started: boolean }                   // false while another scan runs
+// scan_quiet() -> boolean                                       // an NTFS scan now asks nothing (the elevated helper is up)
 // scan_cancel() -> void                                         // the running scan ends with scan://error code 'cancelled'
 // scan_summary(driveId) -> ScanSummary | null
 // scan_children(driveId, nodeId, sort, desc, offset, limit) -> Page<Row>
@@ -316,17 +319,19 @@ export interface RecycleManyResult {
 // clean_rules() -> CleanRule[]
 // clean_items(driveId) -> CleanItem[]                           // from the latest scan; settings.skipRules / privacy / protected left out
 // clean_check(driveId, ids) -> { id: string; inUse: string | null }[]    // RECHECK
-// clean_run(driveId, ids) -> CleanReport                        // deletes for good (not the Recycle Bin); in use / protected / private re-checked per item
+// clean_run(driveId, ids, scannedAt) -> CleanReport             // scannedAt: the finishedAt of the scan the ids come from (another one → error stale); deletes for good (not the Recycle Bin); in use / protected / private re-checked per item
 // list_big(driveId, limit) -> ListResult                        // settings.bigMinBytes / bigOldDays
 // list_packs(driveId, limit) -> ListResult                      // installers and archives under Downloads and Desktop
 // list_system(driveId) -> SystemItem[]
 // list_leftovers(driveId) -> Leftover[]                         // largest first; Program Files ones are protected
+// winsxs_slim() -> SlimReport                                   // errors uacDenied / busy / failed (why, in words); scan the drive again afterwards
+// winsxs_slim_stop() -> void
 // dupes_start(driveIds) -> { started: boolean }                 // your user folder (minus AppData, deps, caches) + every other given drive, files ≥ 1 MiB
 // dupes_cancel() -> void
 // dupes_result() -> DupeResult | null                           // the last finished search (this session)
 // items_recycle(items: { driveId, nodeId }[]) -> RecycleManyResult   // one Windows operation for all of them
 // pick_folder() -> string | null                                // Windows folder picker (privacy folders)
-// events: clean://progress CleanProgress · dupes://progress DupeProgress · dupes://done DupeResult · dupes://error ScanFailure
+// events: clean://progress CleanProgress · slim://progress { percent } · dupes://progress DupeProgress · dupes://done DupeResult · dupes://error ScanFailure
 
 // ---------------------------------------------------------------- Phase 6: env
 
@@ -620,6 +625,7 @@ export interface ScanApi {
   list(): Promise<StoredScan[]>;
   start(driveId: string): Promise<{ started: boolean }>;
   cancel(): Promise<void>;
+  quiet(): Promise<boolean>;
   summary(driveId: string): Promise<ScanSummary | null>;
   children(driveId: string, nodeId: number, sort: SortKey, desc: boolean, offset: number, limit: number): Promise<Page<Row>>;
   node(driveId: string, nodeId: number): Promise<NodeInfo>;
@@ -634,8 +640,11 @@ export interface CleanApi {
   rules(): Promise<CleanRule[]>;
   items(driveId: string): Promise<CleanItem[]>;
   check(driveId: string, ids: string[]): Promise<{ id: string; inUse: string | null }[]>;
-  run(driveId: string, ids: string[]): Promise<CleanReport>;
+  run(driveId: string, ids: string[], scannedAt: number): Promise<CleanReport>;
   onProgress(cb: (p: CleanProgress) => void): Promise<() => void>;
+  slim(): Promise<SlimReport>;
+  slimStop(): Promise<void>;
+  onSlim(cb: (p: { percent: number }) => void): Promise<() => void>;
 }
 
 export interface ListApi {

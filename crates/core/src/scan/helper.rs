@@ -24,7 +24,7 @@
 //! entries  0x21  count u32 · entry × count             helper → UI, up to BATCH per frame
 //! done     0x22  records · in_use · bad · used u64      helper → UI, ends a scan (used: u64::MAX = unknown)
 //! error    0x23  code str16 · message str32            helper → UI, ends a request (connection stays usable)
-//! cleaned  0x24  gone u8 · errors u64 · locked u64 · has u8 [str32 first error] · n u32 · str16 × n (what is
+//! cleaned  0x24  gone u8 · errors u64 · locked u64 · kept u64 · has u8 [str32 first error] · n u32 · str16 × n (what is
 //!                still on disk, lower-case)            helper → UI, ends a clean
 //! output   0x25  bytes                                 helper → UI, during a run; empty = still running
 //! exit     0x26  kind u8 (0 code, 1 no code, 2 stopped, 3 idle, 4 timeout) · code i32   ends a run
@@ -55,7 +55,7 @@ pub const HELPER_ARG: &str = "--scan-helper";
 /// Every pipe the UI creates is `<prefix><ui pid>-<16 hex digits>`.
 pub const PIPE_PREFIX: &str = r"\\.\pipe\devjanitor-scan-";
 /// Bump on any change to the frames above: an old helper and a new UI then refuse each other.
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 5;
 const MAGIC: [u8; 4] = *b"DJSH";
 /// Largest accepted frame payload.
 pub const MAX_FRAME: usize = 64 << 20;
@@ -349,6 +349,7 @@ impl Response {
                 enc.u8(u8::from(c.gone));
                 enc.u64(c.errors);
                 enc.u64(c.locked);
+                enc.u64(c.kept);
                 enc.u8(u8::from(c.first_error.is_some()));
                 if let Some(e) = &c.first_error {
                     enc.str32(e);
@@ -415,6 +416,7 @@ impl Response {
                 gone: dec.u8()? != 0,
                 errors: dec.u64()?,
                 locked: dec.u64()?,
+                kept: dec.u64()?,
                 first_error: if dec.u8()? != 0 { Some(dec.str32()?) } else { None },
                 left: Some(get_list(&mut dec)?.into_iter().collect()),
             }),

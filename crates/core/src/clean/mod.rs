@@ -7,6 +7,7 @@
 //! mark    the labels' privacy / auto / ask marks (Row.clean, the map's CLEAN colours)
 //! inuse   who holds an item now (process snapshot)
 //! run     clean_run: re-check, delete for good, prune the tree
+//! slim    SLIM: DISM on the component store (WinSxS)
 //! lists   BIG / INSTALLERS / SYSTEM
 //! leftovers  LEFTOVERS: app folders nothing installed refers to
 //! dupes   duplicate files (size → head + tail → whole file)
@@ -18,6 +19,7 @@ pub mod leftovers;
 pub mod lists;
 pub mod rules;
 pub mod run;
+pub mod slim;
 
 use crate::mode::Mode;
 use crate::scan::labels::{Cat, CleanMark, Labels};
@@ -25,9 +27,10 @@ use crate::scan::query::filetime_ms;
 use crate::scan::tree::{NodeId, Tree};
 use crate::settings::Settings;
 use inuse::Snapshot;
-use rules::{name_matches, Base, Find, Group, How, Marker, Rule, NO_DESCEND, PROJECT_MARKERS, RULES};
+use rules::{name_matches, Age, Base, Find, Group, How, Marker, Rule, NO_DESCEND, PROJECT_MARKERS, RULES};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 pub const DAY_MS: i64 = 86_400_000;
 
@@ -40,19 +43,34 @@ pub struct Env {
     pub system: Option<char>,
     /// Unix ms the ages (idle days, `old`) count from. Sandbox: the spec's fixed "today".
     pub now_ms: i64,
+    /// Lower-case file names of the packages Windows Installer has on record; none: unknown (then no
+    /// `Windows\Installer` file counts as orphaned).
+    pub msi: Option<Arc<HashSet<String>>>,
+}
+
+/// The packages Windows Installer has on record now (the registry; the sandbox's table).
+pub fn msi_known(mode: Mode) -> Option<Arc<HashSet<String>>> {
+    let names = match mode {
+        Mode::Sandbox => Some(crate::sandbox::spec::MSI_KNOWN.iter().map(|s| (*s).to_owned()).collect()),
+        Mode::Real => crate::env::sys::Sys::msi_packages(),
+    };
+    names.filter(|n: &Vec<String>| !n.is_empty()).map(|n| Arc::new(n.into_iter().collect()))
 }
 
 impl Env {
     pub fn for_mode(mode: Mode) -> Env {
         match mode {
             Mode::Sandbox => {
-                Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: crate::sandbox::today_ms() }
+                let profile = Some(('C', r"Users\me".into()));
+                Env { profile, system: Some('C'), now_ms: crate::sandbox::today_ms(), msi: msi_known(mode) }
             }
-            Mode::Real => Env::from_vars(|k| std::env::var(k).ok(), crate::scan::engine::now_ms()),
+            Mode::Real => {
+                Env { msi: msi_known(mode), ..Env::from_vars(|k| std::env::var(k).ok(), crate::scan::engine::now_ms()) }
+            }
         }
     }
 
-    /// From `USERPROFILE` and `SystemDrive` (or `SystemRoot`).
+    /// From `USERPROFILE` and `SystemDrive` (or `SystemRoot`); nothing known of Windows Installer.
     pub fn from_vars(var: impl Fn(&str) -> Option<String>, now_ms: i64) -> Env {
         let profile = var("USERPROFILE")
             .and_then(|p| crate::settings::normalize_folder(&p))
@@ -63,7 +81,7 @@ impl Env {
             .and_then(|s| s.chars().next())
             .filter(char::is_ascii_alphabetic)
             .map(|c| c.to_ascii_uppercase());
-        Env { profile, system, now_ms }
+        Env { profile, system, now_ms, msi: None }
     }
 }
 
@@ -158,7 +176,19 @@ pub(crate) fn expand(tree: &Tree, labels: &Labels, start: NodeId, pattern: &str,
     out.extend(cur);
 }
 
-/// Whether `ancestor` is a proper ancestor of `id`.
+/// Nothing at or below `id` (folders' own times count) changed for `days` before `now_ms`.
+fn untouched(tree: &Tree, id: NodeId, now_ms: i64, days: u32) -> bool {
+    let mut stack = vec![id];
+    while let Some(x) = stack.pop() {
+        if now_ms - filetime_ms(tree.node(x).modified) < i64::from(days) * DAY_MS {
+            return false;
+        }
+        stack.extend_from_slice(tree.children(x));
+    }
+    true
+}
+
+/// Whether one of `set` is a proper ancestor of `id`.
 fn is_below(tree: &Tree, id: NodeId, set: &HashSet<NodeId>) -> bool {
     let mut cur = id;
     while cur != 0 {
@@ -179,7 +209,12 @@ pub fn find(tree: &Tree, labels: &Labels, scope: &Scope) -> Vec<Found> {
         return out;
     }
     for rule in scope.rules() {
-        let Find::Paths { base, paths, how, show } = rule.find else { continue };
+        let (base, paths, show): (Base, &[&str], _) = match rule.find {
+            Find::Paths { base, paths, show, .. } => (base, paths, show),
+            Find::InstallerOrphans if scope.env.msi.is_some() => (Base::System, &[rules::INSTALLER_DIR], None),
+            _ => continue,
+        };
+        let how = rules::how(rule);
         let start = match base {
             Base::Profile => scope.profile().and_then(|p| find_below(tree, 0, p)),
             Base::System => scope.is_system().then_some(0),
@@ -192,6 +227,28 @@ pub fn find(tree: &Tree, labels: &Labels, scope: &Scope) -> Vec<Found> {
         }
         targets.sort_unstable();
         targets.dedup();
+        match rule.age {
+            Age::Any => {}
+            Age::All(days) => targets.retain(|&t| untouched(tree, t, scope.env.now_ms, days)),
+            Age::Each(days) => {
+                // the places' entries (a place that is a file is its own), never through a privacy folder
+                let places = std::mem::take(&mut targets);
+                for p in places.into_iter().filter(|&p| !labels.private(p)) {
+                    if tree.node(p).is_dir {
+                        targets.extend_from_slice(tree.children(p));
+                    } else {
+                        targets.push(p);
+                    }
+                }
+                targets.retain(|&t| untouched(tree, t, scope.env.now_ms, days));
+            }
+        }
+        if let (Find::InstallerOrphans, Some(msi)) = (rule.find, &scope.env.msi) {
+            targets.retain(|&t| {
+                let name = tree.name(t);
+                !tree.node(t).is_dir && rules::is_package(name) && !msi.contains(&name.to_lowercase())
+            });
+        }
         targets.retain(|&t| {
             let n = tree.node(t);
             tree.is_live(t)
@@ -207,10 +264,13 @@ pub fn find(tree: &Tree, labels: &Labels, scope: &Scope) -> Vec<Found> {
             continue;
         }
         let largest = *targets.iter().max_by_key(|&&t| (tree.node(t).alloc, std::cmp::Reverse(t))).expect("non-empty");
-        let node = show
-            .and_then(|s| find_below(tree, start, s))
-            .filter(|&n| !labels.private(n))
-            .unwrap_or(if tree.node(largest).is_dir { largest } else { tree.node(largest).parent });
+        let node =
+            show.and_then(|s| find_below(tree, start, s)).filter(|&n| !labels.private(n)).unwrap_or(match rule.age {
+                // entry by entry: the place they are in
+                Age::Each(_) => tree.node(largest).parent,
+                _ if tree.node(largest).is_dir => largest,
+                _ => tree.node(largest).parent,
+            });
         out.push(Found { rule, targets, how, node, project: None, bytes, idle_days: None });
     }
     find_projects(tree, labels, scope, &mut out);
@@ -389,17 +449,17 @@ fn newest_file(tree: &Tree, labels: &Labels, p: NodeId, skip: &HashSet<NodeId>) 
 }
 
 /// Sets the labels' privacy and clean marks for `scope`'s settings. Auto: inside an item of a rule in
-/// one-click cleaning; ask: admin items, system items, big files, installers / archives. Returns what
+/// one-click cleaning; ask: admin items off by default, system items, big files, installers / archives. Returns what
 /// the rules found (all rules).
 pub fn mark(tree: &Tree, labels: &mut Labels, scope: &Scope) -> Vec<Found> {
     labels.clear_marks();
     labels.mark_private(tree, &scope.privacy_rels());
     let found = find(tree, labels, scope);
     for f in &found {
-        let mark = if f.rule.admin {
-            CleanMark::Ask
-        } else if scope.skipped(f.rule) {
+        let mark = if scope.skipped(f.rule) {
             continue;
+        } else if f.rule.admin && !f.rule.default_on {
+            CleanMark::Ask
         } else {
             CleanMark::Auto
         };
@@ -469,13 +529,12 @@ pub fn items(tree: &Tree, scope: &Scope, drive_id: &str, found: &[Found], snap: 
                 Some(p) if matches!(f.rule.find, Find::Squirrel) => format!("{} {}", tree.name(p), f.rule.name),
                 _ => f.rule.name.to_owned(),
             };
-            let default_on = !f.rule.admin
-                && match f.rule.group {
-                    Group::Dl => true,
-                    Group::Proj => f.idle_days.is_some_and(|d| d >= scope.settings.idle_days),
-                    Group::Agent => scope.agent.iter().any(|a| std::ptr::eq(a.rule, f.rule) && a.default_on),
-                    _ => f.rule.default_on,
-                };
+            let default_on = match f.rule.group {
+                Group::Dl => true,
+                Group::Proj => f.idle_days.is_some_and(|d| d >= scope.settings.idle_days),
+                Group::Agent => scope.agent.iter().any(|a| std::ptr::eq(a.rule, f.rule) && a.default_on),
+                _ => f.rule.default_on,
+            };
             CleanItem {
                 id: f.id(),
                 rule: f.rule.id.to_owned(),

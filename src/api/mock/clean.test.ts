@@ -12,7 +12,7 @@ describe('mock clean: one-click items', () => {
   it('lists the design groups on C: with defaults, in use and admin', async () => {
     const b = fresh();
     const items = await b.clean.items('C:');
-    expect(items.map((i) => i.group)).toEqual([...Array(6).fill('proj'), ...Array(8).fill('dl'), ...Array(3).fill('app'), ...Array(4).fill('sys')]);
+    expect(items.map((i) => i.group)).toEqual([...Array(6).fill('proj'), ...Array(8).fill('dl'), ...Array(4).fill('app'), ...Array(6).fill('sys')]);
     const by = (n: string, item: string | null = null) => items.find((i) => i.name === n && i.item === item)!;
     expect(formatSize(by('notes-sync', 'target').bytes)).toBe('19.8 GB');
     expect(by('notes-sync', 'target').defaultOn).toBe(true);
@@ -20,7 +20,10 @@ describe('mock clean: one-click items', () => {
     expect(by('weather-cli', 'node_modules').inUse).toBe('node.exe');
     expect(by('Chrome').inUse).toBe('chrome.exe');
     expect(by('pnpm').defaultOn).toBe(true);
-    expect(by('Windows 更新缓存')).toMatchObject({ admin: true, defaultOn: false });
+    expect(by('Windows 更新缓存')).toMatchObject({ admin: true, defaultOn: true });
+    expect(by('Dell SupportAssist 快照')).toMatchObject({ group: 'app', admin: true, defaultOn: false });
+    expect(by('用户 Temp').defaultOn).toBe(true);
+    expect(formatSize(by('没人用的安装包').bytes)).toBe('1.6 GB'); // two packages of Windows\Installer, not the folder
     expect(await b.clean.items('D:').catch((e) => e.code)).toBe('notScanned');
   });
   it('follows the settings: idle days and skipped rules', async () => {
@@ -110,6 +113,22 @@ describe('mock clean: lists', () => {
     expect(s.map((x) => x.kind)).toEqual(['docker', 'pagefile', 'hiberfil', 'winsxs', 'restore', 'wsl', 'swapfile', 'windowsOld']);
     expect(s.find((x) => x.kind === 'windowsOld')).toMatchObject({ bytes: 0, nodeId: null });
     expect(formatSize(s.find((x) => x.kind === 'hiberfil')!.bytes)).toBe('12.7 GB');
+  });
+  it('SLIM frees a third of WinSxS; stopped, less; no second one meanwhile', async () => {
+    const b = fresh();
+    const size = async () => (await b.clean.system('C:')).find((x) => x.kind === 'winsxs')!.bytes;
+    const before = await size(), seen: number[] = [];
+    await b.clean.onSlim((p) => seen.push(p.percent));
+    const going = b.clean.slim();
+    expect(await b.clean.slim().catch((e) => e.code)).toBe('busy');
+    const r = await going;
+    expect(r.stopped).toBe(false);
+    expect(seen[seen.length - 1]).toBe(100);
+    expect(await size()).toBe(before - r.freedBytes);
+    expect(r.freedBytes / before).toBeGreaterThan(0.25);
+    const stop = b.clean.slim();
+    await b.clean.slimStop();
+    expect((await stop).stopped).toBe(true);
   });
   it('leftovers: the uninstalled Slack folder, nothing on other drives', async () => {
     const b = fresh();

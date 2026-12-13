@@ -27,9 +27,6 @@ pub struct Installed {
     pub paths: Vec<String>,
     /// Normalized names ([`norm`]) of programs, publishers and packages.
     pub names: Vec<String>,
-    /// Lower-case file names of the packages Windows Installer still knows; none: unknown (then no
-    /// `Windows\Installer` file counts as orphaned).
-    pub msi: Option<HashSet<String>>,
 }
 
 /// Names that never tell anything apart (a folder called `Cache` is not claimed by "… Cache Cleaner").
@@ -178,7 +175,7 @@ pub fn value_dir(v: &str) -> Option<String> {
 
 impl Installed {
     /// From raw registry values and process images.
-    pub fn from_raw(paths: &[String], names: &[String], msi: Option<Vec<String>>) -> Installed {
+    pub fn from_raw(paths: &[String], names: &[String]) -> Installed {
         let mut p: Vec<String> = paths
             .iter()
             .filter_map(|x| value_dir(&expand_vars(x)))
@@ -199,7 +196,7 @@ impl Installed {
         n.retain(|x| x.chars().count() >= 3);
         n.sort_unstable();
         n.dedup();
-        Installed { paths: p, names: n, msi: msi.map(|m| m.into_iter().collect()) }
+        Installed { paths: p, names: n }
     }
 
     /// The machine (registry, running processes, PATH) or the sandbox's table.
@@ -211,7 +208,7 @@ impl Installed {
                 let snap = super::inuse::Snapshot::take(Mode::Real);
                 paths.extend(snap.procs.into_iter().map(|p| p.image));
                 paths.extend(crate::env::sys::Sys::real().path().iter().cloned());
-                Installed::from_raw(&paths, &names, crate::env::sys::Sys::msi_packages())
+                Installed::from_raw(&paths, &names)
             }
         }
     }
@@ -263,7 +260,7 @@ impl Installed {
             r"C:\Program Files (x86)\其他",
             r"C:\Program Files\Go",
         ];
-        Installed::from_raw(&paths.map(String::from), &names.map(String::from), Some(Vec::new()))
+        Installed::from_raw(&paths.map(String::from), &names.map(String::from))
     }
 
     /// Whether something installed claims the folder `full` (lower-case full path) named `name`.
@@ -457,27 +454,6 @@ pub fn leftovers(tree: &Tree, labels: &Labels, scope: &Scope, installed: &Instal
     out
 }
 
-/// `Windows\Installer`'s packages and patches Windows Installer no longer knows: (folder, bytes). None
-/// when the registry could not be read or nothing is orphaned.
-pub fn installer_orphans(tree: &Tree, scope: &Scope, installed: &Installed) -> Option<(NodeId, u64)> {
-    let msi = installed.msi.as_ref().filter(|m| !m.is_empty())?;
-    if !scope.is_system() {
-        return None;
-    }
-    let dir = find_below(tree, 0, r"Windows\Installer")?;
-    let bytes: u64 = tree
-        .children(dir)
-        .iter()
-        .filter(|&&c| tree.is_live(c) && !tree.node(c).is_dir)
-        .filter(|&&c| {
-            let n = tree.name(c).to_lowercase();
-            (n.ends_with(".msi") || n.ends_with(".msp")) && !msi.contains(&n)
-        })
-        .map(|&c| tree.node(c).alloc)
-        .sum();
-    (bytes > 0).then_some((dir, bytes))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -510,7 +486,6 @@ mod tests {
                 "OBS Studio".into(),
                 "Microsoft.WindowsTerminal_1.21.0_x64__8wekyb3d8bbwe".into(),
             ],
-            None,
         );
         assert!(i.claims(r"c:\users\me\appdata\local\wand", "Wand"));
         assert!(i.claims(r"c:\users\me\appdata\roaming\jetbrains", "JetBrains"));

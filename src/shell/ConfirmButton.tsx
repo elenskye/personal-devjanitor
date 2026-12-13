@@ -10,13 +10,16 @@ export interface ConfirmButtonProps {
   /** Peck look while idle: primary (CLEAN) or danger (RECYCLE). */
   tone: 'primary' | 'danger';
   sm?: boolean;
+  /** Peck icon while idle. */
+  icon?: string;
+  title?: string;
   disabled?: boolean;
   /** Busy from outside (a run that started elsewhere). */
   busy?: boolean;
   onConfirm: () => Promise<void>;
 }
 
-export function ConfirmButton({ label, busyLabel, tone, sm, disabled, busy: busyOut, onConfirm }: ConfirmButtonProps) {
+export function ConfirmButton({ label, busyLabel, tone, sm, icon = 'trash', title, disabled, busy: busyOut, onConfirm }: ConfirmButtonProps) {
   const [step, setStep] = useState<'idle' | 'confirm' | 'busy'>('idle');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const live = useRef(true);
@@ -38,8 +41,8 @@ export function ConfirmButton({ label, busyLabel, tone, sm, disabled, busy: busy
   const confirm = step === 'confirm' && !busy;
   return (
     <button type="button" className={`pk-btn${sm ? ' pk-btn--sm' : ''} ${confirm ? 'pk-btn--fill' : `pk-btn--${tone}`}${off ? ' is-off' : ''}`}
-      aria-disabled={off} aria-busy={busy} onClick={click}>
-      <i className={`pk-i pk-i--${confirm ? 'check' : 'trash'}`} />{busy ? busyLabel : confirm ? 'CONFIRM' : label}
+      title={title} aria-disabled={off} aria-busy={busy} onClick={click}>
+      <i className={`pk-i pk-i--${confirm ? 'check' : icon}`} />{busy ? busyLabel : confirm ? 'CONFIRM' : label}
     </button>
   );
 }

@@ -39,6 +39,7 @@ const scan: ScanApi = {
   list: () => be().then((b) => b.list()),
   start: (id) => be().then((b) => b.start(id)),
   cancel: () => be().then((b) => b.cancel()),
+  quiet: async () => true,
   summary: (id) => be().then((b) => b.summary(id)),
   children: (id, n, sort, desc, offset, limit) => be().then((b) => b.children(id, n, sort, desc, offset, limit)),
   node: (id, n) => be().then((b) => b.node(id, n)),
@@ -59,6 +60,9 @@ const clean: CleanApi = {
   check: (id, ids) => be().then((b) => b.clean.check(id, ids)),
   run: (id, ids) => be().then((b) => b.clean.run(id, ids)),
   onProgress: (cb) => be().then((b) => b.clean.onProgress(cb)),
+  slim: () => be().then((b) => b.clean.slim()),
+  slimStop: () => be().then((b) => b.clean.slimStop()),
+  onSlim: (cb) => be().then((b) => b.clean.onSlim(cb)),
 };
 const list: ListApi = {
   big: (id, limit) => be().then((b) => b.clean.big(id, limit)),

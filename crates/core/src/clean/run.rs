@@ -13,11 +13,12 @@
 //! - Sandbox / rooted drives: every path must resolve inside the drive's folder (`Place::path_of`). Real
 //!   drives: the path must resolve to itself (no link anywhere above it), so nothing outside the item's
 //!   own path is touched.
+//! - Age rules (Temp, dumps, what an update left): what was touched since the scan stays ([`touched_since`]).
 //! - Admin items (a real drive): the elevated helper deletes them ([`admin_here`], its own copy of the rule
 //!   table says where); it answers with what is left, since this process may not look in there itself.
 //! - Real Recycle Bin: emptied through the shell (`SHEmptyRecycleBinW`), drive by drive.
 
-use super::rules::{self, How, Rule};
+use super::rules::{self, Age, Find, How, Rule};
 use super::{holder, inuse::Snapshot, project_path, Found, Scope};
 use crate::actions::Place;
 use crate::error::{Error, Result};
@@ -26,7 +27,7 @@ use crate::scan::labels::Labels;
 use crate::scan::tree::{NodeId, Tree};
 use serde::Serialize;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +79,8 @@ pub struct Job {
     pub project: Option<String>,
     /// Full path of the item (progress).
     pub path: String,
+    /// What the rule's age counts from (Unix ms).
+    pub now_ms: i64,
 }
 
 /// What [`execute`] did to one job.
@@ -89,6 +92,8 @@ pub struct Outcome {
     pub errors: u64,
     /// Of `errors`: files another program has open (sharing violation): what is left is in use, not broken.
     pub locked: u64,
+    /// Targets left alone: touched since the scan, or a package Windows Installer has on record after all.
+    pub kept: u64,
     pub first_error: Option<String>,
     /// Admin items, cleaned by the helper: what is still on disk (paths below the drive root, lower-case).
     pub left: Option<HashSet<String>>,
@@ -150,6 +155,7 @@ pub fn plan(
             targets,
             project: project_path(tree, scope.letter, f),
             path: crate::scan::engine::full_path(scope.letter, &tree.path(f.node)),
+            now_ms: scope.env.now_ms,
         });
     }
     (jobs, skipped)
@@ -196,8 +202,34 @@ pub fn execute(job: &Job, place: &Place, snap: &Snapshot) -> Outcome {
             fail(&mut out, e.to_string());
             continue;
         }
+        if job.rule.age != Age::Any {
+            let cutoff = job.now_ms - i64::from(job.rule.age.days()) * super::DAY_MS;
+            // a fake drive's files were all created just now
+            if touched_since(&path, cutoff, place.root().is_none()) {
+                out.kept += 1;
+                continue;
+            }
+            // a program still at work out of its old folder would lose the files it doesn't hold open
+            if matches!(job.rule.age, Age::Each(_)) && md.is_dir() && !is_link(&md) && held(&path) {
+                out.locked += 1;
+                fail(&mut out, format!("{}: in use", path.display()));
+                continue;
+            }
+        }
         match job.how {
             How::Whole => {
+                // an admin delete compares each item's real path: its folder's own, then its name
+                let path = if job.rule.admin {
+                    match real_parent(place, &path) {
+                        Ok(real) => real,
+                        Err(e) => {
+                            fail(&mut out, e.to_string());
+                            continue;
+                        }
+                    }
+                } else {
+                    path
+                };
                 if let Err(e) = delete(&path) {
                     out.locked += u64::from(is_locked(&e));
                     fail(&mut out, format!("{}: {e}", path.display()));
@@ -254,30 +286,41 @@ pub fn execute(job: &Job, place: &Place, snap: &Snapshot) -> Outcome {
 /// Cleans the places of admin rule `rule_id` in this process (the elevated helper, or an app already
 /// running as administrator). Nothing but that rule's own places on the Windows drive.
 pub fn admin_here(letter: char, rule_id: &str, targets: &[String]) -> Result<Outcome> {
-    let system = super::Env::for_mode(crate::mode::Mode::Real).system;
-    if system != Some(letter) {
+    let env = super::Env::for_mode(crate::mode::Mode::Real);
+    if env.system != Some(letter) {
         return Err(Error::Refused(format!("{letter}: is not the Windows drive")));
     }
-    admin_at(&Place::real(letter), rule_id, targets)
+    let _rights = BackupRights::on();
+    admin_at(&Place::real(letter), &env, rule_id, targets)
 }
 
-pub(super) fn admin_at(place: &Place, rule_id: &str, targets: &[String]) -> Result<Outcome> {
+/// `env`: this moment and Windows Installer's records as this process reads them (not what the UI says).
+pub(super) fn admin_at(place: &Place, env: &super::Env, rule_id: &str, targets: &[String]) -> Result<Outcome> {
     let rule = rules::rule(rule_id)
         .filter(|r| r.admin)
         .ok_or_else(|| Error::Refused(format!("not an admin rule: {rule_id}")))?;
     if let Some(t) = targets.iter().find(|t| !rules::is_place(rule, t)) {
         return Err(Error::Refused(format!("{t}: not a place of {rule_id}")));
     }
+    let orphan = |t: &String| {
+        let name = t.rsplit('\\').next().unwrap_or("").to_lowercase();
+        env.msi.as_ref().is_some_and(|known| !known.contains(&name))
+    };
+    let mine: Vec<&String> =
+        targets.iter().filter(|t| !matches!(rule.find, Find::InstallerOrphans) || orphan(t)).collect();
     let job = Job {
         id: rule_id.to_owned(),
         rule,
         bytes: 0,
-        how: How::Contents,
-        targets: targets.iter().map(|t| (0, t.clone())).collect(),
+        how: rules::how(rule),
+        targets: mine.iter().map(|t| (0, (*t).clone())).collect(),
         project: None,
         path: String::new(),
+        now_ms: env.now_ms,
     };
     let mut out = execute(&job, place, &Snapshot::default());
+    out.kept += (targets.len() - mine.len()) as u64;
+    out.gone &= out.kept == 0;
     let mut left = HashSet::new();
     for t in targets {
         if let Ok(p) = place.path_of(t) {
@@ -287,6 +330,113 @@ pub(super) fn admin_at(place: &Place, rule_id: &str, targets: &[String]) -> Resu
     out.left = Some(left);
     Ok(out)
 }
+
+/// Something at or below `path` was changed (or, `created`, put there) after `cutoff_ms`. Links are not followed;
+/// what can't be read says nothing (deleting it reports why).
+fn touched_since(path: &Path, cutoff_ms: i64, created: bool) -> bool {
+    let ms = |t: std::io::Result<std::time::SystemTime>| {
+        t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64)
+    };
+    let Ok(md) = std::fs::symlink_metadata(path) else { return false };
+    if ms(md.modified()) > cutoff_ms || (created && ms(md.created()) > cutoff_ms) {
+        return true;
+    }
+    md.is_dir()
+        && !is_link(&md)
+        && std::fs::read_dir(path).is_ok_and(|rd| rd.flatten().any(|e| touched_since(&e.path(), cutoff_ms, created)))
+}
+
+/// Something in the folder `path` is open in a program, runs as one, or is its current folder: each item is opened
+/// for a moment for itself alone, nothing is changed. Links are not followed; what can't be opened for another
+/// reason says nothing (deleting it reports why).
+#[cfg(windows)]
+pub(super) fn held(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::{
+        DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_DATA,
+    };
+    let Ok(md) = std::fs::symlink_metadata(path) else { return false };
+    if is_link(&md) {
+        return false;
+    }
+    if md.is_dir() && std::fs::read_dir(path).is_ok_and(|rd| rd.flatten().any(|e| held(&e.path()))) {
+        return true;
+    }
+    let open = |access: u32| {
+        std::fs::OpenOptions::new()
+            .access_mode(access)
+            .share_mode(0)
+            .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
+            .open(path)
+    };
+    // a loaded DLL only refuses writing
+    let r = match md.is_dir() {
+        true => open(DELETE.0),
+        false => match open((DELETE | FILE_WRITE_DATA).0) {
+            Err(e) if !is_locked(&e) => open(DELETE.0),
+            r => r,
+        },
+    };
+    matches!(r, Err(e) if is_locked(&e))
+}
+
+#[cfg(not(windows))]
+pub(super) fn held(_: &Path) -> bool {
+    false
+}
+
+/// While it lives, this (elevated) process may list and delete what only SYSTEM or TrustedInstaller may touch: the
+/// backup and restore rights an administrator has but must turn on. Without them such items just stay, with
+/// their error.
+struct BackupRights;
+
+impl BackupRights {
+    fn on() -> BackupRights {
+        set_backup_rights(true);
+        BackupRights
+    }
+}
+
+impl Drop for BackupRights {
+    fn drop(&mut self) {
+        set_backup_rights(false);
+    }
+}
+
+#[cfg(windows)]
+fn set_backup_rights(on: bool) {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Security::{
+        AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_BACKUP_NAME, SE_PRIVILEGE_ENABLED,
+        SE_RESTORE_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_PRIVILEGES_ATTRIBUTES, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut token = HANDLE::default();
+    // SAFETY: the pseudo handle needs no closing; `token` is a live out-pointer.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &raw mut token) }.is_err()
+    {
+        return;
+    }
+    // SAFETY: a fresh token handle we own from here on (closed on drop).
+    let token = unsafe { OwnedHandle::from_raw_handle(token.0) };
+    let state = if on { SE_PRIVILEGE_ENABLED } else { TOKEN_PRIVILEGES_ATTRIBUTES(0) };
+    for name in [SE_BACKUP_NAME, SE_RESTORE_NAME] {
+        let mut p = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            Privileges: [LUID_AND_ATTRIBUTES { Attributes: state, ..Default::default() }],
+        };
+        // SAFETY: static names, live locals; no previous state asked for.
+        unsafe {
+            if LookupPrivilegeValueW(None, name, &raw mut p.Privileges[0].Luid).is_ok() {
+                let _ = AdjustTokenPrivileges(HANDLE(token.as_raw_handle()), false, Some(&raw const p), 0, None, None);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn set_backup_rights(_: bool) {}
 
 /// `path` (as `rel`) and what is below it, links not followed. A folder that can't be listed is marked
 /// `rel\*`: what is in it may all still be there.
@@ -314,12 +464,19 @@ fn no_link_above(place: &Place, path: &Path) -> Result<()> {
     if place.root().is_some() {
         return Ok(());
     }
-    let Some(parent) = path.parent() else { return Err(Error::Refused("the drive root".into())) };
+    real_parent(place, path).map(drop)
+}
+
+/// `path` with its folder's real path. Real drives: that must be the folder itself.
+pub(super) fn real_parent(place: &Place, path: &Path) -> Result<PathBuf> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(Error::Refused("the drive root".into()));
+    };
     let real = parent.canonicalize().map_err(|e| Error::io(parent, e))?;
-    if !same_path(&real, parent) {
+    if place.root().is_none() && !same_path(&real, parent) {
         return Err(Error::Refused(format!("{} leads elsewhere ({})", parent.display(), real.display())));
     }
-    Ok(())
+    Ok(real.join(name))
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
@@ -486,11 +643,11 @@ pub fn prune(tree: &mut Tree, place: &Place, job: &Job, outcome: &Outcome) -> Pr
             drop(tree, *t, &mut out);
             continue;
         }
-        if job.how == How::Whole {
+        if job.how == How::Whole && (outcome.errors == 0 || !tree.node(*t).is_dir) {
             out.stayed += tree.node(*t).alloc;
             continue;
         }
-        // contents: walk what is still there
+        // contents, or a folder that went only in part: walk what is still there
         let mut stack: Vec<(NodeId, String)> = vec![(*t, rel.clone())];
         while let Some((d, drel)) = stack.pop() {
             if outcome.left.as_ref().is_some_and(|l| l.contains(&format!("{}\\*", drel.to_lowercase()))) {
@@ -505,7 +662,9 @@ pub fn prune(tree: &mut Tree, place: &Place, job: &Job, outcome: &Outcome) -> Pr
                 }
             }
         }
-        out.stayed += if job.rule.id == "recycle-bin" {
+        out.stayed += if job.how == How::Whole {
+            tree.node(*t).alloc
+        } else if job.rule.id == "recycle-bin" {
             // Emptying the Recycle Bin keeps each user's folder and its desktop.ini: not a failure.
             bin_leftovers(tree, *t)
         } else {
@@ -542,6 +701,9 @@ pub fn report(job: &Job, outcome: &Outcome, pruned: &Pruned) -> (Option<DoneItem
     let done = (pruned.freed > 0 || (pruned.stayed == 0 && outcome.errors == 0))
         .then(|| DoneItem { id: job.id.clone(), bytes: pruned.freed });
     let failed = (pruned.stayed > 0 || outcome.errors > 0).then(|| {
+        if outcome.errors == 0 && outcome.kept > 0 {
+            return skip(&job.id, SkipReason::InUse, Some(format!("{} 项刚动过，留着", outcome.kept)), pruned.stayed);
+        }
         if outcome.errors > 0 && outcome.locked == outcome.errors {
             // Only files other programs hold open stayed (a running game's shader cache, an open temp file).
             return skip(&job.id, SkipReason::InUse, Some(format!("{} 个文件被占用", outcome.locked)), pruned.stayed);

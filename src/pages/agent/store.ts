@@ -2,7 +2,7 @@
 // them), what the page selected (the prompt's context chip), the floating panel, the asks in flight. Turn and card
 // snapshots from agent://turn / agent://card are merged by id; the replies of ask / card actions fill gaps only.
 import { useEffect, useSyncExternalStore } from 'react';
-import type { AgentCard, AgentContext, AgentKeys, AgentState, AgentTurn, Api, CardAction, CmdError, Provider } from '../../api/types';
+import type { AgentCard, AgentContext, AgentKeys, AgentState, AgentTurn, Api, CardAction, CmdError, CommandCard, Provider } from '../../api/types';
 import { providerOf } from '../../lib/models';
 
 export type PanelMode = 'none' | 'open' | 'tab';
@@ -36,6 +36,9 @@ export class AgentStore {
   private subs = new Set<() => void>();
   private started = false;
 
+  /** A command card has just ended (done, failed or stopped): what is on the drives may have changed. */
+  onCommandEnd: ((c: CommandCard) => void) | null = null;
+
   constructor(readonly api: Api) {}
 
   get = () => this.state;
@@ -66,10 +69,12 @@ export class AgentStore {
     });
   }
   putCard(c: AgentCard) {
+    const was = this.state.cards.find((x) => x.id === c.id)?.state;
     this.set((s) => {
       const i = s.cards.findIndex((x) => x.id === c.id);
       return { cards: i < 0 ? [...s.cards, c] : s.cards.map((x, k) => (k === i ? c : x)) };
     });
+    if (c.kind === 'command' && was === 'running' && c.state !== 'running') this.onCommandEnd?.(c);
   }
   private putTurnIfMissing(t: AgentTurn) { this.set((s) => (s.turns.some((x) => x.id === t.id) ? {} : { turns: [...s.turns, t] })); }
 

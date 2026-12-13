@@ -168,17 +168,18 @@ fn rules_find_the_design_items() {
         ("chrome", format!(r"{p}\AppData\Local\Google\Chrome\User Data"), 3.8, None, false, Some("chrome.exe")),
         ("jetbrains", format!(r"{p}\AppData\Local\JetBrains"), 2.9, None, false, None),
         ("edge", format!(r"{p}\AppData\Local\Microsoft\Edge"), 2.4, None, false, None),
-        ("user-temp", format!(r"{p}\AppData\Local\Temp"), 4.9, None, false, None),
+        ("user-temp", format!(r"{p}\AppData\Local\Temp"), 4.9, None, true, None),
         ("recycle-bin", r"C:\$Recycle.Bin".into(), 3.1, None, false, None),
-        ("windows-update", r"C:\Windows\SoftwareDistribution\Download".into(), 2.7, None, false, None),
-        ("windows-temp", r"C:\Windows\Temp".into(), 0.8, None, false, None),
+        ("windows-update", r"C:\Windows\SoftwareDistribution\Download".into(), 2.7, None, true, None),
+        ("installer-orphans", r"C:\Windows\Installer".into(), 1.6, None, true, None),
+        ("windows-temp", r"C:\Windows\Temp".into(), 0.8, None, true, None),
     ];
     assert_eq!(items.len(), want.len(), "{:#?}", items.iter().map(|i| (&i.rule, &i.path)).collect::<Vec<_>>());
     for (rule, path, gib, idle, on, in_use) in want {
         let i = find_item(&items, rule, path);
         assert!((i.bytes as f64 / GIB - gib).abs() < 0.01, "{path}: {} GiB", i.bytes as f64 / GIB);
         assert_eq!((i.idle_days, i.default_on, i.in_use.as_deref()), (*idle, *on, *in_use), "{path}");
-        assert_eq!(i.admin, rule.starts_with("windows-"), "{path}");
+        assert_eq!(i.admin, path.starts_with(r"C:\Windows\"), "{path}");
         // the bytes are the manifest's, target by target
         let f = found.iter().find(|f| f.id() == i.id).unwrap();
         let (mut logical, mut slack) = (0, 0);
@@ -284,7 +285,7 @@ fn protected_places_are_left_out() {
     ]);
     let p = Protect::base();
     let mut l = Labels::compute(&t, &p);
-    let env = Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: 0 };
+    let env = Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: 9 * DAY_MS, msi: None };
     let s = Settings::default();
     let found = mark(&t, &mut l, &Scope { letter: 'C', env: &env, settings: &s, agent: &[] });
     let mut got: Vec<String> = found.iter().map(|f| t.path(f.node)).collect();
@@ -486,6 +487,12 @@ fn fixture(root: &Path, outside: &Path) {
     std::fs::write(outside.join("single.txt"), "keep me too").unwrap();
 }
 
+/// `days` from now: files written just now are that old.
+fn env_in(days: i64) -> Env {
+    let now_ms = crate::scan::engine::now_ms() + days * DAY_MS;
+    Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms, msi: None }
+}
+
 fn walk_tree(root: &Path) -> Tree {
     let mut entries = Vec::new();
     crate::scan::walk::read(root, 2, &mut |e| entries.push(e), &mut |_| {}).unwrap();
@@ -502,8 +509,7 @@ fn clean_fixture(t: &TempDir, links: &dyn Fn(&Path, &Path)) {
     let mut tree = walk_tree(&root);
     let protect = Protect::base();
     let mut labels = Labels::compute(&tree, &protect);
-    let env =
-        Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: crate::scan::engine::now_ms() };
+    let env = env_in(2);
     let s = Settings::default();
     let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
     let found = mark(&tree, &mut labels, &scope);
@@ -562,15 +568,14 @@ fn shader_and_app_browser_caches() {
     let mut tree = walk_tree(&root);
     let protect = Protect::base();
     let mut labels = Labels::compute(&tree, &protect);
-    let env =
-        Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: crate::scan::engine::now_ms() };
+    let env = env_in(0);
     let s = Settings::default();
     let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
     let found = mark(&tree, &mut labels, &scope);
     let list = items(&tree, &scope, "C:", &found, &Snapshot::default());
     let on: BTreeSet<(&str, bool)> = list.iter().map(|i| (i.rule.as_str(), i.default_on)).collect();
     let want: BTreeSet<(&str, bool)> =
-        [("gpu-nvidia", true), ("d3dscache", true), ("steam", false), ("overwolf", false)].into_iter().collect();
+        [("gpu-nvidia", true), ("d3dscache", true), ("steam", true), ("overwolf", true)].into_iter().collect();
     assert_eq!(on, want);
     let nv = list.iter().find(|i| i.rule == "gpu-nvidia").unwrap();
     assert_eq!(nv.path, r"C:\Users\me\AppData\Local\NVIDIA");
@@ -626,8 +631,7 @@ fn squirrel_old_versions_and_updater_downloads() {
     let mut tree = walk_tree(&root);
     let protect = Protect::base();
     let mut labels = Labels::compute(&tree, &protect);
-    let env =
-        Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: crate::scan::engine::now_ms() };
+    let env = env_in(0);
     let s = Settings::default();
     let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
     let found = mark(&tree, &mut labels, &scope);
@@ -689,25 +693,33 @@ fn held_files_stay_and_read_as_in_use() {
     w("Users/me/AppData/Local/Temp/sub/held.tmp");
     w("Users/me/AppData/Local/Temp/sub/free.tmp");
     w("Users/me/AppData/Local/Temp/z/other.tmp");
-    let held = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(0)
-        .open(root.join("Users/me/AppData/Local/Temp/sub/held.tmp"))
-        .unwrap();
+    w("Projects/app/package.json");
+    w("Projects/app/node_modules/held.node");
+    w("Projects/app/node_modules/free/index.js");
+    let hold = |rel: &str| std::fs::OpenOptions::new().read(true).share_mode(0).open(root.join(rel)).unwrap();
+    let held = [hold("Users/me/AppData/Local/Temp/sub/held.tmp"), hold("Projects/app/node_modules/held.node")];
     let place = Place::rooted('C', root.clone(), t.path().join("bin"));
     let mut tree = walk_tree(&root);
     let protect = Protect::base();
     let mut labels = Labels::compute(&tree, &protect);
-    let env =
-        Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: crate::scan::engine::now_ms() };
+    let env = env_in(2);
     let s = Settings::default();
     let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
     let found = mark(&tree, &mut labels, &scope);
-    let ids: Vec<String> = found.iter().filter(|f| f.rule.id == "user-temp").map(Found::id).collect();
-    let out = run::clean(&mut tree, &labels, &protect, &scope, &place, &Snapshot::default(), &ids, &mut |_| {});
+    let mut clean = |rule: &str| {
+        let ids: Vec<String> = found.iter().filter(|f| f.rule.id == rule).map(Found::id).collect();
+        run::clean(&mut tree, &labels, &protect, &scope, &place, &Snapshot::default(), &ids, &mut |_| {})
+    };
+    // a project's folder: the rest goes, and only what stayed counts as that
+    let out = clean("node_modules");
+    assert!(root.join("Projects/app/node_modules/held.node").exists());
+    assert!(!root.join("Projects/app/node_modules/free").exists(), "the held file's sibling goes too");
+    assert!(out.freed_bytes >= 5000 && (5000..10_000).contains(&out.skipped[0].bytes), "{out:?}");
+
+    let out = clean("user-temp");
     let after = on_disk(&root);
     assert!(after.contains(r"Users\me\AppData\Local\Temp\sub\held.tmp"));
-    assert!(!after.contains(r"Users\me\AppData\Local\Temp\sub\free.tmp"), "the held file's sibling goes too");
+    assert!(after.contains(r"Users\me\AppData\Local\Temp\sub\free.tmp"), "its program may need this one too");
     assert!(!after.contains(r"Users\me\AppData\Local\Temp\z"));
     assert_eq!(out.done.len(), 1, "what went is counted: {:?}", out.done);
     assert_eq!(out.skipped.len(), 1);
@@ -764,7 +776,7 @@ fn a_target_that_is_a_link_is_refused() {
     let tree = walk_tree(&root);
     let protect = Protect::base();
     let labels = Labels::compute(&tree, &protect);
-    let env = Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: 0 };
+    let env = Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: 0, msi: None };
     let s = Settings::default();
     let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
     // whatever the walk made of the link, a hand-made job on it must not reach outside
@@ -823,53 +835,193 @@ fn admin_clean_only_takes_the_rules_own_places() {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, vec![7u8; n]).unwrap();
     };
+    const DL: &str = r"Windows\SoftwareDistribution\Download";
     w("Windows/Temp/a.tmp", 5000);
-    w("Windows/Temp/Sub/b.tmp", 6000);
+    w("Windows/SoftwareDistribution/Download/a.cab", 5000);
+    w("Windows/SoftwareDistribution/Download/Sub/b.cab", 6000);
     w("Windows/System32/keep.dll", 100);
     let place = Place::rooted('C', root.clone(), t.path().join("bin"));
-    let temp = r"Windows\Temp".to_owned();
-    for (rule, target) in [
-        ("windows-temp", r"Windows\System32"),
-        ("windows-temp", r"Windows"),
-        ("windows-temp", r"Windows\Temp\..\System32"),
-        ("windows-temp", r"Windows\SoftwareDistribution\Download"),
-        ("user-temp", r"Windows\Temp"),
-        ("agent:x", r"Windows\Temp"),
-        ("nope", r"Windows\Temp"),
+    let env = env_in(2);
+    for (rule, good, bad) in [
+        ("windows-update", DL, r"Windows\System32"),
+        ("windows-update", DL, r"Windows"),
+        ("windows-update", DL, r"Windows\SoftwareDistribution\Download\..\System32"),
+        ("windows-update", DL, r"Windows\Temp"),
+        ("windows-temp", r"Windows\Temp\a.tmp", r"Windows\Temp"),
+        ("windows-temp", r"Windows\Temp\a.tmp", r"Windows\System32\keep.dll"),
+        ("user-temp", r"Windows\Temp\a.tmp", r"Windows\Temp\a.tmp"),
+        ("agent:x", DL, DL),
+        ("nope", DL, DL),
     ] {
-        let r = run::admin_at(&place, rule, &[temp.clone(), target.to_owned()]);
-        assert!(matches!(r, Err(crate::Error::Refused(_))), "{rule} {target}");
+        let r = run::admin_at(&place, &env, rule, &[good.to_owned(), bad.to_owned()]);
+        assert!(matches!(r, Err(crate::Error::Refused(_))), "{rule} {bad}");
     }
-    assert!(root.join("Windows/Temp/a.tmp").exists(), "a refused request deletes nothing");
+    assert!(
+        root.join("Windows/Temp/a.tmp").exists() && root.join("Windows/SoftwareDistribution/Download/a.cab").exists()
+    );
 
     let mut tree = walk_tree(&root);
-    let out = run::admin_at(&place, "windows-temp", std::slice::from_ref(&temp)).unwrap();
-    assert_eq!(out.errors, 0);
-    assert_eq!(out.left, Some([temp.to_lowercase()].into()));
-    assert!(root.join("Windows/Temp").is_dir() && !root.join("Windows/Temp/Sub").exists());
+    let out = run::admin_at(&place, &env, "windows-update", &[DL.to_owned()]).unwrap();
+    assert_eq!((out.errors, out.kept, out.gone), (0, 0, false));
+    assert_eq!(out.left, Some([DL.to_lowercase()].into()));
+    let dl = root.join("Windows/SoftwareDistribution/Download");
+    assert!(dl.is_dir() && !dl.join("Sub").exists());
     assert!(root.join("Windows/System32/keep.dll").exists());
 
     // pruned by the answer, not by looking: what it names stays, in any case
-    let node = tree.find(&temp).unwrap();
+    let node = tree.find(DL).unwrap();
     let job = run::Job {
-        id: format!("windows-temp:{node}"),
-        rule: rules::rule("windows-temp").unwrap(),
+        id: format!("windows-update:{node}"),
+        rule: rules::rule("windows-update").unwrap(),
         bytes: tree.node(node).alloc,
         how: How::Contents,
-        targets: vec![(node, temp)],
+        targets: vec![(node, DL.into())],
         project: None,
-        path: r"C:\Windows\Temp".into(),
+        path: format!(r"C:\{DL}"),
+        now_ms: env.now_ms,
     };
+    let low = DL.to_lowercase();
     // a folder that couldn't be listed keeps all it had
-    let left = [r"windows\temp", r"windows\temp\a.tmp", r"windows\temp\sub", r"windows\temp\sub\*"];
-    let blind = run::Outcome { errors: 1, left: Some(left.map(String::from).into()), ..run::Outcome::default() };
+    let left = [low.clone(), format!(r"{low}\a.cab"), format!(r"{low}\sub"), format!(r"{low}\sub\*")];
+    let blind = run::Outcome { errors: 1, left: Some(left.into()), ..run::Outcome::default() };
     assert_eq!(run::prune(&mut tree, &place, &job, &blind).freed, 0);
 
-    let left = [r"windows\temp", r"windows\temp\sub", r"windows\temp\sub\b.tmp"].map(String::from).into();
-    let part = run::Outcome { errors: 1, left: Some(left), ..run::Outcome::default() };
+    let left = [low.clone(), format!(r"{low}\sub"), format!(r"{low}\sub\b.cab")];
+    let part = run::Outcome { errors: 1, left: Some(left.into()), ..run::Outcome::default() };
     let p = run::prune(&mut tree, &place, &job, &part);
     assert!(p.freed >= 5000 && p.stayed >= 6000, "{} {}", p.freed, p.stayed);
-    assert!(tree.find(r"Windows\Temp\Sub\b.tmp").is_some());
+    assert!(tree.find(&format!(r"{DL}\Sub\b.cab")).is_some());
+}
+
+/// Sets the time of the file or (Windows) folder at `p` to `days` ago.
+fn age(p: &Path, days: u64) {
+    let t = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+    let mut o = std::fs::File::options();
+    o.write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        o.custom_flags(0x0200_0000); // FILE_FLAG_BACKUP_SEMANTICS: folders too
+    }
+    #[cfg(not(windows))]
+    if p.is_dir() {
+        o = std::fs::File::options();
+        o.read(true);
+    }
+    o.open(p).unwrap().set_modified(t).unwrap();
+}
+
+/// Temp places give up only what a day has passed by, entry by entry; an update's leavings only when all of
+/// it is long untouched. Checked in the scan, and again on disk: what changed since stays, and says so.
+#[test]
+fn age_rules_leave_what_is_new() {
+    let t = TempDir::new("clean-age");
+    let root = t.path().join("drive");
+    let w = |rel: &str, days: u64| {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, vec![7u8; 5000]).unwrap();
+        age(&p, days);
+        p
+    };
+    w("Users/me/AppData/Local/Temp/old.tmp", 5);
+    w("Users/me/AppData/Local/Temp/new.tmp", 0);
+    w("Users/me/AppData/Local/Temp/old-dir/a", 5);
+    w("Users/me/AppData/Local/Temp/live-dir/old", 5);
+    w("Users/me/AppData/Local/Temp/live-dir/new", 0);
+    age(&root.join("Users/me/AppData/Local/Temp/old-dir"), 5);
+    w("$WinREAgent/a", 20);
+    let re = w("$WinREAgent/Backup/b", 4);
+    for d in ["$WinREAgent/Backup", "$WinREAgent"] {
+        age(&root.join(d), 20);
+    }
+    w("Windows/MEMORY.DMP", 3);
+
+    let look = || {
+        let tree = walk_tree(&root);
+        let protect = Protect::base();
+        let mut labels = Labels::compute(&tree, &protect);
+        let env = env_in(0);
+        let s = Settings::default();
+        let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
+        let found = mark(&tree, &mut labels, &scope);
+        let mut got: Vec<(&str, String)> =
+            found.iter().flat_map(|f| f.targets.iter().map(|&t| (f.rule.id, tree.path(t)))).collect();
+        got.sort();
+        (tree, labels, got)
+    };
+    let temp = |n: &str| ("user-temp", format!(r"Users\me\AppData\Local\Temp\{n}"));
+    let dump = ("system-dumps", r"Windows\MEMORY.DMP".to_owned());
+    assert_eq!(look().2, [dump.clone(), temp("old-dir"), temp("old.tmp")], "4 days: the update may still need it");
+    age(&re, 20);
+    let (mut tree, labels, got) = look();
+    assert_eq!(got, [dump, ("update-leftovers", "$WinREAgent".into()), temp("old-dir"), temp("old.tmp")]);
+
+    // written to between the scan and the click
+    std::fs::write(root.join("Users/me/AppData/Local/Temp/old-dir/b"), b"x").unwrap();
+    let place = Place::rooted('C', root.clone(), t.path().join("bin"));
+    let (protect, env, s) = (Protect::base(), env_in(0), Settings::default());
+    let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
+    let id = find(&tree, &labels, &scope).iter().find(|f| f.rule.id == "user-temp").unwrap().id();
+    let out = run::clean(&mut tree, &labels, &protect, &scope, &place, &Snapshot::default(), &[id], &mut |_| {});
+    assert!(out.freed_bytes >= 5000 && out.done.len() == 1);
+    assert_eq!(
+        (out.skipped[0].reason, out.skipped[0].detail.as_deref()),
+        (SkipReason::InUse, Some("1 项刚动过，留着"))
+    );
+    let left: BTreeSet<String> = on_disk(&root.join("Users/me/AppData/Local/Temp"));
+    assert_eq!(
+        left,
+        ["live-dir", r"live-dir\new", r"live-dir\old", "new.tmp", "old-dir", r"old-dir\a", r"old-dir\b"]
+            .map(String::from)
+            .into()
+    );
+
+    // the helper looks for itself too
+    age(&re, 1);
+    let out = run::admin_at(&place, &env, "update-leftovers", &["$WinREAgent".into()]).unwrap();
+    assert_eq!((out.kept, out.errors, out.gone), (1, 0, false));
+    assert!(re.exists());
+}
+
+/// Packages Windows Installer has no record of; the helper asks its own records again before deleting.
+#[test]
+fn installer_orphans() {
+    let t = TempDir::new("clean-msi");
+    let root = t.path().join("drive");
+    let dir = root.join("Windows/Installer");
+    std::fs::create_dir_all(dir.join("{GUID}")).unwrap();
+    for n in ["1a2b.msi", "DEAD.msi", "dead.msp", "new.msi", "SourceHash{X}", "{GUID}/icon.msi"] {
+        std::fs::write(dir.join(n), vec![1u8; 5000]).unwrap();
+        age(&dir.join(n), if n == "new.msi" { 0 } else { 60 });
+    }
+    let tree = walk_tree(&root);
+    let mut labels = Labels::compute(&tree, &Protect::base());
+    let s = Settings::default();
+    let known = |names: &[&str]| Some(std::sync::Arc::new(names.iter().map(|n| (*n).to_owned()).collect()));
+    let env = Env { msi: known(&["1a2b.msi"]), ..env_in(0) };
+    let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
+    let found = mark(&tree, &mut labels, &scope);
+    assert_eq!(found.len(), 1);
+    let mut paths: Vec<String> = found[0].targets.iter().map(|&t| tree.path(t)).collect();
+    paths.sort();
+    assert_eq!(paths, [r"Windows\Installer\DEAD.msi", r"Windows\Installer\dead.msp"]);
+    assert_eq!(tree.path(found[0].node), r"Windows\Installer");
+    let it = &items(&tree, &scope, "C:", &found, &Snapshot::default())[0];
+    assert!(it.admin && it.default_on && it.bytes >= 10_000 && it.bytes < 5 * 4096);
+    // no records to compare with: nothing is an orphan
+    let blind = env_in(0);
+    assert!(find(&tree, &labels, &Scope { env: &blind, ..scope }).is_empty());
+
+    let place = Place::rooted('C', root.clone(), t.path().join("bin"));
+    let out = run::admin_at(&place, &blind, "installer-orphans", &paths).unwrap();
+    assert_eq!((out.kept, out.gone), (2, false));
+    // registered since the scan
+    let now = Env { msi: known(&["1a2b.msi", "dead.msp"]), ..env_in(0) };
+    let out = run::admin_at(&place, &now, "installer-orphans", &paths).unwrap();
+    assert_eq!((out.kept, out.errors), (1, 0));
+    assert_eq!(out.left, Some([r"windows\installer\dead.msp".to_owned()].into()));
+    assert!(!dir.join("DEAD.msi").exists() && dir.join("1a2b.msi").exists() && dir.join("new.msi").exists());
 }
 
 /// An admin delete unlinks a junction, takes read-only files, and refuses an item whose real path is elsewhere.
@@ -895,12 +1047,47 @@ fn admin_delete_never_leads_outside() {
     let through = link.parent().unwrap().canonicalize().unwrap().join(r"link\keep.txt");
     let e = run::delete_pinned(&through).unwrap_err();
     assert!(e.to_string().contains("elsewhere"), "{e}");
+    // the item's folder swapped for a junction after the first look: the real path is asked again and compared
+    let letter = t.path().to_string_lossy().chars().next().unwrap();
+    let e = run::real_parent(&Place::real(letter), &link.join("keep.txt")).unwrap_err();
+    assert!(matches!(e, crate::Error::Refused(_)), "{e}");
 
     let place = Place::rooted('C', root.clone(), t.path().join("bin"));
-    let out = run::admin_at(&place, "windows-temp", &[r"Windows\Temp".to_owned()]).unwrap();
-    assert_eq!((out.errors, out.first_error), (0, None));
+    let targets = [r"Windows\Temp\link".to_owned(), r"Windows\Temp\Sub".to_owned()];
+    let out = run::admin_at(&place, &env_in(2), "windows-temp", &targets).unwrap();
+    assert_eq!((out.errors, out.kept, out.first_error), (0, 0, None));
     assert!(root.join("Windows/Temp").read_dir().unwrap().next().is_none());
     assert!(outside.join("keep.txt").exists());
+}
+
+/// A folder a program runs in, or runs from, is held though no file of it is open for itself.
+#[cfg(windows)]
+#[test]
+fn held_folders() {
+    let t = TempDir::new("clean-held-dir");
+    let (cwd, exe, free) = (t.path().join("cwd"), t.path().join("exe"), t.path().join("free"));
+    for d in [&cwd, &exe, &free] {
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        std::fs::write(d.join("sub/a"), b"x").unwrap();
+    }
+    let ping = exe.join("sub/ping.exe");
+    std::fs::copy(r"C:\Windows\System32\PING.EXE", &ping).unwrap();
+    let start = |program: &Path, dir: &Path| {
+        std::process::Command::new(program)
+            .args(["-n", "30", "127.0.0.1"])
+            .current_dir(dir)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let mut children =
+        [start(Path::new(r"C:\Windows\System32\PING.EXE"), &cwd.join("sub")), start(&ping, Path::new(r"C:\"))];
+    let got = [&cwd, &exe, &free].map(|d| run::held(d));
+    for c in &mut children {
+        c.kill().unwrap();
+        c.wait().unwrap();
+    }
+    assert_eq!(got, [true, true, false]);
 }
 
 /// Emptying the real Recycle Bin keeps each user's folder and desktop.ini: done, not partly failed.
@@ -923,6 +1110,7 @@ fn recycle_bin_keeps_desktop_ini_without_failing() {
         targets: vec![(rb, "$Recycle.Bin".into())],
         project: None,
         path: r"C:\$Recycle.Bin".into(),
+        now_ms: 0,
     };
     // what SHEmptyRecycleBinW leaves behind
     std::fs::remove_file(sid.join("$RAB12.zip")).unwrap();
@@ -969,10 +1157,8 @@ fn lists_on_the_sandbox() {
     let msi = packs.rows.iter().find(|r| r.path == r"C:\Users\me\Desktop\node-v24.11.0-x64.msi").unwrap();
     assert!(!msi.old);
 
-    let sys: Vec<(lists::SystemKind, String)> = lists::system(&c.tree, &c.labels, &sc, &Installed::sandbox(), "C:")
-        .into_iter()
-        .map(|x| (x.kind, x.path))
-        .collect();
+    let sys: Vec<(lists::SystemKind, String)> =
+        lists::system(&c.tree, &c.labels, &sc, "C:").into_iter().map(|x| (x.kind, x.path)).collect();
     use lists::SystemKind as K;
     assert_eq!(
         sys,
@@ -986,7 +1172,7 @@ fn lists_on_the_sandbox() {
             (K::Swapfile, r"C:\swapfile.sys".into()),
         ]
     );
-    let v = serde_json::to_value(lists::system(&c.tree, &c.labels, &sc, &Installed::sandbox(), "C:")).unwrap();
+    let v = serde_json::to_value(lists::system(&c.tree, &c.labels, &sc, "C:")).unwrap();
     assert_eq!(v[0]["kind"], "docker");
     assert!(v[0]["nodeId"].is_u64() && v[0]["driveId"] == "C:");
 
@@ -1128,13 +1314,13 @@ fn env_from_windows_variables() {
         _ => None,
     };
     let e = Env::from_vars(vars, 5);
-    assert_eq!(e, Env { profile: Some(('D', r"Users\Me".into())), system: Some('C'), now_ms: 5 });
+    assert_eq!(e, Env { profile: Some(('D', r"Users\Me".into())), system: Some('C'), now_ms: 5, msi: None });
     let s = Settings::default();
     let on_d = Scope { letter: 'd', env: &e, settings: &s, agent: &[] };
     assert_eq!((on_d.profile(), on_d.is_system()), (Some(r"Users\Me"), false));
     let on_c = Scope { letter: 'C', env: &e, settings: &s, agent: &[] };
     assert_eq!((on_c.profile(), on_c.is_system()), (None, true));
-    assert_eq!(Env::from_vars(|_| None, 0), Env { profile: None, system: None, now_ms: 0 });
+    assert_eq!(Env::from_vars(|_| None, 0), Env { profile: None, system: None, now_ms: 0, msi: None });
     let sb = Env::for_mode(Mode::Sandbox);
     assert_eq!(sb.profile, Some(('C', r"Users\me".into())));
 }
@@ -1160,9 +1346,9 @@ fn leftovers_on_the_sandbox() {
 }
 
 /// Folders below the app places that nothing installed claims, by path, name, Start menu or rule;
-/// Windows Installer packages it no longer knows; the Dell / vendor installer folders as system items.
+/// the vendors' installers and snapshots are one-click items, off by default, and no BIG rows.
 #[test]
-fn leftovers_and_new_system_items_on_a_real_tree() {
+fn leftovers_and_vendor_items_on_a_real_tree() {
     let t = TempDir::new("leftovers");
     let root = t.path().join("drive");
     let big = 21 << 20;
@@ -1182,9 +1368,6 @@ fn leftovers_and_new_system_items_on_a_real_tree() {
     w("Users/me/AppData/Local/SmallGone/x.bin", 1000); // too small
     w("ProgramData/OldVendor/x.bin", big); // listed
     w("Program Files/OldSuite/x.bin", big); // listed, size only
-    w("Windows/Installer/1a2b.msi", 3000); // known
-    w("Windows/Installer/dead.msi", 5000); // orphaned
-    w("Windows/Installer/dead.msp", 7000); // orphaned
     w("ProgramData/Dell/SARemediation/SystemRepair/Snapshots/1-Backup/x.dll", 4000);
     w("Users/Public/Documents/Downloaded Installations/{X}/Suite.msi", 4000);
     let fresh = root.join("Users/me/AppData/Roaming/FreshGone/data.bin");
@@ -1194,15 +1377,13 @@ fn leftovers_and_new_system_items_on_a_real_tree() {
     let tree = walk_tree(&root);
     let protect = Protect::base();
     let mut labels = Labels::compute(&tree, &protect);
-    let env =
-        Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms: crate::scan::engine::now_ms() };
+    let env = env_in(0);
     let s = Settings::default();
     let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
-    mark(&tree, &mut labels, &scope);
+    let found = mark(&tree, &mut labels, &scope);
     let installed = Installed::from_raw(
         &[r#""C:\Users\me\AppData\Local\Wand\Update.exe" --uninstall"#.into()],
         &["Tencent".into()],
-        Some(vec!["1a2b.msi".into()]),
     );
     let got = leftovers::leftovers(&tree, &labels, &scope, &installed, "C:");
     let paths: Vec<(&str, bool)> = got.iter().map(|x| (x.path.as_str(), x.protected)).collect();
@@ -1216,25 +1397,29 @@ fn leftovers_and_new_system_items_on_a_real_tree() {
     );
     assert!(got.iter().all(|x| x.idle_days >= 59));
 
-    let sys = lists::system(&tree, &labels, &scope, &installed, "C:");
-    use lists::SystemKind as K;
-    let kinds: BTreeSet<(String, String)> = sys.iter().map(|x| (format!("{:?}", x.kind), x.path.clone())).collect();
-    for (k, p) in [
-        (K::InstallerOrphans, r"C:\Windows\Installer"),
-        (K::DellSnapshots, r"C:\ProgramData\Dell\SARemediation\SystemRepair\Snapshots"),
-        (K::DownloadedInstallations, r"C:\Users\Public\Documents\Downloaded Installations"),
+    assert!(lists::system(&tree, &labels, &scope, "C:").is_empty());
+    let vendor: Vec<(String, String, bool, bool)> = items(&tree, &scope, "C:", &found, &Snapshot::default())
+        .into_iter()
+        .map(|i| (i.rule, i.path, i.admin, i.default_on))
+        .collect();
+    for (rule, path) in [
+        ("dell-snapshots", r"C:\ProgramData\Dell\SARemediation\SystemRepair\Snapshots"),
+        ("vendor-installers", r"C:\Users\Public\Documents\Downloaded Installations"),
     ] {
-        assert!(kinds.contains(&(format!("{k:?}"), p.to_owned())), "{k:?} at {p}: {kinds:?}");
+        assert!(vendor.contains(&(rule.into(), path.into(), true, false)), "{rule}: {vendor:?}");
     }
-    let orphans = sys.iter().find(|x| x.kind == K::InstallerOrphans).unwrap();
-    assert!(orphans.bytes >= 12_000 && orphans.bytes < 16_384 + 4096, "the two orphans only: {}", orphans.bytes);
-    // BIG leaves out what is inside a system item (size only there)
-    let small = Settings { big_min_bytes: 1000, ..Settings::default() };
-    let scope2 = Scope { settings: &small, ..scope };
-    let big: Vec<String> = lists::big(&tree, &labels, &scope2, "C:", 1000).rows.into_iter().map(|r| r.path).collect();
-    assert!(big.iter().any(|p| p.ends_with(r"GoneApp\data.bin")), "{big:?}");
-    assert!(!big.iter().any(|p| p.contains("Downloaded Installations") || p.contains("SARemediation")), "{big:?}");
-    // registry unreadable: no orphans claimed
-    let unknown = Installed { msi: None, ..installed.clone() };
-    assert!(lists::system(&tree, &labels, &scope, &unknown, "C:").iter().all(|x| x.kind != K::InstallerOrphans));
+    // BIG leaves out what one-click cleaning shows already, unless its rule is skipped
+    let big = |skip: &[&str]| -> Vec<String> {
+        let s = Settings {
+            big_min_bytes: 1000,
+            skip_rules: skip.iter().map(|s| (*s).into()).collect(),
+            ..Settings::default()
+        };
+        let sc = Scope { settings: &s, ..scope };
+        lists::big(&tree, &labels, &sc, "C:", 1000).rows.into_iter().map(|r| r.path).collect()
+    };
+    let all = big(&[]);
+    assert!(all.iter().any(|p| p.ends_with(r"GoneApp\data.bin")), "{all:?}");
+    assert!(!all.iter().any(|p| p.contains("Downloaded Installations") || p.contains("SARemediation")), "{all:?}");
+    assert!(big(&["dell-snapshots"]).iter().any(|p| p.contains("SARemediation")));
 }

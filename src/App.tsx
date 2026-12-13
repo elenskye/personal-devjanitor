@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api as defaultApi } from './api';
 import type { Api, AppInfo, Settings, ThemePref, UpdateInfo } from './api/types';
+import { drivesIn } from './lib/drives';
 import { useHashPage, type Page } from './lib/nav';
 import { cachePref, cachedPref, useTheme } from './lib/theme';
 import { SlotContext, type SlotTargets } from './shell/Slots';
@@ -44,6 +45,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
   useEffect(() => {
     let live = true;
     disk.start();
+    agent.onCommandEnd = (c) => void disk.refresh(drivesIn(c.command, disk.get().drives), c.state === 'done');
     void agent.start();
     api.settingsGet().then((s) => { if (live) { setSettings(s); setPrefState(s.theme); cachePref(s.theme); } }, (e) => console.warn('settings_get', e));
     api.appInfo().then((i) => { if (live) setInfo(i); }, (e) => console.warn('app_info', e));

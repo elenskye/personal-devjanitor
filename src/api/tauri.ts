@@ -6,7 +6,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   AgentCard, AgentRule, AgentSkill, AgentState, AgentTurn,
   Api, AppInfo, CleanItem, CleanProgress, CleanReport, CleanRule, Drive, DupeProgress, DupeResult, EnvReport, Leftover, ListApi, ListResult, MapData, NodeInfo, Page,
-  RecycleManyResult, RecycleResult, Row, ScanEvent, ScanFailure, ScanProgress, ScanSummary, SearchResult, Settings, StoredScan, SystemItem, TypeRow, UpdateInfo,
+  RecycleManyResult, RecycleResult, Row, ScanEvent, ScanFailure, ScanProgress, ScanSummary, SearchResult, Settings, SlimReport, StoredScan, SystemItem, TypeRow, UpdateInfo,
 } from './types';
 
 // Window calls need capabilities on the Rust side: core:window:allow-minimize, -toggle-maximize, -close, -is-maximized,
@@ -41,6 +41,7 @@ export const tauriApi: Api = {
     list: () => invoke<StoredScan[]>('scan_list'),
     start: (driveId) => invoke<{ started: boolean }>('scan_start', { driveId }),
     cancel: () => invoke<void>('scan_cancel'),
+    quiet: () => invoke<boolean>('scan_quiet'),
     summary: (driveId) => invoke<ScanSummary | null>('scan_summary', { driveId }),
     children: (driveId, nodeId, sort, desc, offset, limit) => invoke<Page<Row>>('scan_children', { driveId, nodeId, sort, desc, offset, limit }),
     node: (driveId, nodeId) => invoke<NodeInfo>('scan_node', { driveId, nodeId }),
@@ -59,8 +60,11 @@ export const tauriApi: Api = {
     rules: () => invoke<CleanRule[]>('clean_rules'),
     items: (driveId) => invoke<CleanItem[]>('clean_items', { driveId }),
     check: (driveId, ids) => invoke<{ id: string; inUse: string | null }[]>('clean_check', { driveId, ids }),
-    run: (driveId, ids) => invoke<CleanReport>('clean_run', { driveId, ids }),
+    run: (driveId, ids, scannedAt) => invoke<CleanReport>('clean_run', { driveId, ids, scannedAt }),
     onProgress: async (cb) => listen<CleanProgress>('clean://progress', (e) => cb(e.payload)),
+    slim: () => invoke<SlimReport>('winsxs_slim'),
+    slimStop: () => invoke<void>('winsxs_slim_stop'),
+    onSlim: async (cb) => listen<{ percent: number }>('slim://progress', (e) => cb(e.payload)),
   },
   list: {
     big: (driveId, limit) => invoke<ListResult>('list_big', { driveId, limit }),

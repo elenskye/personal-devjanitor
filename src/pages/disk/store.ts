@@ -66,6 +66,7 @@ export class DiskStore {
   };
   private subs = new Set<() => void>();
   private started = false;
+  private held = false;
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(readonly api: Api) {}
@@ -117,6 +118,7 @@ export class DiskStore {
         run: null, summaries: { ...s.summaries, [id]: e.data }, fails: omit(s.fails, id), version: { ...s.version, [id]: (s.version[id] ?? 0) + 1 },
         views: { ...s.views, [id]: { ...freshView(), locate: 0 } }, picker: s.current === id ? false : s.picker,
       }));
+      this.reloadDrives(); // the chips' used / free
     } else {
       const d = this.drive(id);
       const p = run?.progress ?? null;
@@ -138,7 +140,7 @@ export class DiskStore {
   }
   private next() {
     const [id, ...rest] = this.state.queue;
-    if (!id || this.state.run) return;
+    if (!id || this.state.run || this.held) return;
     this.set({ queue: rest });
     void this.begin(id);
   }
@@ -154,6 +156,21 @@ export class DiskStore {
     }
   }
   rescan(id: string) { this.scan([id]); }
+  /** CLEAN runs: scans wait until it is done, or they would bring back what it has just deleted. */
+  hold(on: boolean) { this.held = on; if (!on) this.next(); }
+  /** Something outside changed what is on these drives (a command, SLIM): the scanned ones are read again in the background, the shown drive
+   *  stays. Never at the price of a Windows question or a slow walk: then it is said instead (`tell`), and RESCAN is the owner's click. */
+  async refresh(ids: readonly string[], tell = true) {
+    const want = ids.filter((id) => this.state.summaries[id]);
+    if (!want.length) return;
+    const quiet = await this.api.scan.quiet().catch(() => false);
+    const now = want.filter((id) => quiet && this.drive(id)?.fast), not = want.filter((id) => !now.includes(id));
+    if (now.length) {
+      this.set((s) => ({ queue: [...s.queue, ...now.filter((i) => !s.queue.includes(i))] }));
+      if (!this.state.run) this.next();
+    }
+    if (not.length && tell) this.notify(`${not.join(' ')} 上的大小可能变了，点 RESCAN 再扫一遍`, 'ok');
+  }
   dismiss(id: string) { this.set((s) => ({ fails: omit(s.fails, id) })); }
   retry(id: string) { this.scan([id]); }
   stop() { void this.api.scan.cancel(); }
@@ -232,8 +249,9 @@ export class DiskStore {
   changed(driveId: string, summary: ScanSummary | null) {
     this.set((s) => ({ summaries: summary ? { ...s.summaries, [driveId]: summary } : s.summaries, version: { ...s.version, [driveId]: (s.version[driveId] ?? 0) + 1 } }));
     if (!summary) this.api.scan.summary(driveId).then((sm) => { if (sm) this.set((s) => ({ summaries: { ...s.summaries, [driveId]: sm } })); }, () => {});
-    this.api.drivesList().then((drives) => this.set({ drives }), () => {});
+    this.reloadDrives();
   }
+  private reloadDrives() { this.api.drivesList().then((drives) => this.set({ drives }), () => {}); }
   /** Settings that decide what is private / cleanable changed: every scanned drive refetches. */
   touchAll() {
     this.set((s) => ({ version: { ...s.version, ...Object.fromEntries(Object.keys(s.summaries).map((id) => [id, (s.version[id] ?? 0) + 1])) } }));

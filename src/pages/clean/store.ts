@@ -3,21 +3,24 @@
 // recycle (which bump it) reloads what is shown. Changes to the tree are passed back to the DiskStore.
 import { useSyncExternalStore } from 'react';
 import type {
-  Api, CleanGroup, CleanItem, CleanProgress, CleanReport, CleanRule, CmdError, DupeProgress, DupeResult, Leftover, ListResult, SystemItem,
+  Api, CleanGroup, CleanItem, CleanProgress, CleanReport, CleanRule, CmdError, DupeProgress, DupeResult, Leftover, ListResult, SlimReport, SystemItem,
 } from '../../api/types';
-import { formatSize } from '../../lib/size';
+import { formatSize, formatTook } from '../../lib/size';
 import type { DiskStore } from '../disk/store';
-import { applyCheck, copyKey, defaults, fixPicks, merge, mergedId, picked, splitId, toggleCopy, toggleGroup, toggleItem } from './select';
+import { applyCheck, carried, copyKey, editsOf, type Edits, fixPicks, merge, mergedId, picked, splitId, toggleCopy, toggleGroup, toggleItem } from './select';
 
 export type View = 'one' | 'big' | 'dupes' | 'packs' | 'left' | 'sys';
 export type PickList = 'big' | 'packs' | 'left';
 export const LIST_LIMIT = 500;
 
-export interface OneClick { key: string; items: CleanItem[] | null; error: string | null; picks: ReadonlySet<string>; checking: boolean }
+export interface OneClick { key: string; items: CleanItem[] | null; error: string | null; picks: ReadonlySet<string>; checking: boolean; /** The owner's changes to the checks of the lists before this one. */ edits: Edits; /** The scan the items come from. */ scannedAt: number }
 export interface Loaded<T> { key: string; data: T | null; error: string | null }
 /** One run: a part per drive cleaned; `items` (merged ids) as they were before. */
 export interface Report { parts: { driveId: string; report: CleanReport }[]; items: CleanItem[]; at: number; tookMs: number }
 export interface Dupes { phase: 'idle' | 'run' | 'done' | 'error'; progress: DupeProgress | null; result: DupeResult | null; picks: ReadonlySet<string>; error: string | null; drives: string[] }
+
+/** SLIM on WinSxS: the run (percent: null until DISM says one), what the last one of this session came to. */
+export interface Slim { run: { percent: number | null; stopping: boolean } | null; last: SlimReport | null; error: string | null }
 
 export interface CleanState {
   rules: CleanRule[] | null;
@@ -34,6 +37,7 @@ export interface CleanState {
   /** Done view: groups opened / shut by hand (the default: open when something is checked). */
   shut: Readonly<Record<string, boolean>>;
   dupes: Dupes;
+  slim: Slim;
 }
 
 const errText = (e: unknown) => (e && typeof e === 'object' && 'message' in e ? String((e as CmdError).message) : String(e));
@@ -43,6 +47,7 @@ export class CleanStore {
   private state: CleanState = {
     rules: null, one: {}, big: {}, packs: {}, sys: {}, left: {}, listPicks: {}, run: null, report: null, shut: {},
     dupes: { phase: 'idle', progress: null, result: null, picks: NONE, error: null, drives: [] },
+    slim: { run: null, last: null, error: null },
   };
   private subs = new Set<() => void>();
   private started = false;
@@ -64,6 +69,7 @@ export class CleanStore {
     this.started = true;
     void this.api.clean.onProgress((p) => this.set((s) => (s.run
       ? { run: { ...s.run, progress: { ...p, done: s.run.done + p.done, total: s.run.total, freedBytes: s.run.freed + p.freedBytes } } } : {}))).catch(() => {});
+    void this.api.clean.onSlim(({ percent }) => this.set((s) => (s.slim.run ? { slim: { ...s.slim, run: { ...s.slim.run, percent } } } : {}))).catch(() => {});
     void this.api.list.onDupes((e) => {
       if (e.kind === 'progress') this.set((s) => ({ dupes: { ...s.dupes, phase: 'run', progress: e.data } }));
       else if (e.kind === 'done') this.set((s) => ({ dupes: { ...s.dupes, phase: 'done', result: e.data, picks: NONE, progress: null } }));
@@ -78,11 +84,12 @@ export class CleanStore {
   loadItems(driveId: string, force = false) {
     const key = this.keyOf(driveId), cur = this.state.one[driveId];
     if (!force && cur?.key === key && (cur.items || cur.error === null)) return;
-    this.set((s) => ({ one: { ...s.one, [driveId]: { key, items: cur?.key === key ? cur.items : null, error: null, picks: cur?.picks ?? NONE, checking: false } } }));
+    const edits = cur?.items ? editsOf(cur.items, cur.picks, cur.edits) : cur?.edits ?? {}, scannedAt = this.disk.get().summaries[driveId]?.finishedAt ?? 0;
+    this.set((s) => ({ one: { ...s.one, [driveId]: { key, items: cur?.key === key ? cur.items : null, error: null, picks: cur?.picks ?? NONE, checking: false, edits, scannedAt } } }));
     this.api.clean.items(driveId).then((items) => {
       if (this.keyOf(driveId) !== key) return;
-      this.set((s) => ({ one: { ...s.one, [driveId]: { key, items, error: null, picks: defaults(items), checking: false } } }));
-    }, (e) => this.set((s) => ({ one: { ...s.one, [driveId]: { key, items: null, error: errText(e), picks: NONE, checking: false } } })));
+      this.set((s) => ({ one: { ...s.one, [driveId]: { key, items, error: null, picks: carried(items, edits), checking: false, edits, scannedAt } } }));
+    }, (e) => this.set((s) => ({ one: { ...s.one, [driveId]: { key, items: null, error: errText(e), picks: NONE, checking: false, edits, scannedAt } } })));
   }
   private setOne(driveId: string, fn: (o: OneClick) => Partial<OneClick>) {
     this.set((s) => { const o = s.one[driveId]; return o ? { one: { ...s.one, [driveId]: { ...o, ...fn(o) } } } : {}; });
@@ -116,15 +123,23 @@ export class CleanStore {
   /** CLEAN: the shown drives one after another; a drive that fails is named, the others still run. */
   async run(driveIds: readonly string[]) {
     if (this.state.run) return;
-    const jobs = driveIds.flatMap((d) => { const o = this.state.one[d]; const ids = picked(o?.items ?? [], o?.picks ?? NONE).map((i) => i.id); return ids.length ? [{ d, ids }] : []; });
+    const jobs = driveIds.flatMap((d) => { const o = this.state.one[d]; const ids = picked(o?.items ?? [], o?.picks ?? NONE).map((i) => i.id); return ids.length ? [{ d, ids, scannedAt: o!.scannedAt }] : []; });
     if (!jobs.length) return;
+    const scanning = this.disk.get().run?.driveId;
+    if (jobs.some((j) => j.d === scanning)) { this.disk.notify(`正在重扫 ${scanning}，扫完再清`, 'bad'); return; }
+    this.disk.hold(true);
     const t0 = Date.now(), items = this.merged(driveIds).items;
     this.set({ run: { driveIds: jobs.map((j) => j.d), progress: null, startedAt: t0, total: jobs.reduce((a, j) => a + j.ids.length, 0), done: 0, freed: 0 }, report: null, shut: {} });
     const parts: Report['parts'] = [];
-    for (const { d, ids } of jobs) {
+    for (const { d, ids, scannedAt } of jobs) {
       try {
-        const report = await this.api.clean.run(d, ids);
+        const report = await this.api.clean.run(d, ids, scannedAt);
         parts.push({ driveId: d, report });
+        // what was added to the defaults was for this time; what was taken out stays out
+        this.setOne(d, (o) => {
+          const picks = new Set([...o.picks].filter((id) => o.items?.some((i) => i.id === id && i.defaultOn)));
+          return { picks, edits: Object.fromEntries(Object.entries(o.edits).filter(([, on]) => !on)) };
+        });
         this.disk.changed(d, report.summary);
       } catch (e) {
         this.disk.notify(`${jobs.length > 1 ? `${d} ` : ''}没清成：${errText(e)}`, 'bad');
@@ -133,6 +148,7 @@ export class CleanStore {
     }
     this.set({ run: null, report: parts.length ? { parts, items, at: Date.now(), tookMs: Date.now() - t0 } : null });
     for (const p of parts) this.loadItems(p.driveId);
+    this.disk.hold(false);
   }
   dismissReport() { this.set({ report: null, shut: {} }); }
   setShut(g: CleanGroup, shut: boolean) { this.set((s) => ({ shut: { ...s.shut, [g]: shut } })); }
@@ -141,6 +157,9 @@ export class CleanStore {
   loadList(kind: 'big' | 'packs' | 'left' | 'sys', driveId: string) {
     const key = this.keyOf(driveId), cur = this.state[kind][driveId];
     if (cur?.key === key && (cur.data || cur.error === null)) return;
+    // the checks go along to the new list by path: node ids change with every scan
+    const rows = (v: unknown) => (Array.isArray(v) ? v : (v as ListResult | null)?.rows ?? []) as { driveId: string; nodeId: number; path: string }[];
+    const old = kind === 'sys' ? NONE : this.listPicks(kind, driveId), was = new Set(rows(cur?.data).filter((x) => old.has(copyKey(x))).map((x) => x.path));
     const put = (v: Loaded<unknown>) => this.set((s) => ({ [kind]: { ...s[kind], [driveId]: v } }) as Partial<CleanState>);
     put({ key, data: cur?.key === key ? cur.data : null, error: null });
     const p: Promise<unknown> = kind === 'sys' ? this.api.list.system(driveId)
@@ -148,7 +167,7 @@ export class CleanStore {
     p.then((data) => {
       if (this.keyOf(driveId) !== key) return;
       put({ key, data, error: null });
-      if (kind !== 'sys') this.set((s) => ({ listPicks: { ...s.listPicks, [`${kind}:${driveId}`]: NONE } }));
+      if (kind !== 'sys') this.set((s) => ({ listPicks: { ...s.listPicks, [`${kind}:${driveId}`]: new Set(rows(data).filter((x) => was.has(x.path)).map(copyKey)) } }));
     }, (e) => put({ key, data: null, error: errText(e) }));
   }
   listPicks(kind: PickList, driveId: string) { return this.state.listPicks[`${kind}:${driveId}`] ?? NONE; }
@@ -157,6 +176,26 @@ export class CleanStore {
     const next = new Set(this.listPicks(kind, driveId));
     if (!next.delete(k)) next.add(k);
     this.set((s) => ({ listPicks: { ...s.listPicks, [`${kind}:${driveId}`]: next } }));
+  }
+
+  // ---------------------------------------------------------------- SLIM
+  /** SLIM on a drive's WinSxS; the drive is scanned again afterwards, also after a stop or a failure half-way. */
+  async slim(driveId: string) {
+    if (this.state.slim.run) return;
+    this.set({ slim: { run: { percent: null, stopping: false }, last: null, error: null } });
+    try {
+      const r = await this.api.clean.slim();
+      this.set({ slim: { run: null, last: r, error: null } });
+      this.disk.notify(r.stopped ? `停了 · 腾出 ${formatSize(r.freedBytes)}` : `WinSxS 瘦完了 · 腾出 ${formatSize(r.freedBytes)} · ${formatTook(r.tookMs)}`, 'ok');
+    } catch (e) {
+      this.set({ slim: { run: null, last: null, error: errText(e) } });
+      this.disk.notify(`没瘦成：${errText(e)}`, 'bad');
+    }
+    void this.disk.refresh([driveId], false);
+  }
+  slimStop() {
+    this.set((s) => (s.slim.run ? { slim: { ...s.slim, run: { ...s.slim.run, stopping: true } } } : {}));
+    void this.api.clean.slimStop();
   }
 
   // ---------------------------------------------------------------- duplicates

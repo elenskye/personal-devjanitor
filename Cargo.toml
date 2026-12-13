@@ -5,7 +5,7 @@ members = ["crates/core", "src-tauri"]
 [workspace.package]
 # The app version lives here (src-tauri/Cargo.toml inherits it); bump together with package.json and
 # src-tauri/tauri.conf.json.
-version = "1.0.1"
+version = "1.0.2"
 edition = "2021"
 publish = false
 

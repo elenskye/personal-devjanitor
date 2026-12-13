@@ -20,7 +20,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 /// Bump whenever `spec` or the on-disk layout changes: existing sandboxes are then rebuilt.
-pub const SPEC_VERSION: u32 = 4;
+pub const SPEC_VERSION: u32 = 5;
 
 /// Logical bytes per on-disk byte.
 pub const DEFAULT_SCALE: u64 = 1 << 20;
@@ -440,7 +440,7 @@ mod tests {
         assert!(took < Duration::from_secs(12), "took {took:?}");
 
         let (files, dirs, bytes) = du(&root);
-        assert_eq!(files, 1838);
+        assert_eq!(files, 1841);
         assert_eq!(files + dirs, m.entries.len() as u64);
         assert!(bytes < 1 << 20, "{bytes} bytes on disk"); // ~400 KiB
         let top_disk: u64 = m.entries.iter().filter(|e| !e.path.contains('\\')).map(|e| e.disk_bytes).sum();

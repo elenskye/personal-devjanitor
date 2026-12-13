@@ -6,7 +6,7 @@ import { resetMockBackend } from '../../api/mock/backend';
 import { CONFIRM_MS } from '../../shell/ConfirmButton';
 import { SlotContext } from '../../shell/Slots';
 import { DiskStore } from '../disk/store';
-import { FileListView } from './Lists';
+import { FileListView, SystemView } from './Lists';
 import { OneClick } from './OneClick';
 import { CleanStore } from './store';
 
@@ -36,7 +36,7 @@ beforeEach(() => { resetMockBackend({ state: 'done', nodes: 4000, speed: 50 }); 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('ONE-CLICK', () => {
-  it('in-use rows cannot be checked, admin rows are never by default; CLEAN asks once, then runs and shows the result', async () => {
+  it('in-use rows cannot be checked, admin rows are by default where the rule says so; CLEAN asks once, then runs and shows the result', async () => {
     const { clean, drive } = await setup();
     clean.loadItems(C);
     await vi.waitFor(() => expect(clean.get().one[C]?.items).toBeTruthy());
@@ -56,7 +56,9 @@ describe('ONE-CLICK', () => {
     expect(run).toHaveBeenCalledTimes(1);
     const ids = run.mock.calls[0][1];
     const items = clean.get().one[C]!.items!;
-    expect(ids.every((id) => { const i = items.find((x) => x.id === id)!; return !i.admin && !i.inUse; })).toBe(true);
+    expect(ids.every((id) => { const i = items.find((x) => x.id === id)!; return i.defaultOn && !i.inUse; })).toBe(true);
+    expect(ids.map((id) => id.split(':')[0])).toEqual(expect.arrayContaining(['user-temp', 'windows-temp', 'installer-orphans']));
+    expect(items.find((i) => i.rule === 'dell-snapshots')).toMatchObject({ admin: true, defaultOn: false });
 
     await vi.waitFor(() => expect(clean.get().report).toBeTruthy(), { timeout: 5000 });
     expect(await screen.findByRole('region', { name: '清理结果' })).toBeTruthy();
@@ -98,6 +100,71 @@ describe('OTHERS', () => {
     expect(run.mock.calls.map((c) => c[0])).toEqual(['D:', 'E:']);
     expect(await screen.findByLabelText(/^D: 可用 .*；E: 可用 /)).toBeTruthy();
   }, 20_000);
+});
+
+describe('a rescan in the background', () => {
+  it('keeps the changed checks; CLEAN waits for it, and it for CLEAN', async () => {
+    resetMockBackend({ state: 'done', nodes: 4000, speed: 10 });
+    const { clean, disk } = await setup();
+    clean.loadItems(C);
+    await vi.waitFor(() => expect(clean.get().one[C]?.items).toBeTruthy());
+    const of = (rule: string) => clean.get().one[C]!.items!.find((i) => i.rule === rule)!;
+    const on = (rule: string) => clean.get().one[C]!.picks.has(of(rule).id);
+    clean.toggle(`${C}|${of('user-temp').id}`);
+    clean.toggle(`${C}|${of('dell-snapshots').id}`);
+    expect([on('user-temp'), on('dell-snapshots'), on('windows-temp')]).toEqual([false, true, true]);
+
+    const run = vi.spyOn(mockApi.clean, 'run'), scan = vi.spyOn(mockApi.scan, 'start');
+    await disk.refresh([C]);
+    await clean.run([C]);
+    expect(run).not.toHaveBeenCalled();
+    expect(disk.get().toast?.text).toMatch(/正在重扫/);
+    await vi.waitFor(() => expect(disk.get().version[C]).toBe(1), { timeout: 5000 });
+    clean.loadItems(C);
+    await vi.waitFor(() => expect(clean.get().one[C]?.items).toBeTruthy());
+    expect([on('user-temp'), on('dell-snapshots'), on('windows-temp')]).toEqual([false, true, true]);
+
+    const going = clean.run([C]);
+    await disk.refresh([C]);
+    expect(scan).toHaveBeenCalledTimes(1);
+    await going;
+    expect(run.mock.calls[0][2]).toBe(clean.get().one[C]!.scannedAt);
+    await vi.waitFor(() => expect(scan).toHaveBeenCalledTimes(2));
+    // taken out stays out, added was for that once
+    expect(Object.values(clean.get().one[C]!.edits)).toEqual([false]);
+  }, 15000);
+});
+
+describe('SYSTEM → SLIM', () => {
+  it('only WinSxS has a button; it asks once, shows progress with STOP, says what it freed, and the drive is read again', async () => {
+    resetMockBackend({ state: 'done', nodes: 4000, speed: 10 });
+    const { clean, disk } = await setup();
+    clean.start();
+    clean.loadList('sys', C);
+    await vi.waitFor(() => expect(clean.get().sys[C]?.data).toBeTruthy());
+    const slim = vi.spyOn(mockApi.clean, 'slim'), scan = vi.spyOn(mockApi.scan, 'start');
+    render(<Shell><SystemView store={clean} driveIds={[C]} /></Shell>);
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    const btn = screen.getByRole('button', { name: /SLIM/ });
+    fireEvent.click(btn);
+    expect(slim).not.toHaveBeenCalled();
+    fireEvent.click(btn);
+    expect(slim).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('button', { name: /STOP/ })).toBeTruthy();
+    expect(await screen.findByText(/^腾出 [\d.]+ GB/, undefined, { timeout: 5000 })).toBeTruthy();
+    await vi.waitFor(() => expect(scan).toHaveBeenCalledWith(C));
+    await vi.waitFor(() => expect(disk.get().version[C]).toBeGreaterThan(0), { timeout: 5000 });
+  });
+  it('a failure says why and SLIM is there again', async () => {
+    const { clean } = await setup();
+    clean.loadList('sys', C);
+    await vi.waitFor(() => expect(clean.get().sys[C]?.data).toBeTruthy());
+    vi.spyOn(mockApi.clean, 'slim').mockRejectedValue({ code: 'failed', message: 'Windows 还有更新没装完，重启以后再来' });
+    render(<Shell><SystemView store={clean} driveIds={[C]} /></Shell>);
+    await act(async () => { await clean.slim(C); });
+    expect(screen.getByText(/重启以后再来/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /SLIM/ })).toBeTruthy();
+  });
 });
 
 describe('BIG → RECYCLE', () => {

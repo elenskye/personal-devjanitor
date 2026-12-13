@@ -356,6 +356,9 @@ pub fn split_path(s: &str) -> Vec<String> {
 mod reg {
     use super::Distro;
     use windows::core::HSTRING;
+    use windows::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND, WIN32_ERROR,
+    };
     use windows::Win32::System::Registry::{
         RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ,
         RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
@@ -367,23 +370,34 @@ mod reg {
 
     /// A string value (REG_SZ or REG_EXPAND_SZ, not expanded).
     fn string(root: HKEY, key: &str, name: &str) -> Option<String> {
+        try_string(root, key, name).ok().flatten()
+    }
+
+    /// [`string`]; `Ok(None)`: there is none, `Err`: it can't be read.
+    fn try_string(root: HKEY, key: &str, name: &str) -> Result<Option<String>, WIN32_ERROR> {
         let (k, n) = (HSTRING::from(key), HSTRING::from(name));
         let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
         let mut len = 0u32;
         // SAFETY: size query with null buffer; strings outlive the call.
         let r = unsafe { RegGetValueW(root, &k, &n, flags, None, None, Some(&mut len)) };
-        if r.is_err() || !(2..=1 << 20).contains(&len) {
-            return None;
+        if matches!(r, ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) {
+            return Ok(None);
+        }
+        if r.is_err() || len > 1 << 20 {
+            return Err(r);
+        }
+        if len < 2 {
+            return Ok(None);
         }
         let mut buf = vec![0u16; len as usize / 2 + 1];
         let mut bytes = (buf.len() * 2) as u32;
         // SAFETY: `buf` holds `bytes` bytes.
         let r = unsafe { RegGetValueW(root, &k, &n, flags, None, Some(buf.as_mut_ptr().cast()), Some(&mut bytes)) };
         if r.is_err() {
-            return None;
+            return Err(r);
         }
         let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        Some(String::from_utf16_lossy(&buf[..end])).filter(|s| !s.is_empty())
+        Ok(Some(String::from_utf16_lossy(&buf[..end])).filter(|s| !s.is_empty()))
     }
 
     pub fn user_or_machine_var(name: &str) -> Option<String> {
@@ -432,15 +446,32 @@ mod reg {
         out
     }
 
-    /// The names of `key`'s subkeys (at most 20 000).
+    /// The names of `key`'s subkeys (at most [`MAX_KEYS`]), as far as they can be read.
     fn subkeys(root: HKEY, key: &str) -> Vec<String> {
+        read_subkeys(root, key).0
+    }
+
+    /// All of `key`'s subkeys, none when there is no such key; `Err`: some can't be read.
+    fn try_subkeys(root: HKEY, key: &str) -> Result<Vec<String>, WIN32_ERROR> {
+        match read_subkeys(root, key) {
+            (names, ERROR_NO_MORE_ITEMS | ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) => Ok(names),
+            (_, e) => Err(e),
+        }
+    }
+
+    const MAX_KEYS: u32 = 20_000;
+
+    /// What was read, and what ended it (`ERROR_NO_MORE_ITEMS`: that was all).
+    fn read_subkeys(root: HKEY, key: &str) -> (Vec<String>, WIN32_ERROR) {
         let mut out = Vec::new();
+        let mut end = ERROR_MORE_DATA;
         let mut k = HKEY::default();
         // SAFETY: `k` receives an opened handle, closed below.
-        if unsafe { RegOpenKeyExW(root, &HSTRING::from(key), None, KEY_READ, &mut k) }.is_err() {
-            return out;
+        let r = unsafe { RegOpenKeyExW(root, &HSTRING::from(key), None, KEY_READ, &mut k) };
+        if r.is_err() {
+            return (out, r);
         }
-        for i in 0..20_000u32 {
+        for i in 0..MAX_KEYS {
             let mut name = [0u16; 256];
             let mut len = name.len() as u32;
             // SAFETY: `name` holds `len` UTF-16 units.
@@ -448,6 +479,7 @@ mod reg {
                 RegEnumKeyExW(k, i, Some(windows::core::PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None)
             };
             if r.is_err() {
+                end = r;
                 break;
             }
             out.push(String::from_utf16_lossy(&name[..len as usize]));
@@ -456,7 +488,7 @@ mod reg {
         unsafe {
             let _ = RegCloseKey(k);
         }
-        out
+        (out, end)
     }
 
     const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
@@ -491,18 +523,19 @@ mod reg {
         (paths, names)
     }
 
-    /// Lower-case file names of the packages and patches Windows Installer still knows (`LocalPackage`);
-    /// none when nothing could be read.
+    /// Lower-case file names of the packages and patches Windows Installer still knows (`LocalPackage`); none
+    /// when anything there can't be read: a package missed here would pass for one nobody needs.
     pub fn msi_packages() -> Option<Vec<String>> {
         let mut out = Vec::new();
-        for sid in subkeys(HKEY_LOCAL_MACHINE, MSI_USERDATA) {
+        for sid in try_subkeys(HKEY_LOCAL_MACHINE, MSI_USERDATA).ok()? {
             let products = format!(r"{MSI_USERDATA}\{sid}\Products");
-            for p in subkeys(HKEY_LOCAL_MACHINE, &products) {
-                out.extend(string(HKEY_LOCAL_MACHINE, &format!(r"{products}\{p}\InstallProperties"), "LocalPackage"));
+            for p in try_subkeys(HKEY_LOCAL_MACHINE, &products).ok()? {
+                let key = format!(r"{products}\{p}\InstallProperties");
+                out.extend(try_string(HKEY_LOCAL_MACHINE, &key, "LocalPackage").ok()?);
             }
             let patches = format!(r"{MSI_USERDATA}\{sid}\Patches");
-            for p in subkeys(HKEY_LOCAL_MACHINE, &patches) {
-                out.extend(string(HKEY_LOCAL_MACHINE, &format!(r"{patches}\{p}"), "LocalPackage"));
+            for p in try_subkeys(HKEY_LOCAL_MACHINE, &patches).ok()? {
+                out.extend(try_string(HKEY_LOCAL_MACHINE, &format!(r"{patches}\{p}"), "LocalPackage").ok()?);
             }
         }
         let out: Vec<String> = out

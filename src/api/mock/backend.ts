@@ -179,6 +179,7 @@ export class MockBackend implements ScanApi, ItemApi {
     setTimeout(() => this.emit({ kind: 'error', data: { driveId: r.driveId, code: 'cancelled', message: 'stopped by the user' } }), 0);
   }
 
+  async quiet() { return true; }
   async summary(driveId: string) { return this.stored.get(driveId) ?? null; }
 
   async children(driveId: string, nodeId: number, sort: SortKey, desc: boolean, offset: number, limit: number): Promise<Page<Row>> {

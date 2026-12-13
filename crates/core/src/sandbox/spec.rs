@@ -44,6 +44,9 @@ pub const DISK: DriveSpec = DriveSpec { letter: "C:", label: "Windows", fs: "NTF
 pub const DATA: DriveSpec = DriveSpec { letter: "D:", label: "Data", fs: "NTFS", total_gb: 931.0 };
 pub const USB: DriveSpec = DriveSpec { letter: "E:", label: "USB", fs: "exFAT", total_gb: 119.0 };
 
+/// The packages in `Windows\Installer` the sandbox's Windows Installer has on record.
+pub const MSI_KNOWN: &[&str] = &["1d4e88a.msi"];
+
 /// Every invented drive, in drive order.
 pub const DRIVES: [&DriveSpec; 3] = [&DISK, &DATA, &USB];
 
@@ -336,7 +339,12 @@ fn raw() -> Raw {
         d("Windows", vec![
             g("WinSxS", 11.8, 80).clean(Ask),
             g("System32", 6.9, 60),
-            g("Installer", 4.2, 24),
+            // what Windows Installer has on record: MSI_KNOWN; the other two packages are nobody's any more
+            g("Installer", 4.2, 24).with(vec![
+                f("3f2a1c8.msi", 1.1).modified("2025-03-11"),
+                f("5b7d20e.msp", 0.5).modified("2026-02-15"),
+                f("1d4e88a.msi", 0.6).modified("2026-08-05"),
+            ]),
             d("SoftwareDistribution", vec![g("Download", 2.7, 16).cat(Cache).clean(Auto), g("其他", 0.2, 4)]),
             g("SysWOW64", 1.4, 20),
             g("assembly", 1.1, 10),
@@ -685,7 +693,7 @@ mod tests {
             Kind::Dir if !n.grain => dirs += 1,
             Kind::Dir => {}
         });
-        assert_eq!((files, dirs), (1798, 78));
+        assert_eq!((files, dirs), (1801, 78));
     }
 
     #[test]

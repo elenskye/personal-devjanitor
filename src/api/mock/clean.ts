@@ -3,7 +3,7 @@
 // duplicate search that takes ~2 s. Also says which nodes are cleanable (auto / ask) and private, for the tree's flags.
 import type {
   CleanGroup, CleanItem, CleanProgress, CleanReport, CleanRule, CmdError, DupeCopy, DupeGroup, DupeProgress, DupeResult, Leftover, ListApi, ListResult,
-  ListRow, RecycleManyResult, ScanFailure, ScanSummary, Settings, SkipReason, SystemItem,
+  ListRow, RecycleManyResult, ScanFailure, ScanSummary, Settings, SkipReason, SlimReport, SystemItem,
 } from '../types';
 import { CLEAN_GROUPS } from '../types';
 import { DAY, type FakeTree } from './tree';
@@ -22,10 +22,18 @@ export const RULES: readonly CleanRule[] = [
   r('jetbrains', 'app', 'JetBrains'), r('slack', 'app', 'Slack'), r('discord', 'app', 'Discord'),
   r('squirrel-old', 'app', '旧版本'), r('steam', 'app', 'Steam 网页缓存'), r('overwolf', 'app', 'Overwolf'), r('gpu-nvidia', 'app', 'NVIDIA 着色器缓存'),
   r('gpu-amd', 'app', 'AMD 着色器缓存'), r('gpu-intel', 'app', 'Intel 着色器缓存'), r('d3dscache', 'app', 'DirectX 着色器缓存'),
-  r('user-temp', 'sys', '用户 Temp'), r('user-dumps', 'sys', '崩溃转储'), r('thumbnails', 'sys', '缩略图缓存'), r('recycle-bin', 'sys', '回收站'),
-  r('windows-temp', 'sys', '系统 Temp', true), r('windows-update', 'sys', 'Windows 更新缓存', true), r('system-dumps', 'sys', '系统崩溃转储和错误报告', true),
-  r('delivery-optimization', 'sys', '传递优化缓存', true),
+  r('steam-shaders', 'app', 'Steam 着色器缓存'), r('baidu-update', 'app', '百度网盘更新包'),
+  r('dell-snapshots', 'app', 'Dell SupportAssist 快照', true), r('vendor-installers', 'app', '厂商安装包', true), r('overwolf-setup', 'app', 'Overwolf 安装包', true),
+  r('user-temp', 'sys', '用户 Temp'), r('crash-dumps', 'sys', '崩溃转储'), r('wer', 'sys', '错误报告'), r('thumbnails', 'sys', '缩略图缓存'), r('recycle-bin', 'sys', '回收站'),
+  r('windows-temp', 'sys', '系统 Temp', true), r('windows-update', 'sys', 'Windows 更新缓存', true), r('delivery-optimization', 'sys', '传递优化缓存', true),
+  r('system-wer', 'sys', '系统错误报告', true), r('system-logs', 'sys', '系统日志', true), r('system-dumps', 'sys', '系统崩溃转储', true),
+  r('installer-orphans', 'sys', '没人用的安装包', true), r('update-leftovers', 'sys', '更新残留', true),
 ];
+/** Checked by default besides the download caches and the idle projects. */
+const ON = new Set([
+  'squirrel-old', 'steam', 'steam-shaders', 'overwolf', 'baidu-update', 'gpu-nvidia', 'gpu-amd', 'gpu-intel', 'd3dscache', 'user-temp', 'crash-dumps', 'wer',
+  'windows-temp', 'windows-update', 'delivery-optimization', 'system-wer', 'system-logs', 'system-dumps', 'installer-orphans', 'update-leftovers',
+]);
 const RULE = new Map(RULES.map((x) => [x.id, x]));
 
 const ME = 'C:\\Users\\me', PJ = `${ME}\\Projects`, LOC = `${ME}\\AppData\\Local`;
@@ -35,6 +43,8 @@ interface Spec {
   use?: string; late?: string;
   /** Part of it stays: reason, detail and about how many bytes. */
   keep?: { reason: SkipReason; detail: string; bytes: number };
+  /** Only these entries of the folder are the item. */
+  only?: readonly string[];
 }
 /** The one-click items: C:'s (design R1-Clean, the same order), then the bins of the other drives. */
 const SPECS: readonly Spec[] = [
@@ -55,10 +65,13 @@ const SPECS: readonly Spec[] = [
   { rule: 'chrome', path: `${LOC}\\Google\\Chrome\\User Data`, use: 'chrome.exe' },
   { rule: 'jetbrains', path: `${LOC}\\JetBrains` },
   { rule: 'edge', path: `${LOC}\\Microsoft\\Edge` },
+  { rule: 'dell-snapshots', path: 'C:\\ProgramData\\Dell\\SARemediation\\SystemRepair\\Snapshots' },
   { rule: 'user-temp', path: `${LOC}\\Temp`, keep: { reason: 'protected', detail: 'Temp\\DevJanitor', bytes: 38 * MiB } },
   { rule: 'recycle-bin', path: 'C:\\$Recycle.Bin' },
   { rule: 'windows-update', path: 'C:\\Windows\\SoftwareDistribution\\Download' },
+  { rule: 'installer-orphans', path: 'C:\\Windows\\Installer', only: ['3f2a1c8.msi', '5b7d20e.msp'] },
   { rule: 'windows-temp', path: 'C:\\Windows\\Temp' },
+  { rule: 'system-dumps', path: 'C:\\Windows\\LiveKernelReports' },
   { rule: 'recycle-bin', path: 'D:\\$RECYCLE.BIN' },
   { rule: 'recycle-bin', path: 'E:\\$RECYCLE.BIN' },
 ];
@@ -99,6 +112,8 @@ export class MockClean {
   private dupes: { timer: ReturnType<typeof setInterval> | null } | null = null;
   private lastDupes: DupeResult | null = null;
   private running = false;
+  private slimCbs = new Set<(p: { percent: number }) => void>();
+  private slimming: { stop: boolean } | null = null;
 
   constructor(private host: CleanHost) {
     for (const s of SPECS) if (s.use) this.inUse.set(s.path, s.use);
@@ -109,7 +124,7 @@ export class MockClean {
   marks(driveId: string, t: FakeTree, s: Settings): { auto: number[]; ask: number[]; priv: number[] } {
     const priv = s.privacy.map((p) => (p.slice(0, 2).toUpperCase() === driveId.toUpperCase() ? t.lookup(p) : -1)).filter((i) => i >= 0);
     t.classify([], [], priv); // privacy first: the lists below leave private nodes out
-    const auto = this.found(driveId, t, s).map((f) => f.id);
+    const auto = this.found(driveId, t, s).flatMap((f) => f.targets);
     const ask = [
       ...this.bigIds(driveId, t, s).filter((i) => !t.isLock(i)),
       ...this.packIds(driveId, t),
@@ -123,7 +138,7 @@ export class MockClean {
     const skip = new Set(s.skipRules);
     return SPECS.filter((x) => x.path.startsWith(driveId)).flatMap((spec) => {
       const id = t.lookup(spec.path);
-      return id >= 0 && !skip.has(spec.rule) && !t.isPrivate(id) ? [{ spec, id }] : [];
+      return id >= 0 && !skip.has(spec.rule) && !t.isPrivate(id) ? [{ spec, id, targets: targetsOf(t, spec, id) }] : [];
     });
   }
   private sysFound(driveId: string, t: FakeTree) {
@@ -133,7 +148,7 @@ export class MockClean {
       .filter((x) => x.id >= 0 || (x.kind === 'windowsOld' && driveId === 'C:'));
   }
   private bigIds(driveId: string, t: FakeTree, s: Settings) {
-    const sys = new Set(this.sysFound(driveId, t).map((x) => x.id));
+    const sys = new Set([...this.sysFound(driveId, t).map((x) => x.id), ...this.found(driveId, t, s).flatMap((f) => f.targets)]);
     const out: number[] = [];
     t.each(0, (i) => { if (!t.isDir(i) && !t.isPrivate(i) && t.alloc[i] >= s.bigMinBytes && !sys.has(i)) out.push(i); });
     return out;
@@ -152,14 +167,14 @@ export class MockClean {
 
   async items(driveId: string): Promise<CleanItem[]> {
     const t = this.host.scanned(driveId), s = this.host.settings();
-    const items = this.found(driveId, t, s).map(({ spec, id }): CleanItem => {
+    const items = this.found(driveId, t, s).map(({ spec, id, targets }): CleanItem => {
       const rule = RULE.get(spec.rule)!, proj = rule.group === 'proj';
       const path = t.path(id), parts = path.split('\\');
       const use = this.inUse.get(spec.path) ?? null;
       return {
         id: `${rule.id}:${id}`, rule: rule.id, group: rule.group, name: proj ? parts[parts.length - 2] : rule.name, item: proj ? parts[parts.length - 1] : null,
-        driveId, nodeId: id, path, bytes: t.alloc[id], idleDays: proj ? spec.idle ?? null : null,
-        defaultOn: !rule.admin && (rule.group === 'dl' || (proj && (spec.idle ?? 0) >= s.idleDays)), inUse: use, admin: rule.admin,
+        driveId, nodeId: id, path, bytes: targets.reduce((a, x) => a + t.alloc[x], 0), idleDays: proj ? spec.idle ?? null : null,
+        defaultOn: rule.group === 'dl' || ON.has(rule.id) || (proj && (spec.idle ?? 0) >= s.idleDays), inUse: use, admin: rule.admin,
       };
     }).filter((i) => i.bytes > 0);
     return items.sort((a, b) => CLEAN_GROUPS.indexOf(a.group) - CLEAN_GROUPS.indexOf(b.group));
@@ -206,7 +221,7 @@ export class MockClean {
           report.done.push({ id, bytes: gone });
           skip(spec.keep.reason, spec.keep.detail, t.alloc[it.nodeId]);
         } else {
-          const { bytes } = t.remove(it.nodeId);
+          const bytes = targetsOf(t, spec, it.nodeId).reduce((a, x) => a + t.remove(x).bytes, 0);
           report.freedBytes += bytes;
           report.done.push({ id, bytes });
         }
@@ -220,6 +235,28 @@ export class MockClean {
   }
 
   async onProgress(cb: (p: CleanProgress) => void) { this.progressCbs.add(cb); return () => { this.progressCbs.delete(cb); }; }
+
+  /** SLIM: ~3 s, a third of WinSxS goes (stopped: as much of it as was done). */
+  async slim(): Promise<SlimReport> {
+    if (this.slimming) throw fail('busy', '已经在瘦身了');
+    const run = this.slimming = { stop: false };
+    const t0 = performance.now(), N = 20;
+    let k = 0;
+    try {
+      for (; k < N && !run.stop; k++) {
+        await sleep(150 / this.host.speed());
+        this.slimCbs.forEach((f) => f({ percent: ((k + 1) / N) * 100 }));
+      }
+      const t = this.host.scanned('C:'), id = t.lookup('C:\\Windows\\WinSxS');
+      const freedBytes = id >= 0 && k ? prune(t, id, t.alloc[id] * (1 - k / N / 3)) : 0;
+      this.host.changed('C:', freedBytes);
+      return { stopped: run.stop, freedBytes, tookMs: Math.round(performance.now() - t0) };
+    } finally {
+      this.slimming = null;
+    }
+  }
+  async slimStop() { if (this.slimming) this.slimming.stop = true; }
+  async onSlim(cb: (p: { percent: number }) => void) { this.slimCbs.add(cb); return () => { this.slimCbs.delete(cb); }; }
 
   // ---------------------------------------------------------------- ListApi
   private listOf(driveId: string, t: FakeTree, ids: number[], limit: number): ListResult {
@@ -329,6 +366,11 @@ export class MockClean {
     const groups = r.groups.map((g) => ({ ...g, copies: g.copies.filter(live) })).filter((g) => g.copies.length > 1);
     return { groups, wasteBytes: groups.reduce((a, g) => a + g.bytes * (g.copies.length - 1), 0), files: groups.reduce((a, g) => a + g.copies.length, 0) };
   }
+}
+
+/** What cleaning an item deletes: its folder, or the entries of it the rule means. */
+function targetsOf(t: FakeTree, spec: Spec, id: number): number[] {
+  return spec.only ? spec.only.map((n) => t.lookup(`${spec.path}\\${n}`)).filter((i) => i >= 0) : [id];
 }
 
 /** Deletes everything below `root` but about `keepBytes` of files (the part that stays: protected, access denied). Returns the bytes gone. */

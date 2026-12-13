@@ -13,7 +13,7 @@ use devjanitor_core::clean::inuse::Snapshot;
 use devjanitor_core::clean::leftovers::{self, Installed, Leftover};
 use devjanitor_core::clean::lists::{self, ListResult, SystemItem};
 use devjanitor_core::clean::run::{self, CleanProgress, DoneItem, SkipReason, SkippedItem};
-use devjanitor_core::clean::{self, rules, AgentClean, CleanItem, Env, Found, Scope};
+use devjanitor_core::clean::{self, rules, slim, AgentClean, CleanItem, Env, Found, Scope};
 use devjanitor_core::env::{self, EnvReport};
 use devjanitor_core::protect::Protect;
 use devjanitor_core::rusqlite::Connection;
@@ -143,6 +143,7 @@ impl AppState {
         let scan = &self.scan;
         scan.cancel.store(true, Ordering::SeqCst);
         scan.dupes.cancel.store(true, Ordering::SeqCst);
+        scan.slim.cancel.store(true, Ordering::SeqCst);
         if let Ok(a) = &self.agent {
             a.stop();
         }
@@ -330,12 +331,17 @@ struct ScanState {
     save: Mutex<()>,
     /// Settings and environment the clean rules, lists and marks use.
     ctx: RwLock<CleanCtx>,
+    /// Windows Installer's records, read at most every 30 s.
+    msi: Mutex<Option<(Instant, MsiKnown)>>,
     /// What `clean_items` found per drive (for `clean_check`).
     found: Mutex<HashMap<String, Vec<Found>>>,
     dupes: DupeState,
-    /// Cleans and recycles running now (see [`Cleaning`]).
+    /// Cleans, recycles and SLIM running now (see [`Cleaning`]).
     cleaning: AtomicUsize,
+    slim: SlimState,
 }
+
+type MsiKnown = Option<Arc<std::collections::HashSet<String>>>;
 
 /// What CLEAN reads besides a drive's scan.
 #[derive(Clone)]
@@ -370,6 +376,13 @@ struct DupeState {
     cancel: AtomicBool,
     /// The last finished search of this session.
     result: Mutex<Option<DupeResult>>,
+}
+
+/// SLIM (DISM on WinSxS): one at a time.
+#[derive(Default)]
+struct SlimState {
+    running: AtomicBool,
+    cancel: AtomicBool,
 }
 
 impl ScanState {
@@ -440,13 +453,62 @@ impl ScanState {
         }
     }
 
+    /// Whether the elevated helper is there already: an NTFS scan now asks nothing.
+    fn helper_up(&self) -> bool {
+        helper::is_elevated()
+            || match try_lock(&self.helper) {
+                Some(slot) => slot.as_ref().is_some_and(|h| !h.is_broken()),
+                None => true, // at work
+            }
+    }
+
+    /// Runs a PowerShell line as administrator: in the helper (started through UAC when it isn't up), or right
+    /// here when the app itself is elevated. Waits while a scan holds the helper; `stop` still works.
+    fn run_admin(
+        &self,
+        owner: Option<isize>,
+        script: &str,
+        stop: &AtomicBool,
+        on: &mut dyn FnMut(&[u8]),
+    ) -> devjanitor_core::Result<devjanitor_core::agent::proc::Outcome> {
+        if helper::is_elevated() {
+            return helper::run_here(script, stop, on, &mut || {})
+                .map_err(|e| Error::Helper(format!("powershell: {e}")));
+        }
+        loop {
+            if let Some(mut slot) = try_lock(&self.helper) {
+                let h = HelperClient::ensure(&mut slot, owner)?;
+                // STOP while Windows was asking
+                if stop.load(Ordering::SeqCst) {
+                    return Err(Error::Cancelled);
+                }
+                return h.run(script, stop, on);
+            }
+            if stop.load(Ordering::SeqCst) {
+                return Err(Error::Cancelled);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// The settings and environment now (real mode: ages count from this moment).
     fn ctx(&self) -> CleanCtx {
         let mut c = read(&self.ctx).clone();
         if c.mode == Mode::Real {
             c.env.now_ms = engine::now_ms();
+            c.env.msi = self.msi_known();
         }
         c
+    }
+
+    fn msi_known(&self) -> MsiKnown {
+        let mut c = lock(&self.msi);
+        if let Some((_, known)) = c.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(30)) {
+            return known.clone();
+        }
+        let known = clean::msi_known(Mode::Real);
+        *c = Some((Instant::now(), known.clone()));
+        known
     }
 
     /// The Agent's rules changed: one-click cleaning and the marks follow.
@@ -906,25 +968,28 @@ async fn clean_run(
     state: State<'_, AppState>,
     drive_id: String,
     ids: Vec<String>,
+    scanned_at: i64,
 ) -> CmdResult<CleanReport> {
     let (paths, scan) = (state.paths()?, state.scan.clone());
     let cleaning = Cleaning::start(&scan);
     let owner = owner_window(&app);
     blocking(move || {
         let _cleaning = cleaning;
-        clean_drive(&scan, &paths, &drive_id, &ids, owner, &mut |p| {
+        clean_drive(&scan, &paths, &drive_id, &ids, scanned_at, owner, &mut |p| {
             let _ = app.emit("clean://progress", p);
         })
     })
     .await
 }
 
-/// `clean_run`'s work; `progress` gets `clean://progress`.
+/// `clean_run`'s work; `progress` gets `clean://progress`. `scanned_at`: the scan `ids` come from; in a newer one
+/// they may name something else.
 fn clean_drive(
     scan: &Arc<ScanState>,
     paths: &Paths,
     drive_id: &str,
     ids: &[String],
+    scanned_at: i64,
     owner: Option<isize>,
     progress: &mut dyn FnMut(CleanProgress),
 ) -> CmdResult<CleanReport> {
@@ -932,6 +997,9 @@ fn clean_drive(
     let ctx = scan.ctx();
     let (jobs, mut skipped, place, letter) = {
         let s = read(&d);
+        if s.meta.finished_at != scanned_at {
+            return Err(cmd_err("stale", "这块盘刚重扫过，看一眼新的列表再清"));
+        }
         let scope = ctx.scope(s.letter);
         let found = clean::find(&s.tree, &s.labels, &scope);
         let (jobs, skipped) = run::plan(&s.tree, &s.labels, &s.protect, &scope, &found, ids);
@@ -1009,10 +1077,14 @@ fn admin_clean(
     let r = if helper::is_elevated() {
         run::admin_here(letter, job.rule.id, &targets)
     } else {
-        match try_lock(&scan.helper) {
-            None => return Err("管理员助手正在跑别的，等它跑完再清".into()),
-            Some(mut slot) => {
-                HelperClient::ensure(&mut slot, owner).and_then(|h| h.clean(letter, job.rule.id, &targets))
+        loop {
+            match try_lock(&scan.helper) {
+                // a scan is over in seconds; a command may take any time
+                None if scan.running.load(Ordering::SeqCst) => std::thread::sleep(Duration::from_millis(50)),
+                None => return Err("管理员助手正在跑别的，等它跑完再清".into()),
+                Some(mut slot) => {
+                    break HelperClient::ensure(&mut slot, owner).and_then(|h| h.clean(letter, job.rule.id, &targets))
+                }
             }
         }
     };
@@ -1020,6 +1092,120 @@ fn admin_clean(
         Error::UacDenied => "没给管理员权限（Windows 的窗口里要点「是」）".into(),
         e => format!("管理员助手没清成：{e}"),
     })
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SlimReport {
+    /// STOP was pressed: what it had done by then stays done.
+    stopped: bool,
+    /// What the Windows drive has more free than before.
+    freed_bytes: u64,
+    took_ms: u64,
+}
+
+#[derive(Clone, Copy, Serialize)]
+struct SlimProgress {
+    percent: f64,
+}
+
+/// Clears `slim.running` when dropped.
+struct Slimming(Arc<ScanState>);
+
+impl Drop for Slimming {
+    fn drop(&mut self) {
+        self.0.slim.running.store(false, Ordering::SeqCst);
+    }
+}
+
+/// SLIM: DISM takes the replaced versions out of WinSxS (see `clean::slim`); `slim://progress` on the way. The
+/// page scans the drive again afterwards.
+#[tauri::command]
+async fn winsxs_slim(app: AppHandle, state: State<'_, AppState>) -> CmdResult<SlimReport> {
+    let (paths, scan) = (state.paths()?, state.scan.clone());
+    if scan.slim.running.swap(true, Ordering::SeqCst) {
+        return Err(cmd_err("busy", "已经在瘦身了"));
+    }
+    let slimming = Slimming(scan.clone());
+    scan.slim.cancel.store(false, Ordering::SeqCst);
+    let cleaning = Cleaning::start(&scan);
+    let owner = owner_window(&app);
+    blocking(move || {
+        let _running = (slimming, cleaning);
+        slim_store(&scan, &paths, owner, &mut |percent| {
+            let _ = app.emit("slim://progress", SlimProgress { percent });
+        })
+    })
+    .await
+}
+
+/// `winsxs_slim`'s work.
+fn slim_store(
+    scan: &Arc<ScanState>,
+    paths: &Paths,
+    owner: Option<isize>,
+    progress: &mut dyn FnMut(f64),
+) -> CmdResult<SlimReport> {
+    let ctx = scan.ctx();
+    let letter = ctx.env.system.ok_or_else(|| cmd_err("unsupported", "找不到 Windows 在哪块盘"))?;
+    let drive_id = format!("{letter}:");
+    let free = || free_now(ctx.mode, paths, &drive_id, letter);
+    let (start, before) = (Instant::now(), free());
+    let stopped = if ctx.mode == Mode::Real {
+        let mut out = slim::Output::default();
+        let r = scan.run_admin(owner, slim::SCRIPT, &scan.slim.cancel, &mut |b| {
+            if let Some(p) = out.push(b) {
+                progress(p);
+            }
+        });
+        match r {
+            Ok(o) => out.end(o).map_err(|why| cmd_err("failed", why))?,
+            Err(Error::Cancelled) => true,
+            Err(Error::UacDenied) => return Err(cmd_err("uacDenied", "没给管理员权限（Windows 的窗口里要点「是」）")),
+            Err(e) => return Err(e.into()),
+        }
+    } else {
+        slim_sandbox(scan, paths, &drive_id, progress)?
+    };
+    let freed_bytes = match (before, free()) {
+        (Some(a), Some(b)) => b.saturating_sub(a),
+        _ => 0,
+    };
+    Ok(SlimReport { stopped, freed_bytes, took_ms: start.elapsed().as_millis() as u64 })
+}
+
+/// The fake drive's SLIM: every third entry of its WinSxS goes, over a few seconds. Returns whether it was stopped.
+fn slim_sandbox(scan: &ScanState, paths: &Paths, drive_id: &str, progress: &mut dyn FnMut(f64)) -> CmdResult<bool> {
+    let d = scan.need(paths, drive_id)?;
+    let (place, rels) = {
+        let s = read(&d);
+        let store = s.tree.find(r"Windows\WinSxS").ok_or_else(|| cmd_err("gone", "WinSxS"))?;
+        let rels: Vec<String> = s.tree.children(store).iter().step_by(3).map(|&c| s.tree.path(c)).collect();
+        (Place::new(paths, s.letter)?, rels)
+    };
+    for (i, rel) in rels.iter().enumerate() {
+        if scan.slim.cancel.load(Ordering::SeqCst) {
+            return Ok(true);
+        }
+        if let Ok(p) = place.path_of(rel) {
+            run::delete_entry(&p).map_err(|e| Error::io(&p, e))?;
+        }
+        progress((i + 1) as f64 * 100.0 / rels.len() as f64);
+        std::thread::sleep(Duration::from_millis(3000 / rels.len() as u64));
+    }
+    Ok(false)
+}
+
+/// Stops SLIM; nothing to do when it isn't running.
+#[tauri::command]
+fn winsxs_slim_stop(state: State<'_, AppState>) {
+    state.scan.slim.cancel.store(true, Ordering::SeqCst);
+}
+
+/// Whether a scan of an NTFS drive now starts without a question from Windows (the helper is up).
+#[tauri::command]
+fn scan_quiet(state: State<'_, AppState>) -> bool {
+    state.mode != Mode::Real || state.scan.helper_up()
 }
 
 #[tauri::command]
@@ -1039,10 +1225,7 @@ async fn list_packs(state: State<'_, AppState>, drive_id: String, limit: u32) ->
 #[tauri::command]
 async fn list_system(state: State<'_, AppState>, drive_id: String) -> CmdResult<Vec<SystemItem>> {
     let id = drive_id.clone();
-    with_clean(&state, drive_id, move |s, scope, ctx| {
-        Ok(lists::system(&s.tree, &s.labels, scope, &Installed::now(ctx.mode), &id))
-    })
-    .await
+    with_clean(&state, drive_id, move |s, scope, _| Ok(lists::system(&s.tree, &s.labels, scope, &id))).await
 }
 
 /// LEFTOVERS: app folders nothing installed refers to (see `clean::leftovers`), largest first.
@@ -1343,25 +1526,7 @@ impl agent::World for ShellWorld {
         stop: &AtomicBool,
         on: &mut dyn FnMut(&[u8]),
     ) -> devjanitor_core::Result<devjanitor_core::agent::proc::Outcome> {
-        if helper::is_elevated() {
-            return helper::run_here(script, stop, on, &mut || {})
-                .map_err(|e| Error::Helper(format!("powershell: {e}")));
-        }
-        // a scan may hold it: wait, STOP still works
-        loop {
-            if let Some(mut slot) = try_lock(&self.scan.helper) {
-                let h = HelperClient::ensure(&mut slot, self.owner_window())?;
-                // STOP while Windows was asking
-                if stop.load(Ordering::SeqCst) {
-                    return Err(Error::Cancelled);
-                }
-                return h.run(script, stop, on);
-            }
-            if stop.load(Ordering::SeqCst) {
-                return Err(Error::Cancelled);
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        self.scan.run_admin(self.owner_window(), script, stop, on)
     }
 
     fn rules_changed(&self, rules: &[AgentClean]) {
@@ -1516,6 +1681,9 @@ pub fn run() {
             list_packs,
             list_system,
             list_leftovers,
+            winsxs_slim,
+            winsxs_slim_stop,
+            scan_quiet,
             dupes_start,
             dupes_cancel,
             dupes_result,
@@ -1711,8 +1879,10 @@ mod tests {
         let used = |p: &Paths| sandbox_drives(p).into_iter().find(|d| d.id == "C:").unwrap().used_bytes;
         let used_before = used(&paths);
         let mut ticks = Vec::new();
-        let r =
-            clean_drive(&state, &paths, "C:", &[target.clone(), busy.clone()], None, &mut |p| ticks.push(p)).unwrap();
+        let ids = [target.clone(), busy.clone()];
+        let e = clean_drive(&state, &paths, "C:", &ids, before.finished_at - 1, None, &mut |_| {}).unwrap_err();
+        assert_eq!(e.code, "stale", "ids of another scan");
+        let r = clean_drive(&state, &paths, "C:", &ids, before.finished_at, None, &mut |p| ticks.push(p)).unwrap();
         assert_eq!(r.done.len(), 1);
         assert_eq!(r.done[0].id, target);
         assert!((r.freed_bytes as f64 / (1u64 << 30) as f64 - 19.8).abs() < 0.01);
@@ -1742,6 +1912,26 @@ mod tests {
         }
         let fresh = ScanState::default();
         assert_eq!(read(&fresh.need(&paths, "C:").unwrap()).summary().alloc_bytes, r.summary.alloc_bytes);
+    }
+
+    #[test]
+    fn slim_frees_part_of_the_fake_store() {
+        let (_t, paths) = sandbox_paths("slim");
+        let state = with_drives(&paths, &["C:"]);
+        let mut seen = Vec::new();
+        let r = slim_store(&state, &paths, None, &mut |p| seen.push(p)).unwrap();
+        assert!(!r.stopped && r.freed_bytes > 1 << 30, "{r:?}");
+        assert!(seen.windows(2).all(|w| w[0] < w[1]) && seen.last() == Some(&100.0));
+        // a scan afterwards sees it
+        let size = |d: &Shared| {
+            let s = read(d);
+            s.tree.node(s.tree.find(r"Windows\WinSxS").unwrap()).alloc
+        };
+        let before = size(&state.need(&paths, "C:").unwrap());
+        assert!(before - size(&scan(&paths, "C:")) >= r.freed_bytes / 2);
+        state.slim.cancel.store(true, Ordering::SeqCst);
+        assert!(slim_store(&state, &paths, None, &mut |_| {}).unwrap().stopped);
+        assert!(!state.helper_up() || helper::is_elevated());
     }
 
     #[test]

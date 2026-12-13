@@ -1,5 +1,5 @@
 // CLEAN's selection rules, pure (tested in select.test.ts).
-// One-click: an item can be checked unless it is in use; defaults = the backend's defaultOn (never admin items); a group's
+// One-click: an item can be checked unless it is in use; defaults = the backend's defaultOn; a group's
 // check is on / mixed / off over its checkable items. Several drives shown as one list: `merge`, ids prefixed by drive. Duplicates: nothing checked at first; every group keeps at least one copy unchecked (KEEP).
 import type { CleanGroup, CleanItem, DupeCopy, DupeGroup } from '../../api/types';
 
@@ -20,6 +20,22 @@ export function merge(parts: readonly { driveId: string; items: readonly CleanIt
 
 export function defaults(items: readonly CleanItem[]): Set<string> {
   return new Set(items.filter((i) => i.defaultOn && checkable(i)).map((i) => i.id));
+}
+
+/** The owner's own changes to the checks, by rule and path: node ids change with every scan. */
+export type Edits = Readonly<Record<string, boolean>>;
+const editKey = (i: CleanItem) => `${i.rule}|${i.path}`;
+export function editsOf(items: readonly CleanItem[], picks: ReadonlySet<string>, before: Edits): Edits {
+  const next: Record<string, boolean> = { ...before };
+  for (const i of items) {
+    if (!checkable(i)) continue;
+    if (picks.has(i.id) === i.defaultOn) delete next[editKey(i)]; else next[editKey(i)] = picks.has(i.id);
+  }
+  return next;
+}
+/** The checks of a new list: the defaults, and what the owner had changed. */
+export function carried(items: readonly CleanItem[], edits: Edits): Set<string> {
+  return new Set(items.filter((i) => checkable(i) && (edits[editKey(i)] ?? i.defaultOn)).map((i) => i.id));
 }
 
 /** What CLEAN would delete now: checked and still checkable. */

@@ -35,6 +35,18 @@ describe('AgentStore', () => {
     expect(s.get().cards.map((c) => [c.id, c.state])).toEqual([['c1', 'running'], ['c2', 'waiting']]);
   });
 
+  it('tells once when a command card ends, not for other cards or a loaded one', async () => {
+    const { api, push } = fake({ state: async () => ({ keySet: true, keys: { deepseek: true, anthropic: false }, model: 'deepseek-pro', turns: [], cards: [cmd({ id: 'old', state: 'done' })], busy: false }) });
+    const s = new AgentStore(api), ended = vi.fn();
+    s.onCommandEnd = ended;
+    await s.start();
+    for (const state of ['waiting', 'running', 'running', 'done', 'done'] as const) push({ kind: 'card', data: cmd({ state }) });
+    expect(ended.mock.calls.map(([c]) => [c.id, c.state])).toEqual([['c1', 'done']]);
+    push({ kind: 'card', data: cmd({ state: 'running' }) });
+    push({ kind: 'card', data: cmd({ state: 'failed' }) });
+    expect(ended).toHaveBeenCalledTimes(2);
+  });
+
   it('pending = cards in waiting or confirm', () => {
     const s = new AgentStore(fake().api);
     const trash = (state: AgentCard['state'], id: string): AgentCard => ({ id, turnId: 't', kind: 'trash', state, at: 1, items: [] });

@@ -86,7 +86,7 @@ export function CleanSettings({ api, settings, save }: { api: Api; settings: Set
             })}
             {!rules && !err && <span className="dj-code">…</span>}
           </div>
-          <p className="dj-set-hint t-small"><i className="pk-i pk-i--shield pk-i--12" />系统里有几项要管理员权限：默认不勾，清的时候问一次</p>
+          <p className="dj-set-hint t-small"><i className="pk-i pk-i--shield pk-i--12" />有几项要管理员权限：清的时候问一次，每次开 App 只问一次</p>
           <p className="dj-set-hint t-small"><i className="pk-i pk-i--bang pk-i--12" />回收站清了就找不回</p>
           {err && <p className="dj-set-err t-small" role="alert"><i className="pk-i pk-i--bang pk-i--12" />{err}</p>}
         </>))}

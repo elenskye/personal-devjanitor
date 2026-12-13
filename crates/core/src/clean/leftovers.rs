@@ -30,7 +30,7 @@ pub struct Installed {
 }
 
 /// Names that never tell anything apart (a folder called `Cache` is not claimed by "… Cache Cleaner").
-const STOP_WORDS: &[&str] = &[
+pub(crate) const STOP_WORDS: &[&str] = &[
     "cache",
     "caches",
     "data",
@@ -74,7 +74,7 @@ const STOP_WORDS: &[&str] = &[
 ];
 
 /// Folders Windows (or every machine) has: never leftovers.
-const ALWAYS: &[&str] = &[
+pub(crate) const ALWAYS: &[&str] = &[
     "microsoft",
     "packages",
     "temp",
@@ -200,7 +200,7 @@ impl Installed {
     }
 
     /// The machine (registry, running processes, PATH) or the sandbox's table.
-    fn read(mode: Mode) -> Installed {
+    pub fn read(mode: Mode) -> Installed {
         match mode {
             Mode::Sandbox => Installed::sandbox(),
             Mode::Real => {

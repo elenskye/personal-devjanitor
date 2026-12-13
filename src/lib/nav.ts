@@ -1,7 +1,7 @@
-// Current page lives in the URL hash (#/disk …) so a reload or a screenshot lands on it. No router library: five flat pages.
+// Current page lives in the URL hash (#/disk …) so a reload or a screenshot lands on it. No router library: six flat pages.
 import { useCallback, useEffect, useState } from 'react';
 
-export const PAGES = ['disk', 'clean', 'env', 'agent', 'set'] as const;
+export const PAGES = ['disk', 'clean', 'apps', 'env', 'agent', 'set'] as const;
 export type Page = (typeof PAGES)[number];
 export const DEFAULT_PAGE: Page = 'disk';
 
@@ -12,7 +12,7 @@ export function pageFromHash(hash: string): Page {
 
 export const hashOf = (p: Page) => `#/${p}`;
 
-/** Ctrl+1…5 → page, else null. Ignores Alt / Meta / Shift combos so system and IME shortcuts pass. */
+/** Ctrl+1…6 → page, else null. Ignores Alt / Meta / Shift combos so system and IME shortcuts pass. */
 export function pageForKey(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey'>): Page | null {
   if (!e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return null;
   const n = Number(e.key);

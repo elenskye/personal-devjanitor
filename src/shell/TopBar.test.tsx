@@ -61,7 +61,7 @@ describe('TopBar', () => {
   it('marks the active tab in a proper tablist and moves with arrow keys', () => {
     const { go } = setup('set');
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['DISK', 'CLEAN', 'ENV', 'AGENT', 'SET']);
+    expect(tabs.map((t) => t.textContent)).toEqual(['DISK', 'CLEAN', 'APPS', 'ENV', 'AGENT', 'SET']);
     const on = screen.getByRole('tab', { selected: true });
     expect(on.textContent).toBe('SET');
     expect(on.tabIndex).toBe(0);

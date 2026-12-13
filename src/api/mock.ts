@@ -1,6 +1,6 @@
 // Browser-only backend (?mock, or any page outside Tauri): no Rust. Drives are the design's invented ones;
 // settings live in localStorage so a reload keeps them.
-import type { AgentApi, Api, AppInfo, CleanApi, Drive, EnvApi, ItemApi, ListApi, ScanApi, Settings } from './types';
+import type { AgentApi, Api, AppInfo, AppsApi, CleanApi, Drive, EnvApi, ItemApi, ListApi, ScanApi, Settings } from './types';
 import { createMockUpdate } from './mock/update';
 
 const GiB = 1024 ** 3;
@@ -83,6 +83,18 @@ const env: EnvApi = {
   },
 };
 
+// APPS: ./mock/apps over the same trees
+const ap = () => Promise.all([import('./mock/apps'), be()]).then(([m, b]) => m.mockApps(b));
+const apps: AppsApi = {
+  list: () => ap().then((a) => a.list()),
+  uninstall: (ids) => ap().then((a) => a.uninstall(ids)),
+  next: (id) => ap().then((a) => a.next(id)),
+  stop: () => ap().then((a) => a.stop()),
+  recycle: (ids) => ap().then((a) => a.recycle(ids)),
+  forget: (id) => ap().then((a) => a.forget(id)),
+  onStep: (cb) => ap().then((a) => a.onStep(cb)),
+};
+
 // Phase 7: the scripted Agent (./mock/agent) over the same backend; loaded on first use like the backend itself.
 const ag = () => Promise.all([import('./mock/agent'), be()]).then(([m, b]) => m.mockAgent(b));
 const agent: AgentApi = {
@@ -118,6 +130,7 @@ export const mockApi: Api = {
   clean,
   list,
   env,
+  apps,
   agent,
   update,
   win: { minimize: noop, toggleMaximize: noop, close: noop, isMaximized: async () => false, onResized: async () => () => {} },

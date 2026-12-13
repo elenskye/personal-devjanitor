@@ -5,8 +5,8 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   AgentCard, AgentRule, AgentSkill, AgentState, AgentTurn,
-  Api, AppInfo, CleanItem, CleanProgress, CleanReport, CleanRule, Drive, DupeProgress, DupeResult, EnvReport, Leftover, ListApi, ListResult, MapData, NodeInfo, Page,
-  RecycleManyResult, RecycleResult, Row, ScanEvent, ScanFailure, ScanProgress, ScanSummary, SearchResult, Settings, SlimReport, StoredScan, SystemItem, TypeRow, UpdateInfo,
+  Api, AppInfo, AppStep, AppsReport, CleanItem, CleanProgress, CleanReport, CleanRule, Drive, DupeProgress, DupeResult, EnvReport, Leftover, ListApi, ListResult, MapData, NodeInfo, Page,
+  RecycleManyResult, RecycleResult, Residue, ResidueReport, Row, ScanEvent, ScanFailure, ScanProgress, ScanSummary, SearchResult, Settings, SlimReport, StoredScan, SystemItem, TypeRow, UpdateInfo,
 } from './types';
 
 // Window calls need capabilities on the Rust side: core:window:allow-minimize, -toggle-maximize, -close, -is-maximized,
@@ -77,6 +77,15 @@ export const tauriApi: Api = {
     onDupes,
   },
   env: { report: () => invoke<EnvReport>('env_report') },
+  apps: {
+    list: () => invoke<AppsReport>('apps_list'),
+    uninstall: (ids) => invoke<{ steps: AppStep[]; residues: Residue[] }>('apps_uninstall', { ids }),
+    next: (id) => invoke<void>('apps_next', { id }),
+    stop: () => invoke<void>('apps_stop'),
+    recycle: (ids) => invoke<ResidueReport>('apps_recycle', { ids }),
+    forget: (id) => invoke<{ backup: string; residues: Residue[] }>('apps_forget', { id }),
+    onStep: async (cb) => listen<AppStep>('apps://step', (e) => cb(e.payload)),
+  },
   agent: {
     state: () => invoke<AgentState>('agent_state'),
     ask: (text, context) => invoke<AgentTurn>('agent_ask', { text, context }),

@@ -12,6 +12,8 @@ import { DiskPage } from './pages/disk/DiskPage';
 import { DiskStore, useDisk } from './pages/disk/store';
 import { CleanPage } from './pages/clean/CleanPage';
 import { CleanStore } from './pages/clean/store';
+import { AppsPage } from './pages/apps/AppsPage';
+import { AppsStore } from './pages/apps/store';
 import { EnvPage } from './pages/env/EnvPage';
 import { EnvStore } from './pages/env/store';
 import { SetPage } from './pages/SetPage';
@@ -28,6 +30,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
   // DISK's state outlives the page: switching to SET and back keeps the map, the tree and a running scan
   const [disk] = useState(() => new DiskStore(api));
   const [clean] = useState(() => new CleanStore(api, disk));
+  const [apps] = useState(() => new AppsStore(api, disk));
   const [env] = useState(() => new EnvStore(api));
   const [agent] = useState(() => new AgentStore(api));
   const pending = useAgent(agent, selectPending);
@@ -73,6 +76,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
   const stage: Record<Page, ReactNode> = {
     disk: <DiskPage store={disk} agent={agent} theme={theme} />,
     clean: <CleanPage store={clean} disk={disk} settings={settings} />,
+    apps: <AppsPage store={apps} disk={disk} go={go} />,
     env: <EnvPage store={env} disk={disk} agent={agent} go={go} />,
     agent: <AgentPage agent={agent} disk={disk} theme={theme} go={go} />,
     set: <SetPage pref={pref} setPref={setPref} info={info} settings={settings} save={saveSettings} api={api} agent={agent} update={update} />,

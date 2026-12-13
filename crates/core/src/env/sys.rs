@@ -353,15 +353,15 @@ pub fn split_path(s: &str) -> Vec<String> {
 }
 
 #[cfg(windows)]
-mod reg {
+pub(crate) mod reg {
     use super::Distro;
     use windows::core::HSTRING;
     use windows::Win32::Foundation::{
         ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND, WIN32_ERROR,
     };
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ,
-        RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+        RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
+        HKEY_LOCAL_MACHINE, KEY_READ, REG_BINARY, RRF_NOEXPAND, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
     };
 
     const USER_ENV: &str = "Environment";
@@ -369,7 +369,7 @@ mod reg {
     const LXSS: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
 
     /// A string value (REG_SZ or REG_EXPAND_SZ, not expanded).
-    fn string(root: HKEY, key: &str, name: &str) -> Option<String> {
+    pub fn string(root: HKEY, key: &str, name: &str) -> Option<String> {
         try_string(root, key, name).ok().flatten()
     }
 
@@ -398,6 +398,65 @@ mod reg {
         }
         let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         Ok(Some(String::from_utf16_lossy(&buf[..end])).filter(|s| !s.is_empty()))
+    }
+
+    /// A REG_DWORD value.
+    pub fn dword(root: HKEY, key: &str, name: &str) -> Option<u32> {
+        let (mut v, mut len) = (0u32, 4u32);
+        // SAFETY: `v` holds `len` bytes; strings outlive the call.
+        let r = unsafe {
+            RegGetValueW(
+                root,
+                &HSTRING::from(key),
+                &HSTRING::from(name),
+                RRF_RT_REG_DWORD,
+                None,
+                Some((&raw mut v).cast()),
+                Some(&mut len),
+            )
+        };
+        r.is_ok().then_some(v)
+    }
+
+    /// Names and bytes of `key`'s binary values.
+    pub fn binary_values(root: HKEY, key: &str) -> Vec<(String, Vec<u8>)> {
+        let mut out = Vec::new();
+        let mut k = HKEY::default();
+        // SAFETY: `k` receives an opened handle, closed below.
+        if unsafe { RegOpenKeyExW(root, &HSTRING::from(key), None, KEY_READ, &mut k) }.is_err() {
+            return out;
+        }
+        let (mut name, mut data) = (vec![0u16; 16_384], vec![0u8; 4096]);
+        for i in 0..MAX_KEYS {
+            let (mut n, mut d, mut ty) = (name.len() as u32, data.len() as u32, 0u32);
+            // SAFETY: `name` holds `n` UTF-16 units, `data` holds `d` bytes.
+            let r = unsafe {
+                RegEnumValueW(
+                    k,
+                    i,
+                    Some(windows::core::PWSTR(name.as_mut_ptr())),
+                    &mut n,
+                    None,
+                    Some(&mut ty),
+                    Some(data.as_mut_ptr()),
+                    Some(&mut d),
+                )
+            };
+            if r == ERROR_MORE_DATA {
+                continue; // longer than any we want
+            }
+            if r.is_err() {
+                break;
+            }
+            if ty == REG_BINARY.0 {
+                out.push((String::from_utf16_lossy(&name[..n as usize]), data[..d as usize].to_vec()));
+            }
+        }
+        // SAFETY: opened above.
+        unsafe {
+            let _ = RegCloseKey(k);
+        }
+        out
     }
 
     pub fn user_or_machine_var(name: &str) -> Option<String> {
@@ -447,7 +506,7 @@ mod reg {
     }
 
     /// The names of `key`'s subkeys (at most [`MAX_KEYS`]), as far as they can be read.
-    fn subkeys(root: HKEY, key: &str) -> Vec<String> {
+    pub fn subkeys(root: HKEY, key: &str) -> Vec<String> {
         read_subkeys(root, key).0
     }
 
@@ -491,8 +550,8 @@ mod reg {
         (out, end)
     }
 
-    const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
-    const UNINSTALL_32: &str = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
+    pub const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+    pub const UNINSTALL_32: &str = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
     const SERVICES: &str = r"SYSTEM\CurrentControlSet\Services";
     const APPX: &str =
         r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";

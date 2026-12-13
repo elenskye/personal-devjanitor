@@ -39,7 +39,7 @@ describe('App (mock)', () => {
 
   it('AGENT opens on its own page: an empty conversation, the map and the cards list', async () => {
     render(<App />);
-    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '4', ctrlKey: true })); });
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '5', ctrlKey: true })); });
     expect(await screen.findByRole('region', { name: 'Agent' })).toBeTruthy();
     expect(screen.getByRole('region', { name: '这个对话的卡片' })).toBeTruthy();
     expect(screen.getByRole('tabpanel').textContent).not.toContain('Phase');
@@ -47,7 +47,7 @@ describe('App (mock)', () => {
 
   it('ENV opens on its own page (modules from the mock report)', async () => {
     render(<App />);
-    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '3', ctrlKey: true })); });
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '4', ctrlKey: true })); });
     expect(await screen.findByRole('region', { name: 'LANG' })).toBeTruthy();
     expect(screen.getByRole('tabpanel').textContent).not.toContain('Phase');
   });
@@ -62,7 +62,7 @@ describe('App (mock)', () => {
 
   it('SET → 浅色 redraws the root and persists through the api', async () => {
     const { container } = render(<App />);
-    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '5', ctrlKey: true })); });
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '6', ctrlKey: true })); });
     expect(container.querySelector('.dj')!.getAttribute('data-theme')).toBe('dark');
     fireEvent.click(await screen.findByRole('radio', { name: '浅色' }));
     expect(container.querySelector('.dj')!.getAttribute('data-theme')).toBe('light');

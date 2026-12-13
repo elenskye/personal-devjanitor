@@ -17,10 +17,11 @@ describe('pageFromHash', () => {
 });
 
 describe('pageForKey', () => {
-  it('maps Ctrl+1…5 only', () => {
+  it('maps Ctrl+1…6 only', () => {
     expect(pageForKey(key('1'))).toBe('disk');
-    expect(pageForKey(key('5'))).toBe('set');
-    expect(pageForKey(key('6'))).toBeNull();
+    expect(pageForKey(key('3'))).toBe('apps');
+    expect(pageForKey(key('6'))).toBe('set');
+    expect(pageForKey(key('7'))).toBeNull();
     expect(pageForKey(key('2', { ctrlKey: false }))).toBeNull();
     expect(pageForKey(key('2', { shiftKey: true }))).toBeNull();
     expect(pageForKey(key('2', { altKey: true }))).toBeNull();
@@ -40,7 +41,7 @@ describe('useHashPage', () => {
     act(() => { window.location.hash = '#/clean'; window.dispatchEvent(new HashChangeEvent('hashchange')); });
     expect(result.current[0]).toBe('clean');
 
-    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '4', ctrlKey: true })); });
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '5', ctrlKey: true })); });
     expect(result.current[0]).toBe('agent');
     expect(window.location.hash).toBe('#/agent');
   });

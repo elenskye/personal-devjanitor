@@ -60,7 +60,7 @@ export class MockBackend implements ScanApi, ItemApi {
   drives(): Drive[] { return MOCK_DRIVES.map((d) => ({ ...d, usedBytes: this.usedOf(d.id) })); }
   private usedOf(id: string) { return this.used.get(id) ?? this.drive(id).usedBytes; }
   /** After a clean run / recycle: the volume shrinks by what was deleted for good; a fresh summary of the same scan. */
-  private changed(id: string, deleted: number): ScanSummary {
+  changed(id: string, deleted: number): ScanSummary {
     this.used.set(id, Math.max(0, this.usedOf(id) - deleted));
     const old = this.stored.get(id)!;
     const s = this.summarize(id, old.tookMs, old.finishedAt, old.source, old.fallback, old.denied);

@@ -35,6 +35,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+mod apps;
 mod update;
 
 /// Error as the page receives it (`invoke` rejects with this object).
@@ -144,6 +145,7 @@ impl AppState {
         scan.cancel.store(true, Ordering::SeqCst);
         scan.dupes.cancel.store(true, Ordering::SeqCst);
         scan.slim.cancel.store(true, Ordering::SeqCst);
+        scan.apps.stop();
         if let Ok(a) = &self.agent {
             a.stop();
         }
@@ -339,6 +341,7 @@ struct ScanState {
     /// Cleans, recycles and SLIM running now (see [`Cleaning`]).
     cleaning: AtomicUsize,
     slim: SlimState,
+    apps: apps::AppsState,
 }
 
 type MsiKnown = Option<Arc<std::collections::HashSet<String>>>;
@@ -1425,8 +1428,8 @@ async fn env_report(state: State<'_, AppState>) -> CmdResult<EnvReport> {
     blocking(move || env_now(&scan, &paths)).await
 }
 
-fn env_now(scan: &ScanState, paths: &Paths) -> CmdResult<EnvReport> {
-    let ctx = scan.ctx();
+/// `f` with every scanned drive's tree.
+fn with_trees<T>(scan: &ScanState, paths: &Paths, f: impl FnOnce(&[env::DriveTree]) -> T) -> CmdResult<T> {
     engine::list(paths)?;
     let ids = scan.scanned(paths);
     let mut shared = Vec::new();
@@ -1440,8 +1443,13 @@ fn env_now(scan: &ScanState, paths: &Paths) -> CmdResult<EnvReport> {
         .iter()
         .map(|s| env::DriveTree { drive_id: &s.meta.drive, letter: s.letter, tree: &s.tree, labels: &s.labels })
         .collect();
+    Ok(f(&drives))
+}
+
+fn env_now(scan: &ScanState, paths: &Paths) -> CmdResult<EnvReport> {
+    let ctx = scan.ctx();
     let sys = env::Sys::for_mode(ctx.mode, paths);
-    Ok(env::report(&sys, &drives, &ctx.env, &ctx.settings))
+    with_trees(scan, paths, |drives| env::report(&sys, drives, &ctx.env, &ctx.settings))
 }
 
 /// The Windows folder picker; the folder as the app names it (sandbox: a fake drive's folder → `C:\…`).
@@ -1689,6 +1697,12 @@ pub fn run() {
             dupes_result,
             items_recycle,
             env_report,
+            apps::apps_list,
+            apps::apps_uninstall,
+            apps::apps_next,
+            apps::apps_stop,
+            apps::apps_recycle,
+            apps::apps_forget,
             pick_folder,
             agent_state,
             agent_ask,

@@ -326,8 +326,8 @@ pub mod win {
     use windows::Win32::UI::Shell::{
         FileOpenDialog, FileOperation, IFileOpenDialog, IFileOperation, IFileOperationProgressSink, IShellItem,
         SHCreateItemFromParsingName, ShellExecuteW, COPYENGINE_E_USER_CANCELLED, FOFX_EARLYFAILURE,
-        FOFX_RECYCLEONDELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_SILENT, FOF_WANTNUKEWARNING, FOS_FORCEFILESYSTEM,
-        FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+        FOFX_RECYCLEONDELETE, FOFX_SHOWELEVATIONPROMPT, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_SILENT,
+        FOF_WANTNUKEWARNING, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -345,7 +345,7 @@ pub mod win {
     }
 
     /// Runs `f` on a thread of its own with COM initialised single-threaded.
-    fn sta<T: Send + 'static>(name: &str, f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    pub(crate) fn sta<T: Send + 'static>(name: &str, f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
         let label = name.to_owned();
         std::thread::Builder::new()
             .name(label.clone())
@@ -362,7 +362,7 @@ pub mod win {
             .unwrap_or_else(|_| Err(Error::Refused(format!("the {label} thread panicked"))))
     }
 
-    fn wide(s: &str) -> Vec<u16> {
+    pub(crate) fn wide(s: &str) -> Vec<u16> {
         std::ffi::OsStr::new(s).encode_wide().chain([0]).collect()
     }
 
@@ -425,8 +425,14 @@ pub mod win {
         unsafe {
             let op: IFileOperation =
                 CoCreateInstance(&FileOperation, None, CLSCTX_ALL).map_err(|e| com("IFileOperation", e))?;
-            let mut flags =
-                FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_SILENT | FOFX_RECYCLEONDELETE;
+            // FOFX_SHOWELEVATIONPROMPT: what only an administrator may move (an uninstalled app's folder in
+            // Program Files) makes Windows ask, instead of failing because of FOF_SILENT
+            let mut flags = FOF_ALLOWUNDO
+                | FOF_NOCONFIRMATION
+                | FOF_WANTNUKEWARNING
+                | FOF_SILENT
+                | FOFX_RECYCLEONDELETE
+                | FOFX_SHOWELEVATIONPROMPT;
             if early {
                 flags |= FOFX_EARLYFAILURE;
             }

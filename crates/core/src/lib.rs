@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod agent;
+pub mod apps;
 pub mod clean;
 pub mod db;
 pub mod drives;

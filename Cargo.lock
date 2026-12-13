@@ -695,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "devjanitor"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "devjanitor-core",
  "serde",
@@ -708,7 +708,7 @@ dependencies = [
 
 [[package]]
 name = "devjanitor-core"
-version = "1.0.2"
+version = "1.0.3"
 dependencies = [
  "reqwest",
  "rusqlite",

@@ -6,6 +6,8 @@
 //! - `clean`: one admin rule of the one-click table (`clean::rules`, `admin: true`). The helper looks the
 //!   rule up in its own copy of the table and refuses any path that isn't one of that rule's places.
 //! - `run`: the PowerShell line of an admin COMMAND card the owner approved and confirmed.
+//! - `move`: a program's folder to or from `<drive>:\Moved` (a MOVE card, confirmed). The helper checks the
+//!   places again itself (`relocate::admin_here`).
 //!
 //! Wire format (both ends in this module, tested off Windows over in-memory buffers / a socket pair):
 //!
@@ -16,10 +18,11 @@
 //! scan     0x10  letter u8 (ASCII 'A'..='Z')           UI → helper
 //! quit     0x11                                        UI → helper (EOF means the same)
 //! cancel   0x12                                        UI → helper, during a scan or run: stop it (a scan
-//!                                                      ends with error `cancelled`, a run with `exit`);
+//!                                                      or move ends with error `cancelled`, a run with `exit`);
 //!                                                      ignored between requests
 //! clean    0x13  letter u8 · rule str16 · n u32 · str16 × n (paths below the drive root)
 //! run      0x14  script str32
+//! move     0x15  flags u8 (1 back, 2 link) · from str16 · to str16
 //! progress 0x20  entries · bytes · done · total u64    helper → UI
 //! entries  0x21  count u32 · entry × count             helper → UI, up to BATCH per frame
 //! done     0x22  records · in_use · bad · used u64      helper → UI, ends a scan (used: u64::MAX = unknown)
@@ -28,6 +31,8 @@
 //!                still on disk, lower-case)            helper → UI, ends a clean
 //! output   0x25  bytes                                 helper → UI, during a run; empty = still running
 //! exit     0x26  kind u8 (0 code, 1 no code, 2 stopped, 3 idle, 4 timeout) · code i32   ends a run
+//! moving   0x27  phase u8 (0 copy, 1 check, 2 swap, 3 delete) · done u64 · total u64    during a move, also as a heartbeat
+//! moved    0x28  files u64 · bytes u64 · has u8 [str32 what is left of the old copy]      ends a move
 //! entry    = id u64 · parent u64 · flags u8 (1 dir, 2 has key) · len u64 · alloc u64 · modified u64
 //!            · attrs u32 · [file_key u64] · name str16
 //! strN     = byte length uN LE · UTF-8
@@ -45,6 +50,7 @@ use super::{mft, Entry, Progress, ReadAt};
 use crate::agent::proc::{self, Killed};
 use crate::clean::run::Outcome as Cleaned;
 use crate::error::{Error, Result};
+use crate::relocate::{Fail, Moved, Order, Phase, Progress as Moving};
 use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -55,7 +61,7 @@ pub const HELPER_ARG: &str = "--scan-helper";
 /// Every pipe the UI creates is `<prefix><ui pid>-<16 hex digits>`.
 pub const PIPE_PREFIX: &str = r"\\.\pipe\devjanitor-scan-";
 /// Bump on any change to the frames above: an old helper and a new UI then refuse each other.
-pub const PROTOCOL_VERSION: u16 = 5;
+pub const PROTOCOL_VERSION: u16 = 6;
 const MAGIC: [u8; 4] = *b"DJSH";
 /// Largest accepted frame payload.
 pub const MAX_FRAME: usize = 64 << 20;
@@ -75,6 +81,7 @@ mod tag {
     pub const CANCEL: u8 = 0x12;
     pub const CLEAN: u8 = 0x13;
     pub const RUN: u8 = 0x14;
+    pub const MOVE: u8 = 0x15;
     pub const PROGRESS: u8 = 0x20;
     pub const ENTRIES: u8 = 0x21;
     pub const DONE: u8 = 0x22;
@@ -82,6 +89,8 @@ mod tag {
     pub const CLEANED: u8 = 0x24;
     pub const OUTPUT: u8 = 0x25;
     pub const EXIT: u8 = 0x26;
+    pub const MOVING: u8 = 0x27;
+    pub const MOVED: u8 = 0x28;
 }
 
 const FLAG_DIR: u8 = 1;
@@ -102,6 +111,7 @@ pub enum Request {
     Run {
         script: String,
     },
+    Move(Order),
     Quit,
     Cancel,
 }
@@ -115,6 +125,8 @@ pub enum Response {
     Cleaned(Cleaned),
     Output(Vec<u8>),
     Exit(proc::Outcome),
+    Moving(Moving),
+    Moved(Moved),
     /// The request failed on the helper's side; `code` is an [`Error::code`].
     Error {
         code: String,
@@ -294,6 +306,13 @@ impl Request {
                 enc.str32(script);
                 enc.0
             }
+            Request::Move(o) => {
+                let mut enc = Enc::new(tag::MOVE);
+                enc.u8(u8::from(o.back) | u8::from(o.link) << 1);
+                enc.str16(&o.from)?;
+                enc.str16(&o.to)?;
+                enc.0
+            }
             Request::Quit => vec![tag::QUIT],
             Request::Cancel => vec![tag::CANCEL],
         })
@@ -309,6 +328,11 @@ impl Request {
                 Request::Clean { letter: char::from(dec.u8()?), rule: dec.str16()?, targets: get_list(&mut dec)? }
             }
             tag::RUN => Request::Run { script: dec.str32()? },
+            tag::MOVE => {
+                let f = dec.u8()?;
+                let (back, link) = (f & 1 != 0, f & 2 != 0);
+                Request::Move(Order { back, link, from: dec.str16()?, to: dec.str16()? })
+            }
             tag::QUIT => Request::Quit,
             tag::CANCEL => Request::Cancel,
             t => return Err(proto(format!("unknown request tag {t:#04x}"))),
@@ -375,6 +399,23 @@ impl Response {
                 enc.u32(o.code.unwrap_or(0) as u32);
                 enc.0
             }
+            Response::Moving(p) => {
+                let mut enc = Enc::new(tag::MOVING);
+                enc.u8(p.phase as u8);
+                enc.u64(p.done);
+                enc.u64(p.total);
+                enc.0
+            }
+            Response::Moved(m) => {
+                let mut enc = Enc::new(tag::MOVED);
+                enc.u64(m.files);
+                enc.u64(m.bytes);
+                enc.u8(u8::from(m.left.is_some()));
+                if let Some(l) = &m.left {
+                    enc.str32(l);
+                }
+                enc.0
+            }
             Response::Error { code, message } => {
                 let mut enc = Enc::new(tag::ERROR);
                 enc.str16(code)?;
@@ -436,6 +477,21 @@ impl Response {
                 };
                 Response::Exit(proc::Outcome { code, killed })
             }
+            tag::MOVING => {
+                let phase = match dec.u8()? {
+                    0 => Phase::Copy,
+                    1 => Phase::Check,
+                    2 => Phase::Swap,
+                    3 => Phase::Delete,
+                    p => return Err(proto(format!("unknown move phase {p}"))),
+                };
+                Response::Moving(Moving { phase, done: dec.u64()?, total: dec.u64()? })
+            }
+            tag::MOVED => Response::Moved(Moved {
+                files: dec.u64()?,
+                bytes: dec.u64()?,
+                left: if dec.u8()? != 0 { Some(dec.str32()?) } else { None },
+            }),
             tag::ERROR => Response::Error { code: dec.str16()?, message: dec.str32()? },
             t => return Err(proto(format!("unknown response tag {t:#04x}"))),
         };
@@ -534,11 +590,15 @@ pub type CleanFn<'a> = dyn FnMut(char, &str, &[String]) -> Result<Cleaned> + 'a;
 pub type RunFn<'a> =
     dyn FnMut(&str, &AtomicBool, &mut dyn FnMut(&[u8]), &mut dyn FnMut()) -> std::io::Result<proc::Outcome> + 'a;
 
-/// The helper's three jobs.
+/// What the helper runs for one `move` request; the callback gets progress.
+pub type MoveFn<'a> = dyn FnMut(&Order, &AtomicBool, &mut dyn FnMut(Moving)) -> std::result::Result<Moved, Fail> + 'a;
+
+/// The helper's four jobs.
 pub struct Work<'a> {
     pub scan: &'a mut ScanFn<'a>,
     pub clean: &'a mut CleanFn<'a>,
     pub run: &'a mut RunFn<'a>,
+    pub relocate: &'a mut MoveFn<'a>,
 }
 
 /// A volume whose reads fail once `cancel` is set: how a running $MFT read is stopped.
@@ -565,6 +625,12 @@ pub fn serve(r: &mut dyn Read, w: &mut dyn Write, work: &mut Work, pending: &mut
             Some(Request::Cancel) => continue, // what it was meant for has ended already
             Some(Request::Run { script }) => {
                 if serve_run(r, w, &script, work.run, pending)? {
+                    return Ok(());
+                }
+                continue;
+            }
+            Some(Request::Move(order)) => {
+                if serve_move(r, w, &order, work.relocate, pending)? {
                     return Ok(());
                 }
                 continue;
@@ -677,6 +743,45 @@ fn serve_run(
     };
     write_response(o.w, &end)?;
     Ok(quit.get())
+}
+
+/// One `move`: progress as it goes, stopped by `cancel`, `quit` or a UI that went away (once the new copy has
+/// taken over it runs to its end). True: the UI wants the helper gone.
+fn serve_move(
+    r: &mut dyn Read,
+    w: &mut dyn Write,
+    order: &Order,
+    relocate: &mut MoveFn,
+    pending: &mut dyn FnMut() -> bool,
+) -> Result<bool> {
+    let stop = AtomicBool::new(false);
+    let mut quit = false;
+    let mut out = Out { w: &mut *w, batch: Vec::new(), err: None };
+    let result = relocate(order, &stop, &mut |p| {
+        out.send(&Response::Moving(p));
+        if out.err.is_none() && pending() {
+            match read_request(r) {
+                Ok(Some(Request::Cancel)) => {}
+                Ok(None | Some(Request::Quit)) => quit = true,
+                Ok(Some(_)) => out.err = Some(proto("another request during a move")),
+                Err(e) => out.err = Some(e),
+            }
+            stop.store(true, Ordering::SeqCst);
+        }
+        if out.err.is_some() {
+            stop.store(true, Ordering::SeqCst);
+        }
+    });
+    if let Some(e) = out.err {
+        return Err(e);
+    }
+    let end = match result {
+        Ok(m) => Response::Moved(m),
+        Err(Fail::Stopped) => error_response(&Error::Cancelled),
+        Err(Fail::Failed(why)) => error_response(&Error::Refused(why)),
+    };
+    write_response(out.w, &end)?;
+    Ok(quit)
 }
 
 /// The helper's output during one request: pending entries and the first write error.
@@ -794,6 +899,31 @@ pub fn client_run(
     }
 }
 
+/// UI side of one move (errors as in [`client_scan`]; `refused`: why it didn't, nothing changed).
+pub fn client_move(
+    r: &mut dyn Read,
+    w: &mut dyn Write,
+    order: &Order,
+    stop: &AtomicBool,
+    on: &mut dyn FnMut(Moving),
+) -> Result<Result<Moved>> {
+    write_request(w, &Request::Move(order.clone()))?;
+    let mut asked = false;
+    loop {
+        if !asked && stop.load(Ordering::Relaxed) {
+            write_request(w, &Request::Cancel)?;
+            asked = true;
+        }
+        match read_response(r)? {
+            None => return Err(proto("helper closed the pipe during a move")),
+            Some(Response::Moving(p)) => on(p),
+            Some(Response::Moved(m)) => return Ok(Ok(m)),
+            Some(Response::Error { code, message }) => return Ok(Err(remote_error(&code, message))),
+            Some(_) => return Err(proto("not an answer to a move")),
+        }
+    }
+}
+
 // ---- pipe names, arguments ----
 
 /// A fresh pipe name for this process.
@@ -858,6 +988,7 @@ fn helper_main(pipe_name: &str) -> Result<()> {
             },
             clean: &mut |letter, rule, targets| crate::clean::run::admin_here(letter, rule, targets),
             run: &mut |script, stop, on, tick| run_here(script, stop, on, tick),
+            relocate: &mut |order, stop, on| crate::relocate::admin_here(order, stop, on),
         },
         &mut || win::pending(&pipe),
     )
@@ -1019,6 +1150,24 @@ impl HelperClient {
         #[cfg(not(windows))]
         let res: Result<Result<proc::Outcome>> = {
             let _ = (script, stop, on);
+            Err(proto("the scan helper runs on Windows only"))
+        };
+        self.settle(res)
+    }
+
+    /// Moves a program's folder in the helper. Errors as for [`scan`](Self::scan).
+    pub fn relocate(&mut self, order: &Order, stop: &AtomicBool, on: &mut dyn FnMut(Moving)) -> Result<Moved> {
+        if self.broken {
+            return Err(proto("the helper connection is closed"));
+        }
+        #[cfg(windows)]
+        let res = {
+            let (mut r, mut w) = (self.inner.pipe(), self.inner.pipe());
+            client_move(&mut r, &mut w, order, stop, on)
+        };
+        #[cfg(not(windows))]
+        let res: Result<Result<Moved>> = {
+            let _ = (order, stop, on);
             Err(proto("the scan helper runs on Windows only"))
         };
         self.settle(res)
@@ -1613,9 +1762,23 @@ mod tests {
         })
     }
 
+    fn fake_move(o: &Order, stop: &AtomicBool, on: &mut dyn FnMut(Moving)) -> std::result::Result<Moved, Fail> {
+        if !o.link {
+            return Err(Fail::Failed("不行".into()));
+        }
+        while o.back && !stop.load(Ordering::SeqCst) {
+            on(Moving { phase: Phase::Copy, done: 1, total: 2 });
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if stop.load(Ordering::SeqCst) {
+            return Err(Fail::Stopped);
+        }
+        Ok(Moved { files: 4, bytes: 5, left: Some(format!("{}>{}", o.from, o.to)) })
+    }
+
     macro_rules! fake_work {
         () => {
-            Work { scan: &mut fake_scan, clean: &mut fake_clean, run: &mut fake_run }
+            Work { scan: &mut fake_scan, clean: &mut fake_clean, run: &mut fake_run, relocate: &mut fake_move }
         };
     }
 
@@ -1753,6 +1916,19 @@ mod tests {
         let end = client.run("wait", &stop, &mut |_| {}).unwrap();
         assert_eq!(end.killed, Some(Killed::Stopped));
         assert!(client.run(&"x".repeat(MAX_SCRIPT + 1), &no, &mut |_| {}).is_err());
+        // move: its result, its refusal, stopped on the way
+        let order = |back, link| Order { from: "C:\\a".into(), to: "D:\\b".into(), back, link };
+        let m = client.relocate(&order(false, true), &no, &mut |_| {}).unwrap();
+        assert_eq!(m, Moved { files: 4, bytes: 5, left: Some("C:\\a>D:\\b".into()) });
+        assert!(
+            matches!(client.relocate(&order(false, false), &no, &mut |_| {}), Err(Error::Refused(w)) if w == "不行")
+        );
+        let halt = AtomicBool::new(false);
+        let r = client.relocate(&order(true, true), &halt, &mut |p| {
+            assert_eq!(p, Moving { phase: Phase::Copy, done: 1, total: 2 });
+            halt.store(true, Ordering::SeqCst);
+        });
+        assert!(matches!(r, Err(Error::Cancelled)));
         assert!(!client.is_broken());
         assert_eq!(client.scan('D', &no, &mut |_| {}, &mut |_| {}).unwrap().records, 3);
         drop(client); // sends quit

@@ -19,6 +19,7 @@ use super::{full, now_ms, resolve, short, size, user_folder, Privacy, World};
 use crate::clean::AgentClean;
 use crate::error::{Error, Result};
 use crate::mode::Mode;
+use crate::relocate::Fail;
 use rusqlite::Connection;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,7 +37,7 @@ const HISTORY: usize = 20;
 pub const DEFAULT_SKILL: &str = include_str!("skill.md");
 
 /// The fixed part's sections (`AgentSkill.fixed`): always sent after the SKILL, and they win.
-pub const FIXED: [&str; 5] = ["工具和三种卡片", "受保护的地方", "隐私文件夹", "只读命令清单", "不读文件内容"];
+pub const FIXED: [&str; 5] = ["工具和四种卡片", "受保护的地方", "隐私文件夹", "只读命令清单", "不读文件内容"];
 
 /// What the page hears.
 pub trait Sink: Send + Sync {
@@ -111,9 +112,9 @@ struct St {
     running: Option<Running>,
     /// Finished cards whose result waits for the running turn to end.
     queue: VecDeque<String>,
-    /// Running COMMAND cards' stop flags.
+    /// Running COMMAND and MOVE cards' stop flags.
     cmd_stops: HashMap<String, Arc<AtomicBool>>,
-    /// Bumped by NEW: threads of the old conversation drop what they still write.
+    /// Bumped by CLEAR: threads of the old conversation drop what they still write.
     epoch: u64,
     next: u64,
 }
@@ -285,10 +286,21 @@ impl Agent {
         Ok(self.start(st, turn, model))
     }
 
-    /// NEW: the old conversation is gone (running turn and commands stopped, waiting cards dropped).
+    /// CLEAR: the old conversation is gone (running turn and commands stopped, waiting cards dropped).
+    /// `busy` while a move runs.
     pub fn fresh(&self) -> Result<AgentState> {
         {
             let mut st = lock(&self.sh.st);
+            // its card is the only place that says where the folder went
+            for c in &st.cards {
+                let CardBody::Move(m) = &c.body else { continue };
+                if c.state == CardState::Running {
+                    return Err(Error::Busy("正在搬文件夹：搬完或点 STOP 再清".into()));
+                }
+                if super::moving::half_way(self.sh.world.as_ref(), m) {
+                    return Err(Error::Busy("有一个文件夹搬到一半：先在它的卡片上点 RETRY，搬完再清".into()));
+                }
+            }
             if let Some(run) = st.running.take() {
                 run.stop.store(true, Ordering::SeqCst);
             }
@@ -362,6 +374,16 @@ impl Agent {
                     c.took_ms = None;
                 }
             }
+            Do::RunMove => {
+                let moving = |c: &AgentCard| c.state == CardState::Running && matches!(c.body, CardBody::Move(_));
+                if st.cards.iter().any(moving) {
+                    return Err(Error::Busy("一次只搬一个：等另一张卡片搬完".into()));
+                }
+                if let CardBody::Move(m) = &mut card.body {
+                    super::moving::refresh(self.sh.world.as_ref(), m);
+                    (m.phase, m.done_bytes, m.total_bytes, m.detail) = (None, 0, 0, None);
+                }
+            }
             Do::Show | Do::RunTrash => {}
         }
         *st.card_mut(card_id).expect("found above") = card.clone();
@@ -372,6 +394,7 @@ impl Agent {
         match todo {
             Do::RunTrash => self.spawn_trash(&mut st, epoch, card_id),
             Do::RunCommand => self.spawn_command(&mut st, epoch, card_id),
+            Do::RunMove => self.spawn_move(&mut st, epoch, card_id),
             _ => {}
         }
         drop(st);
@@ -541,7 +564,7 @@ impl Agent {
         }
     }
 
-    /// Changes the running turn `id` of conversation `epoch` (dropped when it was stopped or NEW came),
+    /// Changes the running turn `id` of conversation `epoch` (dropped when it was stopped or CLEAR came),
     /// returning a snapshot.
     fn with_turn(&self, epoch: u64, id: &str, f: impl FnOnce(&mut AgentTurn)) -> Option<AgentTurn> {
         let mut st = lock(&self.sh.st);
@@ -597,8 +620,18 @@ impl Agent {
             let mut msgs = vec![Msg::new("system", system_prompt(&skill, world, &settings, &env, &st.rules, &privacy))];
             let Some(pos) = st.turns.iter().position(|t| t.id == id) else { return };
             let from = pos.saturating_sub(HISTORY);
-            for t in &st.turns[from..pos] {
-                msgs.push(Msg::new("user", user_text(t, &st.cards, &privacy, user.as_deref())));
+            for (i, t) in st.turns[from..pos].iter().enumerate() {
+                // a card says how it is now: what it said before is no longer known
+                let later = |x: &AgentTurn| x.from_card.is_some() && x.from_card == t.from_card;
+                let said = if st.turns[from + i + 1..=pos].iter().any(later) {
+                    format!(
+                        "（卡片 {} 跑过一次，你当时的回答在下面；后来又跑了，以后面的为准）",
+                        t.from_card.as_deref().unwrap_or("")
+                    )
+                } else {
+                    user_text(t, &st.cards, &privacy, user.as_deref())
+                };
+                msgs.push(Msg::new("user", said));
                 msgs.push(Msg::new("assistant", answer_text(t, &st.cards)));
             }
             msgs.push(Msg::new("user", user_text(&st.turns[pos], &st.cards, &privacy, user.as_deref())));
@@ -903,6 +936,41 @@ impl Agent {
             })
             .expect("spawn agent command");
     }
+
+    fn spawn_move(&self, st: &mut MutexGuard<'_, St>, epoch: u64, card_id: &str) {
+        let stop = Arc::new(AtomicBool::new(false));
+        st.cmd_stops.insert(card_id.to_owned(), stop.clone());
+        let me = self.clone();
+        let id = card_id.to_owned();
+        std::thread::Builder::new()
+            .name("agent-move".into())
+            .spawn(move || {
+                let Some(card) = me.with_card(epoch, &id, |_| {}) else { return };
+                let CardBody::Move(body) = &card.body else { return };
+                let privacy = Privacy::new(&me.sh.world.settings());
+                let moved = super::moving::run(me.sh.world.as_ref(), &privacy, body, &stop, &mut |p| {
+                    let snap = me.with_card(epoch, &id, |c| {
+                        if let CardBody::Move(m) = &mut c.body {
+                            (m.phase, m.done_bytes, m.total_bytes) = (Some(p.phase), p.done, p.total);
+                        }
+                    });
+                    if let Some(c) = snap {
+                        me.sh.sink.card(&c);
+                    }
+                });
+                me.card_done(epoch, &id, |c| {
+                    let CardBody::Move(m) = &mut c.body else { return };
+                    m.resume = moved.is_err() && super::moving::half_way(me.sh.world.as_ref(), m);
+                    c.state = if moved.is_ok() { CardState::Done } else { CardState::Failed };
+                    m.detail = match moved {
+                        Ok(m) => m.left,
+                        Err(Fail::Stopped) => Some("停了，没搬：原来的没动".into()),
+                        Err(Fail::Failed(why)) => Some(why),
+                    };
+                });
+            })
+            .expect("spawn agent move");
+    }
 }
 
 // ---- what the model is told ----
@@ -910,12 +978,12 @@ impl Agent {
 /// Sent once, as the user, when an answer only talks about a card ([`talks_of_a_card`]).
 pub(super) const NUDGE: &str =
     "[程序提醒] 你刚才的回答还在问要不要出卡片（或者说出了，其实没出）。不用问「要不要出」：卡片本身就是在问用户，\
-不点不会执行。能做的现在就调 propose_trash / propose_command / propose_rule 出卡片；有几种做法、要用户选的用 ask_me；\
+不点不会执行。能做的现在就调 propose_trash / propose_command / propose_move / propose_rule 出卡片；有几种做法、要用户选的用 ask_me；\
 真没有能做的，用一句话说明。前面说过的不用重复。";
 
 pub(super) const NUDGE_CLAIM: &str =
     "[程序提醒] 你说卡片出了，但这一问里没有调用 propose_*，用户看不到任何卡片。现在直接调 propose_trash / \
-propose_command / propose_rule，别只用文字说；出不了就说明没出、为什么。";
+propose_command / propose_move / propose_rule，别只用文字说；出不了就说明没出、为什么。";
 
 /// Ends an answer that says a card is there when none is.
 const NO_CARD: &str = "\n\n（这一问没有出成新卡片。）";
@@ -961,12 +1029,14 @@ fn talks_of_a_card(answer: &str) -> bool {
 fn fixed_part(privacy: &Privacy) -> String {
     let mut s = String::from(
         "# 程序定的规矩（改不了；和上面的说明冲突时以这里为准）\n\n\
-## 工具和三种卡片\n\
+## 工具和四种卡片\n\
 - 只读的工具随便用：scan、folder、find、env、clean、command（只读命令）。它们不改任何东西，结果是名字、路径、大小、时间。\n\
-- 会改东西的只能提议，做成卡片，用户点了才执行：propose_trash（移到回收站，能还原）、propose_command（一条 PowerShell 命令）、propose_rule（给一键清理加一条规则）。\n\
+- 会改东西的只能提议，做成卡片，用户点了才执行：propose_trash（移到回收站，能还原）、propose_command（一条 PowerShell 命令）、propose_move（把文件夹搬到别的盘）、propose_rule（给一键清理加一条规则）。\n\
 - 看准了能做的，在这一问里直接出卡片，一次出全。别问「要不要出卡片」「要我清吗」「说一声我就出」：卡片本身就是在问，用户不点什么都不会动。\n\
 - 有几种做法、要用户选的，才用 ask_me 出问题卡片；不在回答里问。\n\
 - 要卸载整个程序：叫用户去 APPS 页勾上它点 UNINSTALL（跑它自己的卸载程序，再找剩下的文件夹），不出卡片，也别提议手删程序文件夹。\n\
+- 用户要搬东西、或者盘满了但大块的是还在用的：用 propose_move，一张卡片一个文件夹；别自己写复制、移动、mklink 的命令。程序自己能改位置的（Steam 库、Docker 的磁盘映像），告诉用户在它设置里改。要搬的程序先叫用户退出。因为有程序开着没搬成：告诉用户退出哪个、再点那张卡片的 RETRY，别出结束进程的命令。\n\
+- 搬不了的：Windows 自己的、带服务或驱动的、Office、Visual Studio（只能卸了重装到别的盘）、OneDrive。商店 App 出命令卡片：Get-AppxPackage *名字* | Move-AppxPackage -Volume D:。\n\
 - 卡片被拒绝时会告诉你原因：照原因改好马上再提，改不了再告诉用户。\n\
 - 命令出卡片前，程序会用 PowerShell 查一遍写法。带空格的名字和路径都加引号；几步用分号连成一行；不写要用户回答的命令。\n\
 - 删文件夹用 cmd /c rd /s /q \"…\"; if (Test-Path -LiteralPath \"…\") { throw \"没删干净\" }。删文件用 Remove-Item -LiteralPath \"…\"。Remove-Item 不加 -Force（只读、隐藏的文件除外）：它要先改文件属性，系统文件的副本会因此每个都报「访问被拒绝」。\n\

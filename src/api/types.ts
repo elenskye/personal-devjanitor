@@ -493,7 +493,7 @@ export interface AgentTurn {
   tookMs: number;
 }
 
-export type AgentCardKind = 'trash' | 'command' | 'rule' | 'ask';
+export type AgentCardKind = 'trash' | 'command' | 'move' | 'rule' | 'ask';
 /** waiting: yours to click · confirm: protected items checked, asking once more · running · done · partial (some items failed) · failed · skipped (SKIP / LATER). */
 export type AgentCardState = 'waiting' | 'confirm' | 'running' | 'done' | 'partial' | 'failed' | 'skipped';
 interface CardBase { id: string; turnId: string; state: AgentCardState; at: number }
@@ -535,6 +535,36 @@ export interface CommandCard extends CardBase {
   tookMs: number | null;
 }
 
+/** A folder to another drive, or back where it was. */
+export interface MoveCard extends CardBase {
+  kind: 'move';
+  /** Its own place ('C:\\Users\\me\\Projects\\x') and its place on the other drive ('D:\\Moved\\x'). */
+  from: string;
+  to: string;
+  /** `from` in the scan. */
+  nodeId: number | null;
+  /** known: Windows' location follows · app: a junction stays (`link`) · folder: nothing stays. */
+  what: 'known' | 'app' | 'folder';
+  link: boolean;
+  /** In Program Files: asks once more ('confirm'), the elevated helper moves it. */
+  admin: boolean;
+  files: number;
+  bytes: number;
+  why: string;
+  /** The drives to pick from, most room first; empty on a way back. */
+  drives: { id: string; label: string; free: number; to: string }[];
+  /** to → from: what a click does now, or what was done last. */
+  back: boolean;
+  proposedBack: boolean;
+  /** The app was closed in the middle: only RETRY. */
+  resume: boolean;
+  phase: 'copy' | 'check' | 'swap' | 'delete' | null;
+  doneBytes: number;
+  totalBytes: number;
+  /** failed: why · done: what of the old copy couldn't be deleted. */
+  detail: string | null;
+}
+
 export interface RuleCard extends CardBase {
   kind: 'rule';
   /** 'WebDriverManager 下的驱动'. */
@@ -560,7 +590,7 @@ export interface AskCard extends CardBase {
   answer: string | null;
 }
 
-export type AgentCard = TrashCard | CommandCard | RuleCard | AskCard;
+export type AgentCard = TrashCard | CommandCard | MoveCard | RuleCard | AskCard;
 
 /** A rule the Agent added (RULE card ADD), listed in SET and as the 'agent' group of one-click cleaning. */
 export interface AgentRule { id: string; name: string; pattern: string; rebuild: string; defaultOn: boolean; addedAt: number }
@@ -572,7 +602,7 @@ export interface AgentSkill { text: string; isDefault: boolean; defaultText: str
 export type Provider = 'deepseek' | 'anthropic';
 export type AgentKeys = Record<Provider, boolean>;
 
-/** The one conversation (NEW starts another; the old one is gone). */
+/** The one conversation (CLEAR deletes it). */
 export interface AgentState {
   /** The chosen model's Key is there. */
   keySet: boolean;
@@ -585,20 +615,22 @@ export interface AgentState {
 }
 
 export type CardAction =
-  | { act: 'approve'; items?: string[] }   // TRASH: the checked item ids (protected ones → state 'confirm' first) · COMMAND: run · RULE: add · ASK: needs option
-  | { act: 'confirm' }                     // in 'confirm': TRASH moves the protected ones too · admin COMMAND runs
-  | { act: 'back' }                        // in 'confirm': back to 'waiting'
+  | { act: 'approve'; items?: string[] }   // TRASH: the checked item ids (protected ones → state 'confirm' first) · COMMAND: run · MOVE: move · RULE: add · ASK: needs option
+  | { act: 'confirm' }                     // in 'confirm': TRASH moves the protected ones too · admin COMMAND / MOVE runs
+  | { act: 'back' }                        // in 'confirm': back to what it was
   | { act: 'answer'; option: string }      // ASK
   | { act: 'skip' }                        // SKIP / LATER
-  | { act: 'retry' }                       // TRASH partial / COMMAND failed
-  | { act: 'stop' }                        // COMMAND running
+  | { act: 'retry' }                       // TRASH partial / COMMAND or MOVE failed
+  | { act: 'stop' }                        // COMMAND running, MOVE until the new copy takes over
+  | { act: 'drive'; drive: string }        // MOVE waiting / failed: to this drive
+  | { act: 'moveBack' }                    // MOVE done: back where it was
   | { act: 'undo' };                       // RULE done
 
 // agent_state() -> AgentState
 // agent_ask(text, context | null) -> AgentTurn                 // errors noKey / busy; then agent://turn events
 // agent_stop() -> void                                         // the running turn ends 'stopped'
 // agent_retry(turnId) -> AgentTurn                             // a failed / stopped turn again (same ask)
-// agent_new() -> AgentState                                    // a fresh conversation; waiting cards are dropped
+// agent_new() -> AgentState                                    // CLEAR: the conversation is deleted; busy while a MOVE runs
 // agent_card(cardId, action: CardAction) -> AgentCard          // then agent://card events; a finished card's result goes to the model (a turn with fromCard)
 // agent_key_set(provider, key) -> void · agent_key_clear(provider) -> void   // Windows Credential Manager; never in app.db, logs or events
 // agent_skill_get() -> AgentSkill · agent_skill_set(text | null) -> AgentSkill   // null = back to the default

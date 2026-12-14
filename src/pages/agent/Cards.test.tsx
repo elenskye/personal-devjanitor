@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { AskCard } from '../../api/types';
-import { AskView, CommandView, RuleView, TrashView } from './Cards';
-import { cmd, rule, trash } from './fixtures';
+import { AskView, CommandView, MoveView, RuleView, TrashView } from './Cards';
+import { cmd, move, rule, trash } from './fixtures';
 
 const btn = (n: string | RegExp) => screen.getByRole('button', { name: n });
 const none = (n: string | RegExp) => expect(screen.queryByRole('button', { name: n })).toBeNull();
@@ -17,6 +17,54 @@ function later(f: () => void) {
   f();
   clock.mockRestore();
 }
+
+describe('MOVE card', () => {
+  it('waiting: says from, to and what stays; another drive can be picked', () => {
+    const act = vi.fn();
+    render(<MoveView c={move()} act={act} />);
+    expect(screen.getByText('搬到 D:')).toBeTruthy();
+    expect(screen.getByText('D:\\Moved\\old')).toBeTruthy();
+    expect(screen.getByText('什么都不留')).toBeTruthy();
+    const [d, f] = screen.getAllByRole('radio');
+    expect([d, f].map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false']);
+    fireEvent.click(f);
+    expect(act).toHaveBeenLastCalledWith('c1', { act: 'drive', drive: 'F:' });
+    fireEvent.click(btn('MOVE'));
+    expect(act).toHaveBeenLastCalledWith('c1', { act: 'approve' });
+  });
+  it('admin asks once more; running shows how far and stops until the swap', () => {
+    const act = vi.fn();
+    const { rerender } = render(<MoveView c={move({ admin: true, what: 'app', link: true, state: 'confirm' })} act={act} />);
+    expect(screen.queryAllByRole('radio')).toEqual([]);
+    later(() => fireEvent.click(btn('CONFIRM')));
+    expect(act).toHaveBeenLastCalledWith('c1', { act: 'confirm' });
+    rerender(<MoveView c={move({ state: 'running', phase: 'check', doneBytes: 1, totalBytes: 4 })} act={act} />);
+    expect(screen.getByText('25%')).toBeTruthy();
+    fireEvent.click(btn('STOP'));
+    expect(act).toHaveBeenLastCalledWith('c1', { act: 'stop' });
+    act.mockClear();
+    rerender(<MoveView c={move({ state: 'running', phase: 'delete' })} act={act} />);
+    fireEvent.click(btn('STOP'));
+    expect(act).not.toHaveBeenCalled();
+  });
+  it('done: MOVE BACK once; failed: why, RETRY, and SKIP unless it is away or half-way', () => {
+    const act = vi.fn();
+    const { rerender } = render(<MoveView c={move({ state: 'done' })} act={act} />);
+    fireEvent.click(btn('MOVE BACK'));
+    expect(act).toHaveBeenLastCalledWith('c1', { act: 'moveBack' });
+    rerender(<MoveView c={move({ state: 'done', back: true })} act={act} />);
+    none('MOVE BACK');
+    rerender(<MoveView c={move({ state: 'failed', detail: '盘满了' })} act={act} />);
+    expect(screen.getByText('盘满了')).toBeTruthy();
+    expect(btn('SKIP')).toBeTruthy();
+    expect(screen.getAllByRole('radio').length).toBe(2);
+    rerender(<MoveView c={move({ state: 'failed', resume: true })} act={act} />);
+    none('SKIP');
+    expect(screen.queryAllByRole('radio')).toEqual([]);
+    fireEvent.click(btn('RETRY'));
+    expect(act).toHaveBeenLastCalledWith('c1', { act: 'retry' });
+  });
+});
 
 describe('TRASH card', () => {
   it('waiting: protected rows are unchecked; APPROVE sends the checked ids; checking a protected one changes the count', () => {

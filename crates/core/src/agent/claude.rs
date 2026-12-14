@@ -347,7 +347,7 @@ impl Parser {
                 let why = self.details["category"].as_str().map(|c| format!("refusal: {c}"));
                 return Err(bad("Claude 的安全规则拦下了这次回答。换个说法再问，或者在设置里换个模型。", why));
             }
-            "model_context_window_exceeded" => return Err(bad("这个对话太长了，点 NEW 开一个新的。", None)),
+            "model_context_window_exceeded" => return Err(bad("这个对话太长了，点 CLEAR 清空了再问。", None)),
             _ => {}
         }
         // The API switched to its fallback model part-way: what the first model thought and called before

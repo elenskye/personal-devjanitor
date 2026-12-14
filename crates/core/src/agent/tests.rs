@@ -574,7 +574,7 @@ fn skill_edits_and_fixed_part() {
     let f = Fix::new(None);
     let s = f.agent.skill_get().unwrap();
     assert!(s.is_default && s.text == s.default_text);
-    assert_eq!(s.fixed, ["工具和三种卡片", "受保护的地方", "隐私文件夹", "只读命令清单", "不读文件内容"]);
+    assert_eq!(s.fixed, ["工具和四种卡片", "受保护的地方", "隐私文件夹", "只读命令清单", "不读文件内容"]);
     let s = f.agent.skill_set(Some("你只说英文")).unwrap();
     assert!(!s.is_default && s.text == "你只说英文");
     let m = script(vec![Reply::Text("ok".into())]);

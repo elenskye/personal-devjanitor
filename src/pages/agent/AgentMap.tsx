@@ -12,10 +12,11 @@ const MAP_BLOCKS = 4000;
 const FLAT = { head: 0 } as const; // the design's map has no folder headers (tm(…, head: 0))
 const Sw = ({ cls }: { cls: string }) => <i className={`dj-sw ${cls}`} aria-hidden="true" />;
 
-/** Node ids the cards still touch (trash items not yet moved), per drive. */
+/** Node ids the cards still touch (trash items and folders not yet moved), per drive. */
 export function touched(cards: readonly AgentCard[], driveId: string): number[] {
   const ids: number[] = [];
   for (const c of cards) {
+    if (c.kind === 'move' && !c.back && c.nodeId !== null && c.from.startsWith(driveId) && (WAITING(c) || c.state === 'running' || c.state === 'failed')) ids.push(c.nodeId);
     if (c.kind !== 'trash' || !(WAITING(c) || c.state === 'running' || c.state === 'partial' || c.state === 'failed')) continue;
     for (const i of c.items) if (i.driveId === driveId && i.nodeId !== null && i.state !== 'done' && i.state !== 'skipped') ids.push(i.nodeId);
   }

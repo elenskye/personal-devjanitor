@@ -8,6 +8,7 @@
 //!                          → propose_trash (the iso + old-experiments) → tally → the answer
 //! 是什么 (+ a folder chip)  folder <path> → what it is
 //! docker / prune / 命令     docker system df → propose_command (docker system prune …) → answer
+//! 搬回 / 搬               propose_move (Projects\old-experiments, or its way back) → answer
 //! 规则                    propose_rule (.wdm\*) → answer
 //! 管理员 / vhd / 压缩       propose_command Optimize-VHD (admin) → answer
 //! 问我 / ml-playground     folder Projects\ml-playground\data → ask_me → answer
@@ -189,6 +190,9 @@ fn demo(msgs: &[Msg]) -> Reply {
     if has(&["管理员", "vhd", "压缩"]) {
         return admin(round);
     }
+    if has(&["搬"]) {
+        return relocate(round, q, &results);
+    }
     if has(&["规则"]) {
         return rule(round, &results);
     }
@@ -353,6 +357,26 @@ fn admin(round: usize) -> Reply {
     }
 }
 
+fn relocate(round: usize, q: &str, results: &[(String, Value)]) -> Reply {
+    if round == 0 {
+        let args = if q.contains("搬回") {
+            json!({ "path": r"D:\Moved\old-experiments", "backTo": OLD, "why": "搬回来" })
+        } else if q.contains("程序") {
+            json!({ "path": r"C:\Program Files\Go", "why": "不常用的程序" })
+        } else {
+            json!({ "path": OLD, "why": "很久没动的项目" })
+        };
+        return call("propose_move", args);
+    }
+    let r = result(results, "propose_move").cloned().unwrap_or(Value::Null);
+    match r["to"].as_str() {
+        Some(to) => {
+            text(format!("放进卡片了：搬到 `{to}`，共 **{}**。点 MOVE 才搬。", r["size"].as_str().unwrap_or("?")))
+        }
+        None => text(format!("搬不了：{}", r["refused"].as_str().unwrap_or("?"))),
+    }
+}
+
 fn rule(round: usize, results: &[(String, Value)]) -> Reply {
     match round {
         0 => call(
@@ -408,6 +432,12 @@ fn card_reply(q: &str) -> String {
             "命令跑完了。".into()
         } else {
             "命令没成，看卡片上的输出。".into()
+        }
+    } else if q.contains("（move）") {
+        if done {
+            "搬好了。".into()
+        } else {
+            "没搬成，东西没动，看卡片上的原因。".into()
         }
     } else if q.contains("（rule）") {
         "加上了：一键清理里多了这一类。".into()

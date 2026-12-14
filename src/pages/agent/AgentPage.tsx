@@ -8,6 +8,7 @@ import { ScanMeta } from '../disk/ScanMeta';
 import { useDisk, type DiskStore } from '../disk/store';
 import { AgentMap } from './AgentMap';
 import { cardRow } from './Cards';
+import { useClear } from './Clear';
 import { Conversation, Question } from './Conversation';
 import { selectPending, useAgent, type AgentStore } from './store';
 import './agent.css';
@@ -59,6 +60,7 @@ export function AgentPage({ agent, disk, theme, go }: { agent: AgentStore; disk:
   const pending = useAgent(agent, selectPending);
   const toast = useDisk(disk, (s) => s.toast);
   const current = useDisk(disk, (s) => s.current);
+  const clear = useClear(agent);
   const end = useRef<HTMLDivElement>(null);
   const tail = turns.length ? `${turns.length}:${turns[turns.length - 1].answer.length}:${turns[turns.length - 1].steps.length}:${cards.length}` : '';
   useEffect(() => { end.current?.scrollIntoView?.({ block: 'end' }); }, [tail]);
@@ -96,7 +98,7 @@ export function AgentPage({ agent, disk, theme, go }: { agent: AgentStore; disk:
         <span className="dj-ag-meta">
           <Who />
           <span className="dj-ag-priv"><i className="pk-i pk-i--shield" />只发名字、路径、大小、时间</span>
-          <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm" disabled={!turns.length} onClick={() => void agent.fresh()}><i className="pk-i pk-i--plus" />NEW</button>
+          {clear.row ?? <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm" title="清空对话" disabled={!turns.length} onClick={clear.ask}><i className="pk-i pk-i--trash" />CLEAR</button>}
           {pending > 0 && <span className="dj-code dj-ag-pend">{pending} 张等你</span>}
         </span>
       </Slot>

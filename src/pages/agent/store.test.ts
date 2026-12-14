@@ -38,7 +38,7 @@ describe('AgentStore', () => {
   it('tells once when a command card ends, not for other cards or a loaded one', async () => {
     const { api, push } = fake({ state: async () => ({ keySet: true, keys: { deepseek: true, anthropic: false }, model: 'deepseek-pro', turns: [], cards: [cmd({ id: 'old', state: 'done' })], busy: false }) });
     const s = new AgentStore(api), ended = vi.fn();
-    s.onCommandEnd = ended;
+    s.onCardEnd = ended;
     await s.start();
     for (const state of ['waiting', 'running', 'running', 'done', 'done'] as const) push({ kind: 'card', data: cmd({ state }) });
     expect(ended.mock.calls.map(([c]) => [c.id, c.state])).toEqual([['c1', 'done']]);
@@ -133,7 +133,7 @@ describe('AgentStore', () => {
     const s = new AgentStore(fake({ fresh: async () => ({ keySet: true, keys: { deepseek: true, anthropic: false }, model: 'm', turns: [], cards: [], busy: false }) }).api);
     s.putTurn(turn());
     s.putCard(cmd());
-    await s.fresh();
+    await s.clear();
     expect(s.get()).toMatchObject({ turns: [], cards: [] });
     expect(chipLabel('.wdm')).toBe('.WDM');
     expect(chipLabel('a-very-long-folder-name-indeed', 10)).toBe('A-VERY-LO…');

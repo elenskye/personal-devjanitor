@@ -160,25 +160,24 @@ function Remark({ turn, retry, go }: { turn: AgentTurn } & Pick<ViewProps, 'retr
   return <div className="dj-ag-remark" data-remark={turn.state}><i className="pk-i pk-i--chat pk-i--12" /><Markdown text={turn.answer || (turn.state === 'running' ? '…' : '')} /></div>;
 }
 
-/** Everything in order. Cards sit under the turn that proposed them; their `fromCard` turns under the card. */
+/** Everything in order. Cards sit under the turn that proposed them; their `fromCard` turns under the card, with what those propose. */
 export function Conversation(p: ViewProps & { asked: (t: AgentTurn) => ReactNode }) {
   const { turns, cards } = p;
   const cardIds = new Set(cards.map((c) => c.id));
-  const remarks = (cardId: string) => turns.filter((t) => t.fromCard === cardId);
+  const cardsOf = (turnId: string): ReactNode => cards.filter((c) => c.turnId === turnId).map((c) => (
+    <div key={c.id} id={`dj-card-${c.id}`} className="dj-ag-cardwrap">
+      <CardView c={c} act={p.act} bin={p.bin} cards={cards} />
+      {turns.filter((t) => t.fromCard === c.id).map((r) => <Fragment key={r.id}><Remark turn={r} retry={p.retry} go={p.go} />{cardsOf(r.id)}</Fragment>)}
+    </div>));
   return (
     <>
       {turns.map((t) => {
         if (t.fromCard && cardIds.has(t.fromCard)) return null; // shown under its card
-        const mine = cards.filter((c) => c.turnId === t.id);
         return (
           <Fragment key={t.id}>
             {t.ask !== null && p.asked(t)}
             {t.fromCard ? <Remark turn={t} retry={p.retry} go={p.go} /> : <TurnView turn={t} stop={p.stop} retry={p.retry} go={p.go} compact={p.compact} />}
-            {mine.map((c) => (
-              <div key={c.id} id={`dj-card-${c.id}`} className="dj-ag-cardwrap">
-                <CardView c={c} act={p.act} bin={p.bin} cards={cards} />
-                {remarks(c.id).map((r) => <Remark key={r.id} turn={r} retry={p.retry} go={p.go} />)}
-              </div>))}
+            {cardsOf(t.id)}
           </Fragment>
         );
       })}

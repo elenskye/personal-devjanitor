@@ -27,6 +27,10 @@ pub fn load(conn: &Connection) -> Result<(Vec<AgentTurn>, Vec<AgentCard>)> {
         if let Ok(mut c) = serde_json::from_str::<AgentCard>(&body?) {
             if c.state == CardState::Running {
                 c.state = CardState::Failed;
+                if let super::types::CardBody::Move(m) = &mut c.body {
+                    m.resume = true;
+                    m.detail = Some("App 关了，没搬完：点 RETRY 接着搬".into());
+                }
                 if let super::types::CardBody::Trash(t) = &mut c.body {
                     for i in t.items.iter_mut().filter(|i| i.state == ItemState::Moving) {
                         i.state = ItemState::Failed;
@@ -57,7 +61,7 @@ pub fn save_card(conn: &Connection, c: &AgentCard) -> Result<()> {
     Ok(())
 }
 
-/// NEW: the old conversation is gone.
+/// CLEAR: the old conversation is gone.
 pub fn clear(conn: &Connection) -> Result<()> {
     conn.execute_batch("DELETE FROM agent_turns; DELETE FROM agent_cards;")?;
     Ok(())

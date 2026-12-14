@@ -3,11 +3,12 @@
 // approving a TRASH card really moves the nodes out of the fake tree (the backend's recycle), so the map and tree update.
 //   「C 盘还能腾出多少」 → 4 steps (R1-Agent) → tally → TRASH card (ubuntu iso + old-experiments) → approve → done → a fromCard turn
 //   「这是什么」 + a folder context → 3 steps + a short answer      「docker」 → COMMAND card      「管理员」/「压缩」 → admin COMMAND card (RUN, then CONFIRM)
+//   「搬」             → MOVE card (old-experiments to D:; with「程序」an admin one); it really leaves the fake tree
 //   「规则」           → RULE card       「问我」/「拿不准」 → ASK card       anything else → one step and a short answer
 // URL switches: ?mock&agent=nokey (no Key) · error (the next ask fails with 'network') · cards (one card of every kind, waiting) · done (the R1-Agent conversation)
 import type {
   AgentApi, AgentCard, AgentContext, AgentKeys, AgentRule, AgentSkill, AgentState, AgentStep, AgentTally, AgentTurn, AskCard, CmdError, CommandCard,
-  Provider, RuleCard, TrashCard, TrashItem, CardAction,
+  MoveCard, Provider, RuleCard, TrashCard, TrashItem, CardAction,
 } from '../types';
 import { formatSize } from '../../lib/size';
 import { providerOf } from '../../lib/models';
@@ -38,12 +39,13 @@ description: 帮我看清 C 盘被什么占了，提议能清的。
 - 项目的依赖和构建产物：很久没动的才提。
 - 下载文件夹里的安装包：问我还要不要。
 - Docker、WSL 的虚拟磁盘：给命令卡片，不直接删。
+- 很大、还在用、删不得的：别的盘有空就提议搬过去。
 - 同一类东西常出现，提议加一条一键清理的规则。
 
 # 说话
 中文，短句。大小写成 6.1 GB 这样。
 `;
-export const SKILL_FIXED = ['工具和三种卡片', '受保护的地方', '隐私文件夹', '只读命令清单', '不读文件内容'];
+export const SKILL_FIXED = ['工具和四种卡片', '受保护的地方', '隐私文件夹', '只读命令清单', '不读文件内容'];
 
 const ME = 'C:\\Users\\me';
 const ISO_PATH = `${ME}\\Downloads\\ubuntu-26.04-desktop-amd64.iso`;
@@ -158,6 +160,7 @@ export class MockAgent implements AgentApi {
   }
 
   async fresh(): Promise<AgentState> {
+    if (this.cards.some((c) => c.kind === 'move' && c.state === 'running')) throw fail('busy', 'a folder is being moved');
     this.clearTimers();
     this.turns = []; this.cards = []; this.busy = false; this.runningTurn = null;
     return this.state();
@@ -171,6 +174,7 @@ export class MockAgent implements AgentApi {
     switch (c.kind) {
       case 'trash': return this.trashAct(c, action);
       case 'command': return this.cmdAct(c, action);
+      case 'move': return this.moveAct(c, action);
       case 'rule': return this.ruleAct(c, action);
       case 'ask': return this.askAct(c, action);
     }
@@ -253,6 +257,7 @@ export class MockAgent implements AgentApi {
     const q = text.toLowerCase();
     if (/管理员|压缩|vhd|optimize/.test(q)) return this.planAdmin();
     if (/docker|prune/.test(q)) return this.planDocker();
+    if (/搬/.test(q)) return this.planMove(/程序/.test(q));
     if (/规则/.test(q)) return this.planRule();
     if (/问我|拿不准|ml-playground/.test(q)) return this.planAsk();
     if (/这是什么|是什么|what/.test(q) && context) return this.planWhat(context);
@@ -330,6 +335,17 @@ export class MockAgent implements AgentApi {
       cards: [(turnId) => this.commandCard(turnId, true)],
     };
   }
+  private planMove(admin: boolean): Plan {
+    const path = admin ? 'C:\\Program Files\\Go' : OLD_PATH;
+    const l = this.look(path);
+    if (!l) return { steps: [], answer: `\`${path}\` 已经不在那里了。` };
+    return {
+      steps: [this.step('folder', '看了', admin ? path : 'Projects\\old-experiments', `${l.files.toLocaleString('en-US')} 个文件，${formatSize(l.bytes)}`, 600)],
+      answer: admin ? '程序搬走后老位置留一个联接，照旧能打开。先退出它。' : '很久没动，放 D: 就行。卡片上能换盘，点了才搬。',
+      tookMs: 600,
+      cards: [(turnId) => this.moveCard(turnId, l, admin)],
+    };
+  }
   private planRule(): Plan {
     return {
       steps: [this.step('folder', '看了', '.wdm', '23 个文件，712 MB，多个版本的浏览器驱动', 700)],
@@ -366,6 +382,14 @@ export class MockAgent implements AgentApi {
       what: admin ? '压缩 Docker 的虚拟磁盘，把空出来的还给 C 盘。先退出 Docker。' : '删停掉的容器、没在用的镜像、卷和构建缓存。',
       frees: admin ? '12.3 GB' : '12.3 GB · 在 Docker 的虚拟磁盘里', undo: admin ? null : '不能，卷里的数据回不来',
       risk: admin ? 'medium' : 'high', admin, exitCode: null, output: '', startedAt: null, tookMs: null,
+    };
+  }
+  private moveCard(turnId: string, l: Looked, admin: boolean): MoveCard {
+    const name = l.path.split('\\').pop()!;
+    const drives = this.b.drives().filter((d) => d.fast && d.id !== l.driveId).map((d) => ({ id: d.id, label: d.label, free: d.totalBytes - d.usedBytes, to: `${d.id}\\Moved\\${name}` }));
+    return {
+      id: this.id('c'), turnId, kind: 'move', state: 'waiting', at: Date.now(), from: l.path, to: drives[0].to, nodeId: l.nodeId, what: admin ? 'app' : 'folder', link: admin, admin,
+      files: l.files, bytes: l.bytes, why: admin ? '不常用的程序' : '很久没动的项目', drives, back: false, proposedBack: false, resume: false, phase: null, doneBytes: 0, totalBytes: 0, detail: null,
     };
   }
   private ruleCard(turnId: string): RuleCard {
@@ -484,6 +508,48 @@ export class MockAgent implements AgentApi {
     }
   }
 
+  private moveAct(c: MoveCard, a: CardAction): AgentCard {
+    switch (a.act) {
+      case 'drive': {
+        const d = c.drives.find((x) => x.id === a.drive);
+        if (!d || c.back || (c.state !== 'waiting' && c.state !== 'failed')) throw fail('refused', 'not now');
+        return this.setCard(c, { to: d.to, state: 'waiting', detail: null });
+      }
+      case 'back': if (c.state !== 'confirm' && !(c.state === 'failed' && c.back)) throw fail('bad', 'not asking'); return this.setCard(c, c.back ? { state: 'done', back: false, detail: null } : { state: 'waiting' });
+      case 'skip': return this.setCard(c, { state: 'skipped' });
+      case 'approve': case 'retry': case 'moveBack':
+        if (a.act === 'moveBack') c.back = true;
+        if (c.admin) return this.setCard(c, { state: 'confirm' });
+        return this.moveRun(c);
+      case 'confirm': if (c.state !== 'confirm') throw fail('busy', 'not asking'); return this.moveRun(c);
+      case 'stop':
+        if (c.state !== 'running') throw fail('busy', 'not running');
+        this.clearTimers();
+        return this.setCard(c, { state: 'failed', detail: '停了，没搬：原来的没动' });
+      default: throw fail('bad', `not for a move card: ${a.act}`);
+    }
+  }
+  private moveRun(c: MoveCard): AgentCard {
+    this.setCard(c, { state: 'running', phase: 'copy', doneBytes: 0, totalBytes: c.bytes, detail: null });
+    const tick = () => {
+      if (c.phase === 'copy' || c.phase === 'check') {
+        const done = c.doneBytes + c.bytes / 12;
+        if (done < c.bytes) this.setCard(c, { doneBytes: done });
+        else this.setCard(c, c.phase === 'copy' ? { phase: 'check', doneBytes: 0 } : { phase: 'swap', doneBytes: 0, totalBytes: 0 });
+        this.later(250, tick);
+      } else if (c.phase === 'swap') {
+        this.setCard(c, { phase: 'delete' });
+        this.later(300, tick);
+      } else {
+        if (!c.back && c.nodeId !== null) void this.b.recycle(c.from.slice(0, 2), c.nodeId).catch(() => {});
+        this.setCard(c, { state: 'done' });
+        this.remark(c, c.back ? '搬回来了。' : `搬好了，在 ${c.to}。`);
+      }
+    };
+    this.later(250, tick);
+    return c;
+  }
+
   private ruleAct(c: RuleCard, a: CardAction): AgentCard {
     if (a.act === 'approve') {
       const rule: AgentRule = { id: this.id('r'), name: c.name, pattern: c.pattern, rebuild: c.rebuild, defaultOn: c.defaultOn, addedAt: Date.now() };
@@ -526,7 +592,7 @@ export class MockAgent implements AgentApi {
     const iso = this.look(ISO_PATH), old = this.look(OLD_PATH), pkg = this.look(PKG_PATH);
     const mk: Looked[] = [iso, old, pkg].filter((x): x is Looked => !!x);
     const trash = this.trashCard(turn.id, mk.map((x) => ({ ...x, why: x === iso ? '系统镜像 · 2026-05-08 下的' : x === old ? '4 个月没动 · 没有 .git' : '安装程序修复、卸载时要用', protectedWhy: x === pkg ? '安装程序修复、卸载时要用' : null })));
-    const cards: AgentCard[] = [trash, this.commandCard(turn.id, false), this.ruleCard(turn.id), this.askCard(turn.id)];
+    const cards: AgentCard[] = [trash, this.commandCard(turn.id, false), ...(old ? [this.moveCard(turn.id, old, false)] : []), this.ruleCard(turn.id), this.askCard(turn.id)];
     this.turns.push(turn);
     for (const c of cards) { this.cards.push(c); turn.cardIds.push(c.id); }
   }

@@ -273,6 +273,16 @@ fn is_junction(_: &std::path::Path) -> bool {
     false
 }
 
+/// Folders of installed programs, and of what services and drivers run (lower-case).
+pub fn program_places() -> (Vec<String>, Vec<String>) {
+    let dir = |v: &String| {
+        crate::clean::leftovers::value_dir(crate::clean::leftovers::expand_vars(v).trim().trim_start_matches(r"\??\"))
+    };
+    let services: Vec<String> = reg::services().iter().filter_map(dir).collect();
+    let programs = reg::installed().0.iter().filter_map(dir).filter(|p| !services.contains(p)).collect();
+    (programs, services)
+}
+
 /// `c:/a//b\` → `C:\a\b`; `\\?\` dropped; quotes trimmed.
 pub fn norm(p: &str) -> String {
     let p = p.trim().trim_matches('"');
@@ -557,6 +567,16 @@ pub(crate) mod reg {
         r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
     const MSI_USERDATA: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData";
 
+    /// Every service's and driver's image, and what svchost loads for it, as written.
+    pub fn services() -> Vec<String> {
+        let mut out = Vec::new();
+        for sub in subkeys(HKEY_LOCAL_MACHINE, SERVICES) {
+            out.extend(string(HKEY_LOCAL_MACHINE, &format!(r"{SERVICES}\{sub}"), "ImagePath"));
+            out.extend(string(HKEY_LOCAL_MACHINE, &format!(r"{SERVICES}\{sub}\Parameters"), "ServiceDll"));
+        }
+        out
+    }
+
     /// What the machine says is installed: (paths, names). Paths: uninstall entries' install location,
     /// icon and uninstaller; services' images. Names: uninstall entries' names and publishers, Appx packages.
     pub fn installed() -> (Vec<String>, Vec<String>) {
@@ -575,9 +595,7 @@ pub(crate) mod reg {
                 names.push(sub);
             }
         }
-        for sub in subkeys(HKEY_LOCAL_MACHINE, SERVICES) {
-            paths.extend(string(HKEY_LOCAL_MACHINE, &format!(r"{SERVICES}\{sub}"), "ImagePath"));
-        }
+        paths.extend(services());
         names.extend(subkeys(HKEY_CURRENT_USER, APPX));
         (paths, names)
     }
@@ -613,6 +631,10 @@ mod reg {
 
     pub fn installed() -> (Vec<String>, Vec<String>) {
         (Vec::new(), Vec::new())
+    }
+
+    pub fn services() -> Vec<String> {
+        Vec::new()
     }
 
     pub fn msi_packages() -> Option<Vec<String>> {

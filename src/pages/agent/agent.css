@@ -47,6 +47,15 @@
 .dj-cd-kv dd{margin:0;min-width:0;color:var(--color-text)}
 .dj-cd-kv dd code{font:11px/19px var(--font-code)}
 .dj-cd-kv dd b{font:900 14px/19px var(--font-dots);letter-spacing:.04em}
+.dj-cd-kv--top{grid-template-columns:48px minmax(0,1fr);margin-top:0}
+.dj-cd-full{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dj-cd-drives{display:flex;flex-wrap:wrap;gap:var(--space-3);margin-top:var(--space-5)}
+.dj-cd-drives .dj-code{margin-left:var(--space-3);color:inherit}
+.dj-cd-prog{margin-top:var(--space-5)}
+.dj-cd-prog p{display:flex;justify-content:space-between;margin:0 0 var(--space-3);font-size:12px;line-height:18px;color:var(--color-text-2)}
+.dj-cd-bar{height:8px;background:var(--color-panel-2)}
+.dj-cd-bar i{display:block;height:100%;background:repeating-linear-gradient(90deg,var(--color-cyan-text) 0 6px,transparent 6px 8px)}
+.dj-cd-bad{margin:var(--space-4) 0 0;font-size:12.5px;line-height:19px;color:var(--color-bad);word-break:break-all}
 .dj-cd-rule{font:400 12px/18px var(--font-name);color:var(--color-text)}
 .dj-cd-exit{font:900 14px/14px var(--font-dots);letter-spacing:.06em;white-space:nowrap}
 .dj-cd-exit--ok{color:var(--color-ok)}
@@ -112,9 +121,10 @@
 .dj-ag-key{display:flex;align-items:center;gap:var(--space-8);margin:var(--space-5) 0 0;font-size:12px;line-height:18px;color:var(--color-text-2);white-space:nowrap;flex:none}
 .dj-ag-key span{display:flex;align-items:center;gap:var(--space-3)}
 .dj-ag-key .dj-sw{width:10px;height:10px}
-.dj-ag-cards{flex:none;max-height:34%;overflow:auto}
-.dj-ag-cards .pk-tree{gap:2px}
-.dj-ag-cards .pk-row{grid-template-columns:12px minmax(0,1fr) auto auto;gap:var(--space-5);height:28px;cursor:pointer}
+.dj-ag-cards{flex:none;max-height:34%;display:flex;flex-direction:column}
+/* the list scrolls, not the module: its face is laid out, not painted */
+.dj-ag-cards .pk-tree{gap:2px;min-height:0;overflow:auto}
+.dj-ag-cards .pk-row{flex:none;grid-template-columns:12px minmax(0,1fr) auto auto;gap:var(--space-5);height:28px;cursor:pointer}
 .dj-ag-cards .pk-row .dj-name{color:var(--color-text);overflow:hidden;white-space:nowrap;text-align:left}
 .dj-ag-cards .pk-row .dj-code{color:var(--color-text-2)}
 .dj-ag-nocards{margin:0;color:var(--color-text-3)}
@@ -123,6 +133,8 @@
 .dj-ag-meta .pk-who{font:900 13px/16px var(--font-dots);letter-spacing:.06em;color:var(--color-text-2)}
 .dj-ag-priv{display:flex;align-items:center;gap:var(--space-3);font-size:12px;line-height:18px;color:var(--color-text-3);white-space:nowrap}
 .dj-ag-priv .pk-i{width:12px;height:12px}
+.dj-ag-clear{display:flex;align-items:center;gap:var(--space-3);font:400 12px/18px var(--font-name);color:var(--color-warn);white-space:nowrap}
+.dj-ap-mod>.dj-ag-clear{justify-content:flex-end;margin:0 0 var(--space-4)}
 .dj-ag-pend{color:var(--color-warn);white-space:nowrap}
 /* no Key yet */
 .dj-ak{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding-bottom:6%}

@@ -284,7 +284,7 @@ impl Installed {
 }
 
 /// `%ProgramFiles%\x` → `C:\Program Files\x` (the process's variables); unknown ones stay.
-fn expand_vars(s: &str) -> String {
+pub fn expand_vars(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
     while let Some(i) = rest.find('%') {

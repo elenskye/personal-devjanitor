@@ -9,7 +9,8 @@
 //! tools     tool schemas; read-only tools → steps; proposals → cards, checked by Rust first
 //! readonly  the read-only command list            fake  the sandbox's canned outputs
 //! cards     what a click does to a card; trash / command / rule / ask execution
-//! run       the Agent: turns (12 tool rounds at most), stop, retry, NEW, card results back to the model
+//! moving    the MOVE card: checked, run
+//! run       the Agent: turns (12 tool rounds at most), stop, retry, CLEAR, card results back to the model
 //! store     app.db: the conversation, the Agent's rules, the edited SKILL
 //! key       the Keys (Windows Credential Manager)     proc  running a process (Job object)
 //! devworld  a World over scanned sandbox drives, without the app (tests, examples/agentcheck)
@@ -23,6 +24,7 @@ pub mod devworld;
 pub mod fake;
 pub mod key;
 pub mod mock;
+pub mod moving;
 pub mod proc;
 pub mod provider;
 pub mod readonly;
@@ -42,6 +44,7 @@ use crate::error::{Error, Result};
 use crate::mode::Mode;
 use crate::paths::Paths;
 use crate::protect::Protect;
+use crate::relocate::{Moved, Order, Progress};
 use crate::scan::labels::Labels;
 use crate::scan::tree::Tree;
 use crate::settings::Settings;
@@ -83,6 +86,12 @@ pub trait World: Send + Sync {
     fn run_admin(&self, script: &str, stop: &AtomicBool, on: &mut dyn FnMut(&[u8])) -> Result<proc::Outcome> {
         let _ = (script, stop, on);
         Err(Error::Unsupported("administrator commands".into()))
+    }
+    /// Moves a program's folder as administrator (a confirmed MOVE card). Real mode only. Errors as for
+    /// [`run_admin`](Self::run_admin); `refused`: why it wasn't moved, nothing changed.
+    fn move_admin(&self, order: &Order, stop: &AtomicBool, on: &mut dyn FnMut(Progress)) -> Result<Moved> {
+        let _ = (order, stop, on);
+        Err(Error::Unsupported("administrator moves".into()))
     }
     /// The Agent's rules changed: one-click cleaning uses these from now on.
     fn rules_changed(&self, rules: &[AgentClean]) {
@@ -129,6 +138,12 @@ impl Privacy {
             let p = p.trim_end_matches('\\');
             f == p || f.starts_with(&format!("{p}\\")) || p.len() == 2 && f.starts_with(p)
         })
+    }
+
+    /// A privacy folder is somewhere in `full`.
+    pub fn inside(&self, full: &str) -> bool {
+        let f = format!("{}\\", full.to_lowercase().trim_end_matches('\\'));
+        self.folders.iter().any(|p| p.starts_with(&f))
     }
 
     /// `text` mentions a privacy folder (its path, or its name as a whole word).

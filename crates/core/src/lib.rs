@@ -12,6 +12,7 @@ pub mod error;
 pub mod mode;
 pub mod paths;
 pub mod protect;
+pub mod relocate;
 pub mod sandbox;
 pub mod scan;
 pub mod settings;

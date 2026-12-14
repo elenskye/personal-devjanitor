@@ -16,6 +16,7 @@ use devjanitor_core::clean::run::{self, CleanProgress, DoneItem, SkipReason, Ski
 use devjanitor_core::clean::{self, rules, slim, AgentClean, CleanItem, Env, Found, Scope};
 use devjanitor_core::env::{self, EnvReport};
 use devjanitor_core::protect::Protect;
+use devjanitor_core::relocate::{self, Fail, Moved, Order, Progress as MoveProgress};
 use devjanitor_core::rusqlite::Connection;
 use devjanitor_core::scan::engine::{self, Phase, ScanRequest, ScanSummary, Tick};
 use devjanitor_core::scan::helper::{self, HelperClient};
@@ -478,6 +479,33 @@ impl ScanState {
             return helper::run_here(script, stop, on, &mut || {})
                 .map_err(|e| Error::Helper(format!("powershell: {e}")));
         }
+        self.with_helper(owner, stop, |h| h.run(script, stop, on))
+    }
+
+    /// Moves a program's folder as administrator, as [`run_admin`](Self::run_admin) runs a line.
+    fn move_admin(
+        &self,
+        owner: Option<isize>,
+        order: &Order,
+        stop: &AtomicBool,
+        on: &mut dyn FnMut(MoveProgress),
+    ) -> devjanitor_core::Result<Moved> {
+        if helper::is_elevated() {
+            return relocate::admin_here(order, stop, on).map_err(|e| match e {
+                Fail::Stopped => Error::Cancelled,
+                Fail::Failed(why) => Error::Refused(why),
+            });
+        }
+        self.with_helper(owner, stop, |h| h.relocate(order, stop, on))
+    }
+
+    /// `f` with the helper once it is free.
+    fn with_helper<T>(
+        &self,
+        owner: Option<isize>,
+        stop: &AtomicBool,
+        f: impl FnOnce(&mut HelperClient) -> devjanitor_core::Result<T>,
+    ) -> devjanitor_core::Result<T> {
         loop {
             if let Some(mut slot) = try_lock(&self.helper) {
                 let h = HelperClient::ensure(&mut slot, owner)?;
@@ -485,7 +513,7 @@ impl ScanState {
                 if stop.load(Ordering::SeqCst) {
                     return Err(Error::Cancelled);
                 }
-                return h.run(script, stop, on);
+                return f(h);
             }
             if stop.load(Ordering::SeqCst) {
                 return Err(Error::Cancelled);
@@ -1535,6 +1563,15 @@ impl agent::World for ShellWorld {
         on: &mut dyn FnMut(&[u8]),
     ) -> devjanitor_core::Result<devjanitor_core::agent::proc::Outcome> {
         self.scan.run_admin(self.owner_window(), script, stop, on)
+    }
+
+    fn move_admin(
+        &self,
+        order: &Order,
+        stop: &AtomicBool,
+        on: &mut dyn FnMut(MoveProgress),
+    ) -> devjanitor_core::Result<Moved> {
+        self.scan.move_admin(self.owner_window(), order, stop, on)
     }
 
     fn rules_changed(&self, rules: &[AgentClean]) {

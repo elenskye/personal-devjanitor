@@ -1,6 +1,7 @@
 //! The Agent's part of the page contract (`src/api/types.ts`, Phase 7): serde shapes only, camelCase.
 //! `AgentCard` is tagged by `kind` (its base fields flattened beside the kind's), `CardAction` by `act`.
 
+use crate::relocate::{Kind, Phase};
 use serde::{Deserialize, Serialize};
 
 /// What a question is about: the chip in the prompt.
@@ -236,12 +237,57 @@ pub struct AskBody {
     pub answer: Option<String>,
 }
 
+/// A drive a MOVE card can go to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveDrive {
+    pub id: String,
+    pub label: String,
+    pub free: u64,
+    /// Where the folder would be there (`D:\Moved\Projects`).
+    pub to: String,
+}
+
+/// A folder to another drive, or back (`crate::relocate`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveBody {
+    /// Its own place.
+    pub from: String,
+    /// Its place on the other drive.
+    pub to: String,
+    /// `from` in the scan.
+    pub node_id: Option<u32>,
+    pub what: Kind,
+    /// A junction stays at `from`.
+    pub link: bool,
+    pub admin: bool,
+    pub files: u64,
+    pub bytes: u64,
+    pub why: String,
+    /// Drives to pick from while it waits; empty on a way back.
+    pub drives: Vec<MoveDrive>,
+    /// The way back: what a run does now, or did last.
+    pub back: bool,
+    /// Proposed as a way back.
+    pub proposed_back: bool,
+    /// The app went away in the middle: RETRY picks it up, the drive is fixed.
+    #[serde(default)]
+    pub resume: bool,
+    pub phase: Option<Phase>,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+    /// failed: why; done: what of the old copy couldn't be deleted.
+    pub detail: Option<String>,
+}
+
 /// What a card is, tagged by `kind`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum CardBody {
     Trash(TrashBody),
     Command(CommandBody),
+    Move(MoveBody),
     Rule(RuleBody),
     Ask(AskBody),
 }
@@ -262,6 +308,7 @@ impl AgentCard {
         match self.body {
             CardBody::Trash(_) => "trash",
             CardBody::Command(_) => "command",
+            CardBody::Move(_) => "move",
             CardBody::Rule(_) => "rule",
             CardBody::Ask(_) => "ask",
         }
@@ -325,6 +372,12 @@ pub enum CardAction {
     Retry,
     Stop,
     Undo,
+    /// MOVE waiting: to this drive instead.
+    Drive {
+        drive: String,
+    },
+    /// MOVE done: back where it was.
+    MoveBack,
 }
 
 #[cfg(test)]
@@ -386,6 +439,9 @@ mod tests {
         for (s, want) in [("confirm", CardAction::Confirm), ("undo", CardAction::Undo), ("stop", CardAction::Stop)] {
             assert_eq!(serde_json::from_value::<CardAction>(json!({ "act": s })).unwrap(), want);
         }
+        let a: CardAction = serde_json::from_value(json!({ "act": "drive", "drive": "D:" })).unwrap();
+        assert_eq!(a, CardAction::Drive { drive: "D:".into() });
+        assert_eq!(serde_json::from_value::<CardAction>(json!({ "act": "moveBack" })).unwrap(), CardAction::MoveBack);
         let e =
             AgentError { retry_after_sec: Some(3), status: Some(429), ..AgentError::new(AgentErrorCode::NoKey, "m") };
         assert_eq!(

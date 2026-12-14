@@ -2,6 +2,7 @@
 // cards; collapsible to a small tab that keeps the count of cards waiting. Asking from the strip (or an ASK button) opens it.
 import { useEffect, useRef } from 'react';
 import type { AgentTurn } from '../../api/types';
+import { useClear } from './Clear';
 import { Conversation } from './Conversation';
 import { selectPending, useAgent, WAITING, type AgentStore } from './store';
 import './agent.css';
@@ -22,6 +23,7 @@ export function AgentPanel({ agent, go }: { agent: AgentStore; go: (p: 'clean' |
   const allTurns = useAgent(agent, (s) => s.turns);
   const allCards = useAgent(agent, (s) => s.cards);
   const pending = useAgent(agent, selectPending);
+  const clear = useClear(agent);
   const body = useRef<HTMLDivElement>(null);
 
   // from the latest question on: its turn, its cards and what the cards answered
@@ -51,9 +53,11 @@ export function AgentPanel({ agent, go }: { agent: AgentStore; go: (p: 'clean' |
         {wait && <span className="pk-card-edge" aria-hidden="true"><i /><i /><i /><i /></span>}
         <p className="pk-mod-head">
           <span className="pk-mod-label">AGENT</span><Who /><span className="pk-mod-note">{note}</span>
+          <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="清空对话" title="清空对话" onClick={clear.ask}><i className="pk-i pk-i--trash" /></button>
           <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="全屏看对话" title="在 AGENT 页看" onClick={() => go('agent')}><i className="pk-i pk-i--out" /></button>
           <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm pk-btn--square" aria-label="收起 Agent" onClick={() => agent.setPanel('tab')}><i className="pk-i pk-i--collapse" /></button>
         </p>
+        {clear.row}
         <div className="dj-ap-body" ref={body}>
           <Conversation turns={turns} cards={cards} compact act={(id, a) => void agent.card(id, a)} bin={() => agent.openBin()} stop={() => agent.stop()}
             retry={(id) => void agent.retry(id)} go={go} asked={(t) => <Ask t={t} />} />

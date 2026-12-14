@@ -1,6 +1,6 @@
-//! What a click does to a card ([`act`]: the state machine, no side effects) and running the two kinds that
+//! What a click does to a card ([`act`]: the state machine, no side effects) and running the kinds that
 //! do something on the computer: TRASH ([`run_trash`], item by item into the Recycle Bin) and COMMAND
-//! ([`run_command`], one PowerShell line). RULE and ASK need no running: `run` adds / removes the rule.
+//! ([`run_command`], one PowerShell line); MOVE's is `moving`. RULE and ASK need no running: `run` adds / removes the rule.
 //!
 //! ```text
 //! trash    waiting --approve--> running            (no protected item checked)
@@ -10,9 +10,14 @@
 //!          running --stop-->    failed --retry--> running
 //!  admin   waiting --approve--> confirm --confirm--> running (by the elevated helper)   confirm --back--> waiting
 //!          failed --retry--> confirm
+//! move     waiting / failed --drive--> waiting (another drive)
+//!          waiting --approve--> running → done | failed      running --stop--> failed (until the swap)
+//!          done --moveBack--> running (back)                 failed --retry--> running (the same way)
+//!          failed (back) --back--> done (it stays there)
+//!  admin   every --> running goes through confirm            confirm --back--> where it was
 //! rule     waiting --approve--> done (ruleId)     done --undo--> waiting
 //! ask      waiting --answer-->  done (answer)
-//! any      waiting / confirm --skip--> skipped
+//! any      waiting / confirm / failed / partial --skip--> skipped
 //! ```
 //! Sandbox: TRASH moves the fake drive's items into the sandbox's own Recycle Bin (as `items_recycle`),
 //! COMMAND never runs anything (canned output, `fake::card_command`).
@@ -25,6 +30,7 @@ use crate::actions::Place;
 use crate::clean::inuse::{contains_path, Snapshot};
 use crate::error::{Error, Result};
 use crate::mode::Mode;
+use crate::relocate::Kind;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -40,7 +46,8 @@ pub enum Do {
     Show,
     RunTrash,
     RunCommand,
-    /// Stop the running command.
+    RunMove,
+    /// Stop the running command or move.
     StopCommand,
     /// RULE approve: add the rule, then the card is done.
     AddRule,
@@ -66,11 +73,13 @@ pub fn act(card: &mut AgentCard, action: &CardAction) -> Result<Do> {
         return Err(busy());
     }
     if matches!(action, A::Skip) {
-        return if matches!(state, S::Waiting | S::Confirm) {
+        // a folder that is away stays on its card
+        let away = matches!(&card.body, CardBody::Move(m) if m.back != m.proposed_back || m.resume);
+        return if matches!(state, S::Waiting | S::Confirm | S::Failed | S::Partial) && !away {
             card.state = S::Skipped;
             Ok(Do::Show)
         } else {
-            Err(refused("只有等着的卡片能跳过"))
+            Err(refused("这张卡片不能跳过"))
         };
     }
     match (&mut card.body, action) {
@@ -145,6 +154,52 @@ pub fn act(card: &mut AgentCard, action: &CardAction) -> Result<Do> {
             Ok(Do::RunCommand)
         }
         (CardBody::Command(_), A::Stop) if state == S::Running => Ok(Do::StopCommand),
+        (CardBody::Move(m), A::Drive { drive }) if matches!(state, S::Waiting | S::Failed) && !m.back && !m.resume => {
+            let d = m.drives.iter().find(|d| d.id.eq_ignore_ascii_case(drive));
+            m.to.clone_from(&d.ok_or_else(|| Error::Refused(format!("不能搬到 {drive}")))?.to);
+            m.detail = None;
+            card.state = S::Waiting;
+            Ok(Do::Show)
+        }
+        (CardBody::Move(m), A::Approve { .. } | A::Retry | A::MoveBack)
+            if match action {
+                A::Approve { .. } => state == S::Waiting,
+                A::Retry => state == S::Failed,
+                _ => state == S::Done && !m.back,
+            } =>
+        {
+            m.back |= matches!(action, A::MoveBack);
+            if m.admin {
+                card.state = S::Confirm;
+                return Ok(Do::Show);
+            }
+            card.state = S::Running;
+            Ok(Do::RunMove)
+        }
+        (CardBody::Move(_), A::Confirm) if state == S::Confirm => {
+            card.state = S::Running;
+            Ok(Do::RunMove)
+        }
+        (CardBody::Move(m), A::Back) if state == S::Confirm => {
+            card.state = if m.resume || m.detail.is_some() && m.back == m.proposed_back {
+                S::Failed
+            } else if m.back != m.proposed_back {
+                m.back = m.proposed_back;
+                m.detail = None;
+                S::Done
+            } else {
+                S::Waiting
+            };
+            Ok(Do::Show)
+        }
+        // the way back failed and nothing changed: it stays where it is
+        (CardBody::Move(m), A::Back) if state == S::Failed && m.back && !m.proposed_back && !m.resume => {
+            m.back = false;
+            m.detail = None;
+            card.state = S::Done;
+            Ok(Do::Show)
+        }
+        (CardBody::Move(_), A::Stop) if state == S::Running => Ok(Do::StopCommand),
         (CardBody::Rule(_), A::Approve { .. }) if state == S::Waiting => Ok(Do::AddRule),
         (CardBody::Rule(r), A::Undo) if state == S::Done => {
             r.rule_id.clone().map(Do::RemoveRule).ok_or_else(|| refused("这条规则已经不在了"))
@@ -158,7 +213,7 @@ pub fn act(card: &mut AgentCard, action: &CardAction) -> Result<Do> {
             Ok(Do::Show)
         }
         (CardBody::Ask(_), A::Approve { .. }) => Err(refused("问题卡片要选一个选项（answer）")),
-        (_, A::Stop) if state == S::Running => Err(refused("只有命令能停")),
+        (_, A::Stop) if state == S::Running => Err(refused("只有命令和搬家能停")),
         _ => Err(Error::Refused(format!("{} 卡片现在（{:?}）不能这样点", card.kind(), state))),
     }
 }
@@ -394,6 +449,29 @@ pub fn result_text(card: &AgentCard) -> String {
             let tail = proc::tail(&c.output, 1500);
             if !tail.trim().is_empty() {
                 s += &format!("\n输出的最后：\n{tail}");
+            }
+        }
+        CardBody::Move(m) => {
+            let (a, b) = if m.back { (&m.to, &m.from) } else { (&m.from, &m.to) };
+            let way = if m.back { "搬回" } else { "搬" };
+            s += &format!("把 {a} {way}到 {b}，{}。", super::size(m.bytes));
+            match (card.state, &m.detail) {
+                (CardState::Done, left) => {
+                    s += match (m.back, m.what) {
+                        (true, _) => "已经回到原处。这是用户自己要搬回来的：别再提议搬它，说一句就行。",
+                        (_, Kind::Known) => "Windows 的「位置」已经改过去了，老地方不再有它。",
+                        (_, Kind::App) => "老位置留了联接，程序照旧找得到。",
+                        (_, Kind::Folder) => "老位置不再有它。",
+                    };
+                    if let Some(l) = left {
+                        s += &format!("旧的那份没删干净，还剩 {l}。");
+                    }
+                }
+                (CardState::Failed, Some(why)) if m.resume => {
+                    s += &format!("原因：{why}。搬到一半，要在这张卡片上点 RETRY 接着搬，别的命令不要动它。");
+                }
+                (CardState::Failed, Some(why)) => s += &format!("原因：{why}。东西还在 {a}。"),
+                _ => {}
             }
         }
         CardBody::Rule(r) => {

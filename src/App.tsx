@@ -48,7 +48,10 @@ export function App({ api = defaultApi }: { api?: Api }) {
   useEffect(() => {
     let live = true;
     disk.start();
-    agent.onCommandEnd = (c) => void disk.refresh(drivesIn(c.command, disk.get().drives), c.state === 'done');
+    agent.onCardEnd = (c) => {
+      if (c.kind === 'command') void disk.refresh(drivesIn(c.command, disk.get().drives), c.state === 'done');
+      else if (c.state === 'done') void disk.refresh([c.from.slice(0, 2), c.to.slice(0, 2)]);
+    };
     void agent.start();
     api.settingsGet().then((s) => { if (live) { setSettings(s); setPrefState(s.theme); cachePref(s.theme); } }, (e) => console.warn('settings_get', e));
     api.appInfo().then((i) => { if (live) setInfo(i); }, (e) => console.warn('app_info', e));

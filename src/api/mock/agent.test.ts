@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockApi } from '../mock';
-import type { AgentCard, AgentTurn, CommandCard, TrashCard } from '../types';
+import type { AgentCard, AgentTurn, CommandCard, MoveCard, TrashCard } from '../types';
 import { resetMockBackend } from './backend';
 import { SKILL_DEFAULT } from './agent';
 
@@ -152,7 +152,21 @@ describe('mock Agent: Key, skill, state', () => {
     expect((await mockApi.agent.skillSet(null)).isDefault).toBe(true);
   });
 
-  it('?agent=error: the next ask fails with network after its first step, RETRY works; NEW clears', async () => {
+  it('「搬」: a MOVE card; approve moves the folder off C:, MOVE BACK asks nothing more', async () => {
+    const b = resetMockBackend({ state: 'done', nodes: 20_000, speed: 400 });
+    const last = async () => (await mockApi.agent.state()).cards.at(-1) as MoveCard;
+    await mockApi.agent.ask('把旧项目搬走', null);
+    await vi.waitFor(async () => expect(await last()).toMatchObject({ kind: 'move', state: 'waiting', to: 'D:\\Moved\\old-experiments' }));
+    const c = await last();
+    expect(await mockApi.agent.card(c.id, { act: 'approve' })).toMatchObject({ state: 'running' });
+    await expect(mockApi.agent.fresh()).rejects.toMatchObject({ code: 'busy' });
+    await vi.waitFor(async () => expect((await last()).state).toBe('done'));
+    await vi.waitFor(() => expect(b.scanned('C:').exists(c.nodeId!)).toBe(false));
+    await mockApi.agent.card(c.id, { act: 'moveBack' });
+    await vi.waitFor(async () => expect(await last()).toMatchObject({ state: 'done', back: true }));
+  });
+
+  it('?agent=error: the next ask fails with network after its first step, RETRY works; CLEAR empties it', async () => {
     const { resetMockAgent } = await import('./agent');
     const be = resetMockBackend({ state: 'done', nodes: 4000, speed: 50 });
     resetMockAgent(be, { flag: 'error' });
@@ -173,7 +187,7 @@ describe('mock Agent: Key, skill, state', () => {
     const be = resetMockBackend({ state: 'done', nodes: 4000, speed: 50 });
     await resetMockAgent(be, { flag: 'cards' });
     const s = await mockApi.agent.state();
-    expect(s.cards.map((c) => c.kind)).toEqual(['trash', 'command', 'rule', 'ask']);
+    expect(s.cards.map((c) => c.kind)).toEqual(['trash', 'command', 'move', 'rule', 'ask']);
     expect(s.cards.every((c) => c.state === 'waiting')).toBe(true);
     const trash = s.cards[0] as TrashCard;
     expect(trash.items.some((i) => i.protectedWhy && !i.checked)).toBe(true);

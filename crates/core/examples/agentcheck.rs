@@ -165,6 +165,14 @@ impl Sink for Print {
                     cmd.risk,
                     if cmd.admin { " · ADMIN" } else { "" }
                 )),
+                CardBody::Move(m) => out(&format!(
+                    "    {} → {} · {} · {:?}{}\n",
+                    if m.back { &m.to } else { &m.from },
+                    if m.back { &m.from } else { &m.to },
+                    size(m.bytes),
+                    m.what,
+                    if m.admin { " · ADMIN" } else { "" }
+                )),
                 CardBody::Rule(r) => {
                     out(&format!("    {} · {} · {} 处 {}\n", r.name, r.pattern, r.matches, size(r.bytes)))
                 }

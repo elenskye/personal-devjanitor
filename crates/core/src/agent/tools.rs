@@ -4,8 +4,8 @@
 //!   `folder` (a folder's children from the scan), `find` (by name / extension / size / age below a
 //!   folder), `env` (ENV), `clean` (one-click items and the lists), `command` (one read-only command,
 //!   `readonly`). `tally` sets the big number (Rust sums `direct` and `bin`).
-//! - Proposals, checked here before they become cards: `propose_trash`, `propose_command`, `propose_rule`,
-//!   `ask_me`. A refused proposal goes back to the model with the reason; no card.
+//! - Proposals, checked here before they become cards: `propose_trash`, `propose_command`, `propose_move`,
+//!   `propose_rule`, `ask_me`. A refused proposal goes back to the model with the reason; no card.
 //!
 //! Only names, paths, sizes and times reach the model; never a file's contents. Privacy folders are left
 //! out of every result (their insides and their names), command output included (`Privacy::scrub`).
@@ -33,6 +33,7 @@ pub const COMMAND: &str = "command";
 pub const TALLY: &str = "tally";
 pub const PROPOSE_TRASH: &str = "propose_trash";
 pub const PROPOSE_COMMAND: &str = "propose_command";
+pub const PROPOSE_MOVE: &str = "propose_move";
 pub const PROPOSE_RULE: &str = "propose_rule";
 pub const ASK_ME: &str = "ask_me";
 
@@ -96,6 +97,13 @@ pub fn schemas() -> Vec<Value> {
             "risk": { "type": "string", "enum": ["low", "medium", "high"] },
             "admin": { "type": "boolean", "description": "要管理员权限" },
         }), &["command", "what", "risk"]),
+        tool(PROPOSE_MOVE, "提议把一个文件夹搬到别的盘（用户在卡片上能换盘，点了才搬）：先复制，逐个文件核对一样，再换过去、删掉原件；放在 <盘>:\\Moved\\ 里。文档、下载、图片这类改 Windows 的「位置」；AppData 里的、装好的程序在老位置留一个联接，程序照旧找得到；别的文件夹老位置什么都不留。搬过去的要搬回来：path 写它现在在哪（D:\\Moved\\X），backTo 写原来的完整路径。", json!({
+            "path": s("要搬的文件夹：完整路径，或用户文件夹下的相对路径"),
+            "drive": s("搬到哪块盘，如 D:；不写就是空位最多的"),
+            "app": { "type": "boolean", "description": "有程序按固定路径用它（游戏库、模型、虚拟机这类）：老位置留联接。AppData、点开头的、Program Files 里的不用写" },
+            "why": s("为什么搬它，短：「三个月没动的项目」"),
+            "backTo": s("搬回来时：原来的完整路径"),
+        }), &["path", "why"]),
         tool(PROPOSE_RULE, "提议给一键清理加一条规则：一类以后每次都能直接删、删了会自己重建的文件夹（某个工具的缓存）。只能在用户文件夹下、至少两层，不能是 Documents、Downloads、Desktop、Pictures、Videos、Music 里的。", json!({
             "name": s("这一类叫什么，如「WebDriverManager 下的驱动」"),
             "pattern": s("用户文件夹下的路径，* 代表一个文件夹，如 .wdm\\*、Projects\\*\\.cache；一键清理已经管的不用加"),
@@ -206,6 +214,9 @@ pub fn run(c: &Ctx, call: &ToolCall) -> Outcome {
             propose_command(c, &args).map_or_else(Outcome::Refused, |b| Outcome::Card(CardBody::Command(b)))
         }
         PROPOSE_RULE => propose_rule(c, &args).map_or_else(Outcome::Refused, |b| Outcome::Card(CardBody::Rule(b))),
+        PROPOSE_MOVE => {
+            super::moving::propose(c, &args).map_or_else(Outcome::Refused, |b| Outcome::Card(CardBody::Move(b)))
+        }
         ASK_ME => ask_me(&args).map_or_else(Outcome::Refused, |b| Outcome::Card(CardBody::Ask(b))),
         other => Outcome::Refused(format!("没有 {other} 这个工具")),
     }
@@ -243,6 +254,19 @@ pub fn proposed(card: &AgentCard) -> String {
             v["matches"] = json!(r.matches);
             v["bytes"] = json!(r.bytes);
             format!("加进一键清理 · {}（现在 {} 处，{}）", r.name, r.matches, size(r.bytes))
+        }
+        CardBody::Move(m) => {
+            let (a, b) = if m.back { (&m.to, &m.from) } else { (&m.from, &m.to) };
+            v["bytes"] = json!(m.bytes);
+            v["size"] = json!(size(m.bytes));
+            v["to"] = json!(b);
+            v["admin"] = json!(m.admin);
+            format!(
+                "搬家 · {a} → {b} · {}{}{}",
+                size(m.bytes),
+                if m.link && !m.back { "，老位置留联接" } else { "" },
+                if m.admin { "（要管理员：用户点了再确认一次）" } else { "" }
+            )
         }
         CardBody::Ask(_) => "问用户".into(),
     };
@@ -710,6 +734,7 @@ fn tally(c: &Ctx, a: &Value) -> Outcome {
                     to_bin = true;
                 }
                 Some(CardBody::Rule(r)) => bytes = r.bytes,
+                Some(CardBody::Move(m)) => bytes = m.bytes,
                 Some(_) => {}
                 None => to_bin = true,
             }
@@ -751,7 +776,7 @@ pub fn protected_why(rel: &str) -> String {
     }
 }
 
-fn text(a: &Value, k: &str, max: usize) -> String {
+pub(super) fn text(a: &Value, k: &str, max: usize) -> String {
     a[k].as_str().unwrap_or("").trim().chars().take(max).collect()
 }
 
@@ -1091,7 +1116,20 @@ mod tests {
         let names: Vec<&str> = all.iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
-            [SCAN, FOLDER, FIND, ENV, CLEAN, COMMAND, TALLY, PROPOSE_TRASH, PROPOSE_COMMAND, PROPOSE_RULE, ASK_ME]
+            [
+                SCAN,
+                FOLDER,
+                FIND,
+                ENV,
+                CLEAN,
+                COMMAND,
+                TALLY,
+                PROPOSE_TRASH,
+                PROPOSE_COMMAND,
+                PROPOSE_MOVE,
+                PROPOSE_RULE,
+                ASK_ME
+            ]
         );
     }
 

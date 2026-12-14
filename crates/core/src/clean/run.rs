@@ -388,10 +388,10 @@ pub(super) fn held(_: &Path) -> bool {
 /// While it lives, this (elevated) process may list and delete what only SYSTEM or TrustedInstaller may touch: the
 /// backup and restore rights an administrator has but must turn on. Without them such items just stay, with
 /// their error.
-struct BackupRights;
+pub(crate) struct BackupRights;
 
 impl BackupRights {
-    fn on() -> BackupRights {
+    pub(crate) fn on() -> BackupRights {
         set_backup_rights(true);
         BackupRights
     }
@@ -468,7 +468,7 @@ fn no_link_above(place: &Place, path: &Path) -> Result<()> {
 }
 
 /// `path` with its folder's real path. Real drives: that must be the folder itself.
-pub(super) fn real_parent(place: &Place, path: &Path) -> Result<PathBuf> {
+pub(crate) fn real_parent(place: &Place, path: &Path) -> Result<PathBuf> {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(Error::Refused("the drive root".into()));
     };
@@ -526,7 +526,7 @@ pub fn delete_entry(path: &Path) -> std::io::Result<()> {
 /// without following a link, its real path compared with `path` (absolute, canonical), and deleted through
 /// that handle. A folder swapped for a junction on the way thus never leads outside.
 #[cfg(windows)]
-pub(super) fn delete_pinned(path: &Path) -> std::io::Result<()> {
+pub(crate) fn delete_pinned(path: &Path) -> std::io::Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
@@ -583,7 +583,7 @@ pub(super) fn delete_pinned(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(windows))]
-pub(super) fn delete_pinned(path: &Path) -> std::io::Result<()> {
+pub(crate) fn delete_pinned(path: &Path) -> std::io::Result<()> {
     delete_entry(path)
 }
 

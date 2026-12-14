@@ -1,9 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { changedLines } from '../set/SkillEditor';
-import { Tally, TurnView } from './Conversation';
+import { Conversation, Tally, TurnView } from './Conversation';
 import { Markdown } from './markdown';
-import { turn } from './fixtures';
+import { move, turn } from './fixtures';
 
 const props = { stop: vi.fn(), retry: vi.fn(), go: vi.fn() };
 
@@ -37,6 +37,17 @@ describe('TurnView', () => {
     render(<TurnView turn={turn({ state: 'running' })} {...props} />);
     fireEvent.click(screen.getByRole('button', { name: /STOP/ }));
     expect(props.stop).toHaveBeenCalled();
+  });
+});
+
+describe('Conversation', () => {
+  it('a card proposed in a remark on another card is shown, under that remark', () => {
+    const turns = [turn({ id: 't1', ask: '搬' }), turn({ id: 't2', ask: null, fromCard: 'c1', answer: '换一个办法' })];
+    const cards = [move({ id: 'c1', turnId: 't1', state: 'failed' }), move({ id: 'c2', turnId: 't2', from: 'C:\\other' })];
+    render(<Conversation {...props} turns={turns} cards={cards} act={vi.fn()} bin={vi.fn()} asked={() => null} />);
+    expect(screen.getByText('换一个办法')).toBeTruthy();
+    expect(document.getElementById('dj-card-c1')?.contains(document.getElementById('dj-card-c2'))).toBe(true);
+    expect(screen.getByText('C:\\other')).toBeTruthy();
   });
 });
 

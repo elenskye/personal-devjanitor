@@ -24,6 +24,8 @@ windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Security",
     # CredReadW / CredWriteW (the DeepSeek Key, `agent::key`).
+    # GetNamedSecurityInfoW (moving a folder keeps its permissions, `relocate::sys`).
+    "Win32_Security_Authorization",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
     # MsiQueryProductStateW (`apps::machine`).
@@ -37,9 +39,13 @@ windows = { version = "0.62", features = [
     # Job objects (`agent::proc`: stopping a command stops its whole tree).
     "Win32_System_JobObjects",
     "Win32_System_Ioctl",
+    # A mapped view in the mover's tests.
+    "Win32_System_Memory",
     "Win32_System_Pipes",
     # SHELLEXECUTEINFOW (ShellExecuteExW, the UAC launch of the scan helper) is gated on it.
     "Win32_System_Registry",
+    # Which program holds a file (`relocate::sys`).
+    "Win32_System_RestartManager",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

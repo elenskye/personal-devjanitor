@@ -2,7 +2,7 @@
 // them), what the page selected (the prompt's context chip), the floating panel, the asks in flight. Turn and card
 // snapshots from agent://turn / agent://card are merged by id; the replies of ask / card actions fill gaps only.
 import { useEffect, useSyncExternalStore } from 'react';
-import type { AgentCard, AgentContext, AgentKeys, AgentState, AgentTurn, Api, CardAction, CmdError, CommandCard, Provider } from '../../api/types';
+import type { AgentCard, AgentContext, AgentKeys, AgentState, AgentTurn, Api, CardAction, CmdError, CommandCard, MoveCard, Provider } from '../../api/types';
 import { providerOf } from '../../lib/models';
 
 export type PanelMode = 'none' | 'open' | 'tab';
@@ -25,6 +25,8 @@ export interface AgentUi {
 }
 
 const errOf = (e: unknown): CmdError => (e && typeof e === 'object' && 'code' in e ? (e as CmdError) : { code: 'io', message: String((e as Error)?.message ?? e) });
+/** Moved and not back: its card is the one place that brings it back with a click. */
+export const AWAY = (c: AgentCard) => c.kind === 'move' && !c.proposedBack && ((c.state === 'done' && !c.back) || (c.back && c.state !== 'done'));
 export const WAITING = (c: AgentCard) => c.state === 'waiting' || c.state === 'confirm';
 const rank = (c: AgentCard) => (c.state === 'waiting' ? 0 : c.state === 'confirm' ? 1 : c.state === 'running' ? 2 : 3);
 
@@ -36,8 +38,8 @@ export class AgentStore {
   private subs = new Set<() => void>();
   private started = false;
 
-  /** A command card has just ended (done, failed or stopped): what is on the drives may have changed. */
-  onCommandEnd: ((c: CommandCard) => void) | null = null;
+  /** A command or move card has just ended (done, failed or stopped): what is on the drives may have changed. */
+  onCardEnd: ((c: CommandCard | MoveCard) => void) | null = null;
 
   constructor(readonly api: Api) {}
 
@@ -74,7 +76,7 @@ export class AgentStore {
       const i = s.cards.findIndex((x) => x.id === c.id);
       return { cards: i < 0 ? [...s.cards, c] : s.cards.map((x, k) => (k === i ? c : x)) };
     });
-    if (c.kind === 'command' && was === 'running' && c.state !== 'running') this.onCommandEnd?.(c);
+    if ((c.kind === 'command' || c.kind === 'move') && was === 'running' && c.state !== 'running') this.onCardEnd?.(c);
   }
   private putTurnIfMissing(t: AgentTurn) { this.set((s) => (s.turns.some((x) => x.id === t.id) ? {} : { turns: [...s.turns, t] })); }
 
@@ -104,8 +106,13 @@ export class AgentStore {
     this.set({ notice: null });
     return this.api.agent.retry(turnId).then((t) => this.putTurn(t), (e) => this.set({ notice: errOf(e).message }));
   }
-  /** NEW: a fresh conversation (waiting cards are dropped by the backend). */
-  fresh() { return this.api.agent.fresh().then((s) => this.load(s), (e) => this.set({ notice: errOf(e).message })); }
+  /** CLEAR: the conversation is deleted (the backend refuses while a folder is being moved). */
+  clear() {
+    return this.api.agent.fresh().then((s) => { this.load(s); this.set({ panel: 'none', notice: null }); }, (e) => {
+      const err = errOf(e);
+      this.set({ notice: err.code === 'busy' ? '正在搬文件夹：搬完或点 STOP 再清' : err.message });
+    });
+  }
 
   /** A card button. The reply fills in only if no event has moved the card on meanwhile. */
   async card(id: string, action: CardAction): Promise<void> {

@@ -272,6 +272,42 @@
   },
   {
     "function": {
+      "description": "提议把一个文件夹搬到别的盘（用户在卡片上能换盘，点了才搬）：先复制，逐个文件核对一样，再换过去、删掉原件；放在 <盘>:\\Moved\\ 里。文档、下载、图片这类改 Windows 的「位置」；AppData 里的、装好的程序在老位置留一个联接，程序照旧找得到；别的文件夹老位置什么都不留。搬过去的要搬回来：path 写它现在在哪（D:\\Moved\\X），backTo 写原来的完整路径。",
+      "name": "propose_move",
+      "parameters": {
+        "properties": {
+          "app": {
+            "description": "有程序按固定路径用它（游戏库、模型、虚拟机这类）：老位置留联接。AppData、点开头的、Program Files 里的不用写",
+            "type": "boolean"
+          },
+          "backTo": {
+            "description": "搬回来时：原来的完整路径",
+            "type": "string"
+          },
+          "drive": {
+            "description": "搬到哪块盘，如 D:；不写就是空位最多的",
+            "type": "string"
+          },
+          "path": {
+            "description": "要搬的文件夹：完整路径，或用户文件夹下的相对路径",
+            "type": "string"
+          },
+          "why": {
+            "description": "为什么搬它，短：「三个月没动的项目」",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "why"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
       "description": "提议给一键清理加一条规则：一类以后每次都能直接删、删了会自己重建的文件夹（某个工具的缓存）。只能在用户文件夹下、至少两层，不能是 Documents、Downloads、Desktop、Pictures、Videos、Music 里的。",
       "name": "propose_rule",
       "parameters": {

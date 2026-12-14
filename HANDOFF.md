@@ -2,12 +2,12 @@
 
 每轮开发收尾时更新（规则见 `CLAUDE.md`「工作方式」）。不是日志，也不是计划：只写接手的人要知道的现状、没做完的、等站主做的、要留意的。
 
-## 现在（2026-12-13）
+## 现在（2026-12-14）
 
-- **v1.0.3 做完，站主电脑上装着的就是它**；站主说行再做 v1.0.4（计划见 `docs/roadmap.md`）。还没有正式版，第一个是 v1.0.4。
-- 真机上验过：APPS 的列表、排序、搜索；用自己造的两个测试 App 走通「卸载窗口 → 卸完 → 剩下的进回收站」和「CLEAR 坏记录 + `.reg` 备份」；管理员命令卡片（RUN → CONFIRM → UAC → 删掉 → 输出回来）、双击 RUN 不会直接跑、DeepSeek 自己把卡片出全、TREE 按钮、C: / OTHERS、设置页。
+- **v1.0.4 做完，站主电脑上装着的就是它**。v1.0.1～v1.0.4 都齐了，下一步是出第一个正式版 v1.0.4（`docs/testing.md` 第 8 节）。
+- 真机上验过搬家（都是自己造的测试文件夹，真 DeepSeek 出的卡片）：6001 个文件搬到 D:、搬回 C:，搬前搬后整体哈希一样；有程序开着时拦下并写出是谁；AppData 的留联接、老路径照样读写；`Program Files` 的用管理员搬、权限原样；搬到一半强行结束 App，重开点 RETRY 接上。
 - 本机环境：Git、Node 22、pnpm 10.28、Rust（装在 `E:\DevTools`，`RUSTUP_HOME` / `CARGO_HOME`）、VS 2022 Build Tools。
-- 有的：外壳、沙盒（假 C:、D:、E:）、SQLite、扫描引擎、磁盘页、清理页、APPS 页、环境页、Agent、设置（含 ABOUT 和自动更新）、发版流程（做法见 `docs/architecture.md` 各节）。
+- 有的：外壳、沙盒（假 C:、D:、E:）、SQLite、扫描引擎、磁盘页、清理页、APPS 页、环境页、Agent、搬家、设置（含 ABOUT 和自动更新）、发版流程（做法见 `docs/architecture.md` 各节）。
 - 自动更新：真的那种启动后查 GitHub Release、后台下好、顶栏 UPDATE、设置里 INSTALL / LATER。`tauri.conf.json` 里的公钥**还是空的**：这样编出来的版本不查更新（ABOUT 写「这一版没配自动更新」），发版流程也会拦下。
 - Actions 每次推送：编、测、出安装包，再用一次性的密钥把「旧版 0.9.9 点 UPDATE → INSTALL 更新到这一版」整条走一遍（`scripts/ci/update-test.mjs`）；已经过了：查、下、装、重开约 20 秒。
 - 数据目录换到 `%LOCALAPPDATA%\com.elenskye.devjanitor`（和 WebView2 的同一处）；程序装在 `%LOCALAPPDATA%\DevJanitor`，两处都受保护。之前在沙盒里留下的 `%LOCALAPPDATA%\DevJanitor\sandbox` 没人用了，可以删。
@@ -15,12 +15,13 @@
 
 ## 没做完的
 
+- v1.0.4 没在真机上验的：搬「下载」「图片」这类 Windows 的文件夹（会动站主真的文件夹）；搬到一半点 STOP；CLEAR 真清一次（会清掉站主的对话，只看过确认那一步）。后两样在自动测试里过了；改 Windows「位置」的那一步自动测试里是假的，从没真跑过，第一次建议拿「保存的游戏」这种不要紧的试。
+- 搬程序时先核对再换过去，核对的时候老路径暂时是空的；大文件夹（几十 GB）这一段可能有几分钟，所以要先退出程序。
 - v1.0.3 没在真机上验的（都会真卸东西，留给站主）：真的桌面程序（要 UAC 的、卸载程序会再开一个自己的）、商店 App、Steam 游戏；HKLM 里的坏记录（本机的 XMod，CLEAR 时弹 UAC）。
 - APPS 的上次打开：Office 这类用自己的编号记的认不出，写「—」。
-- v1.0.2 没在真机上验的（都会动真数据或要点 UAC，留给站主）：真清一次 ADMIN 项（没人用的安装包约 2.4 GB、系统转储约 0.9 GB、Dell 快照约 3.5 GB）；SLIM 真跑一遍（DISM 的进度格式是按文档写的，读不出时只是不动、不影响结果）；命令卡片跑完自动重扫。
+- v1.0.2 没在真机上验的（都会动真数据或要点 UAC，留给站主）：真清一次 ADMIN 项（没人用的安装包约 2.4 GB、系统转储约 0.9 GB、Dell 快照约 3.5 GB）；SLIM 真跑一遍（DISM 的进度格式是按文档写的，读不出时只是不动、不影响结果）。
 - 本机的 `$WinREAgent`（约 2.4 GB）2026-12-11 还动过，要到 12-21 左右才会列进「更新残留」。
 - v1.0.1 没验的：真的 Anthropic Key（没有 Key，接口只按文档写、用编的回复测）；管理员命令跑到一半点 STOP。
-- `C:\dj-test` 是测试留下的空文件夹，可以删。
 - testing.md 没勾的：150% 缩放下的字体（这台是 125%）；普通遍历时点 STOP（这台遍历 5～6 秒，来不及点）；WSL、Docker、exFAT 的 U 盘、nvm / fnm / Volta / pyenv / scoop、OLD（这台都没有）；WindowsApps 列不出时的退路（这台列得出）；Key 的 CLEAR 和填错 Key（会动站主真的 Key，没做）；问我卡片（模型这轮没出）；CLEAN 几项和 Agent 规则重开后还在不在（Key、模型、深浅、隐私文件夹验过）。
 - 符号链接没验（没权限建），目录联接验过。
 - 桌面控制拖不动窗口（站主手拖可以），双击最大化可以。
@@ -33,14 +34,16 @@
 
 ## 等你做的
 
-1. 试用 v1.0.3：APPS 页里挑个不要的卸掉，按 LAST OPEN 排能看到最久没开的；XMod 是坏记录，点 CLEAR 去掉。回收站里有几个 `DJ Test App`、`DJ Broken App` 文件夹，是测试留下的，可以清空。
-2. v1.0.2 的也试试：清理页点一次 CLEAN（要管理员的项也默认勾着），Dell 快照要清就自己勾上；「系统占用」里点 SLIM。要用 Claude 就在设置里填 Anthropic Key（在 Claude Console 里建，按用量计费，和 claude.ai 的订阅分开）。
-3. 看一眼「没做完的」里 testing.md 没勾的几项，要不要补验；要出正式版时（本机 Claude 会给步骤，见 `testing.md` 第 8 节）：私钥文件存进你的密码管理器，并在 GitHub 网页仓库的 Settings → Secrets and variables → Actions 里新建 `TAURI_SIGNING_PRIVATE_KEY`。
+1. 试用 v1.0.4：和 Agent 说「把某某文件夹搬到别的盘」，卡片上能换盘、搬完能 MOVE BACK；底条的 CLEAR 清空对话。
+2. 出正式版：说一声，本机 Claude 带你做（`docs/testing.md` 第 8 节）。你要动手的：私钥存进密码管理器、在 GitHub 网页仓库的 Settings → Secrets and variables → Actions 里新建 `TAURI_SIGNING_PRIVATE_KEY`、push。
+3. 删掉测试留下的：`F:\Moved`、`C:\dj-test`、`%LOCALAPPDATA%\DJ Move App`，`E:\DevTools` 里 `dj-` 开头的三个文件；回收站里的 `DJ Test App`、`DJ Broken App`。
+4. 前几版的也试试：APPS 页里挑个不要的卸掉，XMod 是坏记录，点 CLEAR 去掉；清理页点一次 CLEAN（要管理员的项默认勾着，Dell 快照要清就自己勾上）；「系统占用」里点 SLIM。要用 Claude 就在设置里填 Anthropic Key（在 Claude Console 里建，按用量计费，和 claude.ai 的订阅分开）。
 
 ## 要留意
 
 - **Claude 桌面 App 里的 Agent 跑在 MSIX 容器里**：它直接跑安装包，App 会被装进 `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Local\DevJanitor`（被重定向），站主在外面打不开。要从容器外装：用 `explorer.exe` 打开 `E:\DevTools\install-devjanitor.cmd`（`Start-Process explorer.exe -ArgumentList <cmd>`），启动 App 也这样。这个脚本装最新编出来的那个；App 开着时装不上（结果是 2）：先给标题是 DevJanitor 的那个窗口发关闭（`CloseMainWindow` 会发错窗口），装完再开起来。看真实路径用 `\\localhost\C$\…`。
-- CONFIRM 只等 3 秒：用桌面控制点的时候，两下要在同一批里点。
+- CONFIRM 只等 3 秒：用桌面控制点的时候，两下要在同一批里点。App 每次开的窗口位置会差一点，点之前先截图（点最大化会点成关闭）。
+- 测搬家时，别让自己跑着的命令行里写着那个文件夹的路径：在用检查会当成有人正用着它。
 - **别用 PowerShell 的 `Get-Content` / `Set-Content` 改源码**：5.1 按 ANSI 读写，中文会坏。用 Edit 工具，或 Python（`encoding="utf-8"`），带反斜杠的路径写成 raw 字符串、放进文件再跑。
 - 容器里改注册表、写 `AppData` 也会被重定向；要动真的就写成 `.cmd` 用 `explorer.exe` 打开（主题切换还要广播 `WM_SETTINGCHANGE` 的 `ImmersiveColorSet`）。
 - 验 Agent 的 RETRY 不用断网：用带 `HTTPS_PROXY=http://127.0.0.1:<没人听的端口>` 的 `.cmd` 启动 App，报错后在那个端口起一个转发，再点 RETRY。

@@ -44,7 +44,7 @@
   "plugins": {
     "updater": {
       "endpoints": ["https://github.com/elenskye/personal-devjanitor/releases/latest/download/latest.json"],
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI4NEUxNzMwRTZBQ0MwNDkKUldSSndLem1NQmRPS0NISTZaU3ZIL0ZFNVdnM3VHcGFpYVI5dkRaNmROaUJJY1pWVWxEV1NsenYK",
       "windows": { "installMode": "passive" }
     }
   },

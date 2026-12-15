@@ -62,6 +62,14 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
 
+      # The secret must belong to the public key installed apps carry (tauri.conf.json); a mismatch would publish a
+      # release no installed app could ever update from.
+      - name: Check the signature against the committed public key
+        shell: bash
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          node scripts/ci/verify-sig.mjs "target/release/bundle/nsis/DevJanitor_${V}_x64-setup.exe"
+
       # Release notes = the annotated tag's message (git tag -a vX.Y.Z -m "…"); a lightweight tag gets a one-liner.
       - name: Release notes and latest.json
         shell: bash

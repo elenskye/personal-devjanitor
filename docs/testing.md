@@ -2,7 +2,7 @@
 
 给在站主的 Windows 电脑上跑的 Agent（本机的 Claude Code）照着做：云端会话和 Actions 验不了的都在这里。规则照 `CLAUDE.md`：修 Bug 升最后一位；拿不准的问站主；做完一项勾一项，没过的写进 `HANDOFF.md`「没做完的」。
 
-**还没有正式版**：第一个是 v1.0.4（站主 2026-12-13 定）；这份清单走完、站主点头，再按 `architecture.md`「正式版」出。
+第一个正式版是 v1.0.4（2026-12-15 出）；以后每个正式版照第 8 节出，没勾的项留着接着验。
 
 ## 准备
 
@@ -109,11 +109,11 @@
 
 做法和为什么见 `architecture.md`「正式版」。前面各节过了、站主点头再做。
 
-1. [ ] 生成密钥：`pnpm tauri signer generate -w %USERPROFILE%\.tauri\devjanitor.key`，问密码时直接回车两次（不设密码，发版流程不传密码）。私钥文件给站主存进密码管理器；**丢了以后的更新旧版不认**。
-2. [ ] 站主在 GitHub 网页：仓库 Settings → Secrets and variables → Actions → New repository secret，名字 `TAURI_SIGNING_PRIVATE_KEY`，值是私钥文件的全部内容。
-3. [ ] 公钥（`.key.pub` 文件的全部内容）填进 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，提交推上去，等 CI 绿。
-4. [ ] `node scripts/ci/release-check.mjs v1.0.4` 通过；打带说明的 tag 推上去：`git tag -a v1.0.4 -m "<更新说明>"`、`git push origin v1.0.4`。
-5. [ ] Actions 的 Release 跑完，Release 页上有 `DevJanitor_1.0.4_x64-setup.exe`、`.sig`、`latest.json`。
+1. [x] 生成密钥：`pnpm tauri signer generate -w %USERPROFILE%\.tauri\devjanitor.key`，问密码时直接回车两次（不设密码，发版流程不传密码）。私钥文件给站主存进密码管理器；**丢了以后的更新旧版不认**。
+2. [x] 站主在 GitHub 网页：仓库 Settings → Secrets and variables → Actions → New repository secret，名字 `TAURI_SIGNING_PRIVATE_KEY`，值是私钥文件的全部内容。
+3. [x] 公钥（`.key.pub` 文件的全部内容）填进 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，提交推上去，等 CI 绿。
+4. [x] `node scripts/ci/release-check.mjs v1.0.4` 通过；打带说明的 tag 推上去：`git tag -a v1.0.4 -m "<更新说明>"`、`git push origin v1.0.4`。
+5. [x] Actions 的 Release 跑完，Release 页上有 `DevJanitor_1.0.4_x64-setup.exe`、`.sig`、`latest.json`。
 6. [ ] 卸掉开发时装的，装 Release 上的 1.0.4；ABOUT 写「已是最新」。
 7. [ ] 之后第一次出新版时：开着的旧版几秒后顶栏出 UPDATE；LATER 后标不见、重开又出现；INSTALL 后 App 关掉、装好、自己重开，ABOUT 写新版本号，数据都在。
 

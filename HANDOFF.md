@@ -2,13 +2,14 @@
 
 每轮开发收尾时更新（规则见 `CLAUDE.md`「工作方式」）。不是日志，也不是计划：只写接手的人要知道的现状、没做完的、等站主做的、要留意的。
 
-## 现在（2026-12-14）
+## 现在（2026-12-15）
 
-- **v1.0.4 做完，站主电脑上装着的就是它**。v1.0.1～v1.0.4 都齐了，下一步是出第一个正式版 v1.0.4（`docs/testing.md` 第 8 节）。
+- **v1.0.4 是第一个正式版**（2026-12-15，[Release](https://github.com/elenskye/personal-devjanitor/releases/tag/v1.0.4)）：带签名的安装包、`.sig`、`latest.json` 都在，发版流程里拿仓库的公钥验过签名。站主电脑上装着的还是本机编的 1.0.4（没公钥、不查更新）。
+- 安装包没有代码签名（站主定的）：第一次装弹 SmartScreen 蓝框，README 和 Release 说明里写了怎么点过去。
 - 真机上验过搬家（都是自己造的测试文件夹，真 DeepSeek 出的卡片）：6001 个文件搬到 D:、搬回 C:，搬前搬后整体哈希一样；有程序开着时拦下并写出是谁；AppData 的留联接、老路径照样读写；`Program Files` 的用管理员搬、权限原样；搬到一半强行结束 App，重开点 RETRY 接上。
 - 本机环境：Git、Node 22、pnpm 10.28、Rust（装在 `E:\DevTools`，`RUSTUP_HOME` / `CARGO_HOME`）、VS 2022 Build Tools。
 - 有的：外壳、沙盒（假 C:、D:、E:）、SQLite、扫描引擎、磁盘页、清理页、APPS 页、环境页、Agent、搬家、设置（含 ABOUT 和自动更新）、发版流程（做法见 `docs/architecture.md` 各节）。
-- 自动更新：真的那种启动后查 GitHub Release、后台下好、顶栏 UPDATE、设置里 INSTALL / LATER。`tauri.conf.json` 里的公钥**还是空的**：这样编出来的版本不查更新（ABOUT 写「这一版没配自动更新」），发版流程也会拦下。
+- 自动更新：真的那种启动后查 GitHub Release、后台下好、顶栏 UPDATE、设置里 INSTALL / LATER。公钥已进 `tauri.conf.json`，私钥在 Secrets 和站主本机 `%USERPROFILE%\.tauri\devjanitor.key`。
 - Actions 每次推送：编、测、出安装包，再用一次性的密钥把「旧版 0.9.9 点 UPDATE → INSTALL 更新到这一版」整条走一遍（`scripts/ci/update-test.mjs`）；已经过了：查、下、装、重开约 20 秒。
 - 数据目录换到 `%LOCALAPPDATA%\com.elenskye.devjanitor`（和 WebView2 的同一处）；程序装在 `%LOCALAPPDATA%\DevJanitor`，两处都受保护。之前在沙盒里留下的 `%LOCALAPPDATA%\DevJanitor\sandbox` 没人用了，可以删。
 - 设计画布：[DevJanitor Explore](https://claude.ai/artifact/X7vigj3imVNc5GcXmdyFWg)，源在 `design/`；R1 加了「R1-Set-Update」（ABOUT 有新版本的样子和顶栏 UPDATE）。
@@ -35,9 +36,11 @@
 ## 等你做的
 
 1. 试用 v1.0.4：和 Agent 说「把某某文件夹搬到别的盘」，卡片上能换盘、搬完能 MOVE BACK；底条的 CLEAR 清空对话。
-2. 出正式版：说一声，本机 Claude 带你做（`docs/testing.md` 第 8 节）。你要动手的：私钥存进密码管理器、在 GitHub 网页仓库的 Settings → Secrets and variables → Actions 里新建 `TAURI_SIGNING_PRIVATE_KEY`、push。
-3. 删掉测试留下的：`F:\Moved`、`C:\dj-test`、`%LOCALAPPDATA%\DJ Move App`，`E:\DevTools` 里 `dj-` 开头的三个文件；回收站里的 `DJ Test App`、`DJ Broken App`。
-4. 前几版的也试试：APPS 页里挑个不要的卸掉，XMod 是坏记录，点 CLEAR 去掉；清理页点一次 CLEAN（要管理员的项默认勾着，Dell 快照要清就自己勾上）；「系统占用」里点 SLIM。要用 Claude 就在设置里填 Anthropic Key（在 Claude Console 里建，按用量计费，和 claude.ai 的订阅分开）。
+2. 换上正式版：卸掉本机编的那个（别勾「删除应用数据」），装 Release 上的 `DevJanitor_1.0.4_x64-setup.exe`，ABOUT 应写「已是最新」（`testing.md` 8.6）。以后出新版才能自动更新。
+3. 私钥 `%USERPROFILE%\.tauri\devjanitor.key` 存进密码管理器（Secrets 里的取不出来），存好后本机那份可以删。
+4. 发给朋友：把 Release 页的链接发过去，附一句「弹蓝框点更多信息 → 仍要运行」。国内下 GitHub 可能慢，慢就你下好了直接发 exe。
+5. 删掉测试留下的：`F:\Moved`、`C:\dj-test`、`%LOCALAPPDATA%\DJ Move App`，`E:\DevTools` 里 `dj-` 开头的三个文件；回收站里的 `DJ Test App`、`DJ Broken App`。
+6. 前几版的也试试：APPS 页里挑个不要的卸掉，XMod 是坏记录，点 CLEAR 去掉；清理页点一次 CLEAN（要管理员的项默认勾着，Dell 快照要清就自己勾上）；「系统占用」里点 SLIM。要用 Claude 就在设置里填 Anthropic Key（在 Claude Console 里建，按用量计费，和 claude.ai 的订阅分开）。
 
 ## 要留意
 

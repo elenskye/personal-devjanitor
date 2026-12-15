@@ -4,7 +4,7 @@
 
 ## 现在（2026-12-15）
 
-- **v1.0.4 是第一个正式版**（2026-12-15，[Release](https://github.com/elenskye/personal-devjanitor/releases/tag/v1.0.4)）：带签名的安装包、`.sig`、`latest.json` 都在，发版流程里拿仓库的公钥验过签名。站主电脑上装着的还是本机编的 1.0.4（没公钥、不查更新）。
+- **v1.0.4 是第一个正式版**（2026-12-15，[Release](https://github.com/elenskye/personal-devjanitor/releases/tag/v1.0.4)）：带签名的安装包、`.sig`、`latest.json` 都在，发版流程里拿仓库的公钥验过签名。站主电脑上装的就是 Release 上的这个（2026-12-15 换上，数据都在；换之前的 `app.db` 备份在 `E:\DevTools\release-v1.0.4\data-backup`）。
 - 安装包没有代码签名（站主定的）：第一次装弹 SmartScreen 蓝框，README 和 Release 说明里写了怎么点过去。
 - 真机上验过搬家（都是自己造的测试文件夹，真 DeepSeek 出的卡片）：6001 个文件搬到 D:、搬回 C:，搬前搬后整体哈希一样；有程序开着时拦下并写出是谁；AppData 的留联接、老路径照样读写；`Program Files` 的用管理员搬、权限原样；搬到一半强行结束 App，重开点 RETRY 接上。
 - 本机环境：Git、Node 22、pnpm 10.28、Rust（装在 `E:\DevTools`，`RUSTUP_HOME` / `CARGO_HOME`）、VS 2022 Build Tools。
@@ -36,15 +36,14 @@
 ## 等你做的
 
 1. 试用 v1.0.4：和 Agent 说「把某某文件夹搬到别的盘」，卡片上能换盘、搬完能 MOVE BACK；底条的 CLEAR 清空对话。
-2. 换上正式版：卸掉本机编的那个（别勾「删除应用数据」），装 Release 上的 `DevJanitor_1.0.4_x64-setup.exe`，ABOUT 应写「已是最新」（`testing.md` 8.6）。以后出新版才能自动更新。
-3. 私钥 `%USERPROFILE%\.tauri\devjanitor.key` 存进密码管理器（Secrets 里的取不出来），存好后本机那份可以删。
-4. 发给朋友：把 Release 页的链接发过去，附一句「弹蓝框点更多信息 → 仍要运行」。国内下 GitHub 可能慢，慢就你下好了直接发 exe。
-5. 删掉测试留下的：`F:\Moved`、`C:\dj-test`、`%LOCALAPPDATA%\DJ Move App`，`E:\DevTools` 里 `dj-` 开头的三个文件；回收站里的 `DJ Test App`、`DJ Broken App`。
-6. 前几版的也试试：APPS 页里挑个不要的卸掉，XMod 是坏记录，点 CLEAR 去掉；清理页点一次 CLEAN（要管理员的项默认勾着，Dell 快照要清就自己勾上）；「系统占用」里点 SLIM。要用 Claude 就在设置里填 Anthropic Key（在 Claude Console 里建，按用量计费，和 claude.ai 的订阅分开）。
+2. 私钥 `%USERPROFILE%\.tauri\devjanitor.key` 存进密码管理器（Secrets 里的取不出来），存好后本机那份可以删。
+3. 发给朋友：把 Release 页的链接发过去，附一句「弹蓝框点更多信息 → 仍要运行」。国内下 GitHub 可能慢，慢就你下好了直接发 exe。
+4. 删掉测试留下的：`E:\DevTools\release-v1.0.4`（Release 安装包和换版前的数据备份，用着没问题就删）、`F:\Moved`、`C:\dj-test`、`%LOCALAPPDATA%\DJ Move App`，`E:\DevTools` 里 `dj-` 开头的三个文件；回收站里的 `DJ Test App`、`DJ Broken App`。
+5. 前几版的也试试：APPS 页里挑个不要的卸掉，XMod 是坏记录，点 CLEAR 去掉；清理页点一次 CLEAN（要管理员的项默认勾着，Dell 快照要清就自己勾上）；「系统占用」里点 SLIM。要用 Claude 就在设置里填 Anthropic Key（在 Claude Console 里建，按用量计费，和 claude.ai 的订阅分开）。
 
 ## 要留意
 
-- **Claude 桌面 App 里的 Agent 跑在 MSIX 容器里**：它直接跑安装包，App 会被装进 `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Local\DevJanitor`（被重定向），站主在外面打不开。要从容器外装：用 `explorer.exe` 打开 `E:\DevTools\install-devjanitor.cmd`（`Start-Process explorer.exe -ArgumentList <cmd>`），启动 App 也这样。这个脚本装最新编出来的那个；App 开着时装不上（结果是 2）：先给标题是 DevJanitor 的那个窗口发关闭（`CloseMainWindow` 会发错窗口），装完再开起来。看真实路径用 `\\localhost\C$\…`。
+- **Claude 桌面 App 里的 Agent 跑在 MSIX 容器里**：它直接跑安装包，App 会被装进 `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Local\DevJanitor`（被重定向），站主在外面打不开。要从容器外装：用 `explorer.exe` 打开 `E:\DevTools\install-devjanitor.cmd`（`Start-Process explorer.exe -ArgumentList <cmd>`），启动 App 也这样。这个脚本装本机最新编出来的那个（没公钥、不查更新，装了就盖掉正式版）；App 开着时装不上（结果是 2）：先给标题是 DevJanitor 的那个窗口发关闭（`CloseMainWindow` 会发错窗口），装完再开起来。看真实路径用 `\\localhost\C$\…`。
 - CONFIRM 只等 3 秒：用桌面控制点的时候，两下要在同一批里点。App 每次开的窗口位置会差一点，点之前先截图（点最大化会点成关闭）。
 - 测搬家时，别让自己跑着的命令行里写着那个文件夹的路径：在用检查会当成有人正用着它。
 - **别用 PowerShell 的 `Get-Content` / `Set-Content` 改源码**：5.1 按 ANSI 读写，中文会坏。用 Edit 工具，或 Python（`encoding="utf-8"`），带反斜杠的路径写成 raw 字符串、放进文件再跑。

@@ -114,7 +114,7 @@
 3. [x] 公钥（`.key.pub` 文件的全部内容）填进 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`，提交推上去，等 CI 绿。
 4. [x] `node scripts/ci/release-check.mjs v1.0.4` 通过；打带说明的 tag 推上去：`git tag -a v1.0.4 -m "<更新说明>"`、`git push origin v1.0.4`。
 5. [x] Actions 的 Release 跑完，Release 页上有 `DevJanitor_1.0.4_x64-setup.exe`、`.sig`、`latest.json`。
-6. [ ] 卸掉开发时装的，装 Release 上的 1.0.4；ABOUT 写「已是最新」。
+6. [x] 卸掉开发时装的，装 Release 上的 1.0.4；ABOUT 写「已是最新」。
 7. [ ] 之后第一次出新版时：开着的旧版几秒后顶栏出 UPDATE；LATER 后标不见、重开又出现；INSTALL 后 App 关掉、装好、自己重开，ABOUT 写新版本号，数据都在。
 
 ## 已知的、不算问题的

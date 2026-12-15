@@ -4,9 +4,12 @@
 
 ## 安装
 
-从 [Releases](https://github.com/elenskye/personal-devjanitor/releases) 下最新的 `DevJanitor_*_x64-setup.exe`，双击装上：装到当前用户，不要管理员；没签名，Windows 会提示「未知发布者」。之后 App 打开时自己查新版本，顶栏出 UPDATE 时到设置里点 INSTALL。
+Windows 10 / 11（64 位）。从 [Releases](https://github.com/elenskye/personal-devjanitor/releases/latest) 下 `DevJanitor_*_x64-setup.exe`，双击装上：
 
-还没有正式版（第一个是 v1.0.4），做到哪了见[交接](HANDOFF.md)。
+- 装到当前用户，不要管理员，也不用装别的。
+- 没有代码签名：第一次装时 Windows 会弹蓝框「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。
+- 之后 App 打开时自己查新版本，顶栏出 UPDATE 时到设置里点 INSTALL。
+- 用 Agent 要在设置里填自己的 DeepSeek 或 Anthropic Key。
 
 ## 文档
 

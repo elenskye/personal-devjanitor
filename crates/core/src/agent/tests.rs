@@ -34,10 +34,11 @@ impl Sink for Rec {
 }
 
 struct Fix {
-    t: TempDir,
     world: Arc<DevWorld>,
     rec: Arc<Rec>,
     agent: Agent,
+    /// Last: dropped after the database in it is closed.
+    t: TempDir,
 }
 
 impl Fix {

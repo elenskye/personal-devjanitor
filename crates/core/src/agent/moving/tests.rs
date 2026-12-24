@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 const OLD: &str = r"C:\Users\me\Projects\old-experiments";
 
 struct Fix {
-    _t: TempDir,
     world: DevWorld,
+    /// Last: dropped after what may hold files in it open.
+    _t: TempDir,
 }
 
 fn world(tag: &str, letters: &[char]) -> Fix {

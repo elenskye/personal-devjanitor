@@ -1,4 +1,4 @@
-//! Self-update (`src/api/types.ts`). The updater plugin reads its endpoints and public key
+//! Self-update (`src/api/types.ts`, "update"). The updater plugin reads its endpoints and public key
 //! from tauri.conf.json (`plugins.updater`; CI's test build points them at a local server). A real build with a
 //! key checks once a few seconds after start; a newer release downloads in the background, verified against the
 //! key, and waits in memory as `ready` until INSTALL hands over to the NSIS installer, which exits this process

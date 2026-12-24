@@ -169,6 +169,18 @@ fn skip_rules(ids: Vec<String>) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// Key of the main window's state; not a [`Settings`] field: no page shows or sets it.
+const WINDOW_MAXIMISED: &str = "windowMaximised";
+
+/// Was the main window maximised when last seen?
+pub fn window_maximised(conn: &Connection) -> Result<bool> {
+    Ok(read(conn, WINDOW_MAXIMISED)?.unwrap_or(false))
+}
+
+pub fn set_window_maximised(conn: &Connection, on: bool) -> Result<()> {
+    write(conn, WINDOW_MAXIMISED, &on)
+}
+
 /// Normalised absolute folders, deduplicated case-insensitively, in the given order.
 fn privacy(paths: Vec<String>) -> Result<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
@@ -339,6 +351,17 @@ mod tests {
         set("agentModel", r#""gpt-9""#);
         let s = get(&conn).unwrap();
         assert_eq!(Settings { theme: ThemePref::System, ..s }, Settings::default());
+    }
+
+    #[test]
+    fn window_state_is_no_setting() {
+        let conn = open_in_memory().unwrap();
+        assert!(!window_maximised(&conn).unwrap());
+        set_window_maximised(&conn, true).unwrap();
+        assert!(window_maximised(&conn).unwrap());
+        assert_eq!(get(&conn).unwrap(), Settings::default());
+        set_window_maximised(&conn, false).unwrap();
+        assert!(!window_maximised(&conn).unwrap());
     }
 
     #[test]

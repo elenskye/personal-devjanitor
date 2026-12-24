@@ -38,6 +38,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 mod apps;
 mod update;
+mod window;
 
 /// Error as the page receives it (`invoke` rejects with this object).
 #[derive(Debug, Clone, Serialize)]
@@ -99,6 +100,7 @@ struct AppState {
     /// A startup failure (no data dir, db from a newer version…) is kept and returned by the commands
     /// that need the db, so the window still opens and can say what is wrong instead of vanishing.
     db: Result<Mutex<Connection>, CmdError>,
+    window: window::MainWindow,
     /// The Agent (its own connection to app.db); a startup failure is kept like `db`'s.
     agent: Result<Agent, CmdError>,
     /// The app, once it runs (`setup`): Agent events and the owner window.
@@ -138,10 +140,11 @@ impl AppState {
         }
     }
 
-    /// Before the process ends (RunEvent::Exit, or the updater's installer taking over): a running scan
-    /// and duplicate search stop, the Agent stops, the helper is told to quit. The helper is skipped
+    /// Before the process ends (RunEvent::Exit, or the updater's installer taking over): how the window was
+    /// is stored, a running scan and duplicate search stop, the Agent stops, the helper is told to quit. The helper is skipped
     /// while a scan holds it: it then exits by itself when our end of the pipe closes with this process.
     fn shutdown(&self) {
+        window::save(self);
         let scan = &self.scan;
         scan.cancel.store(true, Ordering::SeqCst);
         scan.clean_stop.store(true, Ordering::SeqCst);
@@ -169,6 +172,7 @@ fn startup() -> AppState {
                 paths: None,
                 scan: Arc::default(),
                 db: Err(err.clone()),
+                window: Default::default(),
                 agent: Err(err),
                 handle: Arc::default(),
             };
@@ -197,7 +201,7 @@ fn startup() -> AppState {
                 .map_err(CmdError::from)
         }
     };
-    AppState { mode, data_dir, paths: Some(paths), scan, db, agent, handle }
+    AppState { mode, data_dir, paths: Some(paths), scan, db, window: Default::default(), agent, handle }
 }
 
 /// The main window's HWND: owner of Windows' own prompts (UAC for the helper, the Recycle Bin's).
@@ -1699,12 +1703,17 @@ pub fn run() {
             let _ = w.set_focus();
         }
     }));
+    let state = startup();
+    let mut context = tauri::generate_context!();
+    window::prepare(&state, context.config_mut());
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(startup())
+        .manage(state)
+        .on_window_event(window::on_event)
         .setup(|app| {
             let state = app.state::<AppState>();
             let _ = state.handle.set(app.handle().clone());
+            window::show(app.handle());
             update::setup(app.handle(), state.mode);
             Ok(())
         })
@@ -1766,7 +1775,7 @@ pub fn run() {
             update::update_install,
             update::update_later
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building DevJanitor")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {

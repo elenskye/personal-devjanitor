@@ -10,13 +10,13 @@ use std::collections::{BTreeMap, HashMap};
 pub type NodeId = u32;
 
 /// Windows' Recycle Bin, a folder at the drive root (`$RECYCLE.BIN` on some drives).
-pub const RECYCLE_BIN: &str = "$Recycle.Bin";
+const RECYCLE_BIN: &str = "$Recycle.Bin";
 
 /// Marks "parent unknown" while linking.
 const NONE: u32 = u32::MAX;
 
 /// Name of the synthetic folder that adopts entries whose parent never arrived.
-pub const ORPHANS: &str = "$Orphans";
+const ORPHANS: &str = "$Orphans";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Node {

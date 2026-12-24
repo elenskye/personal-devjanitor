@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 /// Model calls a turn may make (each but the last asking for tools); then the turn fails `rounds`.
 pub const MAX_ROUNDS: usize = 12;
 /// Whole-turn snapshots while text streams: at most this often.
-pub const EMIT_EVERY: Duration = Duration::from_millis(50);
+const EMIT_EVERY: Duration = Duration::from_millis(50);
 /// Earlier turns sent with a question.
 const HISTORY: usize = 20;
 

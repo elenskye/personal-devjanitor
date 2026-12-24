@@ -352,7 +352,7 @@ pub fn expand(s: &str, vars: &HashMap<String, String>) -> String {
 }
 
 /// PATH entries, normalised, empties and repeats left out.
-pub fn split_path(s: &str) -> Vec<String> {
+fn split_path(s: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for p in s.split(';').map(norm).filter(|p| p.len() >= 2) {
         if !out.iter().any(|q| q.eq_ignore_ascii_case(&p)) {

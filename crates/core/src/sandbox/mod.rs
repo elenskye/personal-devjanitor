@@ -21,7 +21,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 /// Bump whenever `spec` or the on-disk layout changes: existing sandboxes are then rebuilt.
-pub const SPEC_VERSION: u32 = 5;
+const SPEC_VERSION: u32 = 5;
 
 /// Logical bytes per on-disk byte.
 pub const DEFAULT_SCALE: u64 = 1 << 20;
@@ -88,7 +88,7 @@ pub fn key(rel: &Path) -> String {
 }
 
 /// `<drives>\C` → `<drives>\C.manifest.json`.
-pub fn manifest_path(root: &Path) -> PathBuf {
+fn manifest_path(root: &Path) -> PathBuf {
     let mut name = root.file_name().unwrap_or_default().to_os_string();
     name.push(MANIFEST_SUFFIX);
     root.with_file_name(name)

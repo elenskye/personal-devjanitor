@@ -40,9 +40,9 @@ pub struct DriveSpec {
     pub total_gb: f64,
 }
 
-pub const DISK: DriveSpec = DriveSpec { letter: "C:", label: "Windows", fs: "NTFS", total_gb: 476.0 };
+const DISK: DriveSpec = DriveSpec { letter: "C:", label: "Windows", fs: "NTFS", total_gb: 476.0 };
 pub const DATA: DriveSpec = DriveSpec { letter: "D:", label: "Data", fs: "NTFS", total_gb: 931.0 };
-pub const USB: DriveSpec = DriveSpec { letter: "E:", label: "USB", fs: "exFAT", total_gb: 119.0 };
+const USB: DriveSpec = DriveSpec { letter: "E:", label: "USB", fs: "exFAT", total_gb: 119.0 };
 
 /// The packages in `Windows\Installer` the sandbox's Windows Installer has on record.
 pub const MSI_KNOWN: &[&str] = &["1d4e88a.msi"];

@@ -40,7 +40,7 @@ impl Proc {
     }
 
     /// With its current directory.
-    pub fn standing_in(mut self, dir: &str) -> Proc {
+    fn standing_in(mut self, dir: &str) -> Proc {
         let dir = norm(dir);
         let dir = dir.strip_prefix(r"\\?\").unwrap_or(&dir).trim_end_matches('\\');
         // `c:`: every process is somewhere on a drive

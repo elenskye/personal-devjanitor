@@ -132,7 +132,7 @@ pub struct DriveTree<'a> {
 }
 
 /// A tool with no install is shown from this much data.
-pub const MIN_DATA: u64 = 10 << 20;
+const MIN_DATA: u64 = 10 << 20;
 /// An unrecognised folder is listed from this size.
 pub const UNKNOWN_MIN: u64 = 500 << 20;
 

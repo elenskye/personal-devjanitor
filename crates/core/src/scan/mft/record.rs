@@ -3,7 +3,7 @@
 //! stops an iteration, never a panic.
 
 /// The update sequence protects every 512-byte stride of a record, whatever the sector size.
-pub const FIXUP_STRIDE: usize = 512;
+const FIXUP_STRIDE: usize = 512;
 
 /// Record header flags.
 pub const IN_USE: u16 = 0x0001;
@@ -14,12 +14,12 @@ pub const AT_STANDARD_INFORMATION: u32 = 0x10;
 pub const AT_ATTRIBUTE_LIST: u32 = 0x20;
 pub const AT_FILE_NAME: u32 = 0x30;
 pub const AT_DATA: u32 = 0x80;
-pub const AT_END: u32 = 0xFFFF_FFFF;
+const AT_END: u32 = 0xFFFF_FFFF;
 
 /// Attribute header flags: any compression method (low byte) or sparse → the header carries a
 /// compressed size, which is what the stream really occupies.
-pub const ATTR_COMPRESSION_MASK: u16 = 0x00FF;
-pub const ATTR_SPARSE: u16 = 0x8000;
+const ATTR_COMPRESSION_MASK: u16 = 0x00FF;
+const ATTR_SPARSE: u16 = 0x8000;
 
 /// $FILE_NAME namespace that holds only the 8.3 short name.
 pub const NS_DOS: u8 = 2;

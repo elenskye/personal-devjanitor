@@ -88,7 +88,7 @@ pub fn drive_letter(id: &str) -> Result<char> {
 }
 
 /// Pure source selection.
-pub fn choose_source(req: &ScanRequest, elevated: bool) -> Result<Plan> {
+fn choose_source(req: &ScanRequest, elevated: bool) -> Result<Plan> {
     if req.mode == Mode::Sandbox {
         let root =
             req.sandbox_root.clone().ok_or_else(|| Error::Refused("sandbox scan without a sandbox root".into()))?;

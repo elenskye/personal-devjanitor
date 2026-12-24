@@ -221,7 +221,7 @@ pub fn recycle_many(items: &[(Place, String)], owner: Option<isize>) -> Vec<Resu
 }
 
 /// The page's item, checked for a recycle or a show: not in or holding a privacy folder.
-pub fn not_private(tree: &Tree, labels: &Labels, id: NodeId) -> Result<()> {
+fn not_private(tree: &Tree, labels: &Labels, id: NodeId) -> Result<()> {
     if labels.private(id) || labels.holds_private(id) {
         return Err(Error::Refused(format!("{} is or holds a privacy folder", tree.path(id))));
     }
@@ -323,7 +323,7 @@ pub fn recyclable(tree: &Tree, labels: &Labels, protect: &Protect, id: NodeId) -
 }
 
 /// `explorer.exe`'s argument: `/select,"<path>"` (one raw argument: Explorer parses it itself).
-pub fn explorer_arg(path: &Path) -> String {
+fn explorer_arg(path: &Path) -> String {
     format!("/select,\"{}\"", shell_path(path))
 }
 

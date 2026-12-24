@@ -25,7 +25,7 @@ fn stamp(ms: i64) -> String {
 }
 
 /// cmd's `dir` of `path` (`C:\Users\me\Downloads`).
-pub fn dir_listing(path: &str, entries: &[Listed]) -> String {
+fn dir_listing(path: &str, entries: &[Listed]) -> String {
     let mut out = format!(" 驱动器 {} 中的卷是 Windows\n\n {path} 的目录\n\n", &path[..2.min(path.len())]);
     let (mut files, mut dirs, mut bytes) = (0u64, 0u64, 0u64);
     for e in entries {
@@ -43,7 +43,7 @@ pub fn dir_listing(path: &str, entries: &[Listed]) -> String {
 }
 
 /// PowerShell's `Get-ChildItem` of `path`.
-pub fn gci_listing(path: &str, entries: &[Listed]) -> String {
+fn gci_listing(path: &str, entries: &[Listed]) -> String {
     let mut out = format!("\n    目录: {path}\n\nMode                 LastWriteTime         Length Name\n----                 -------------         ------ ----\n");
     for e in entries {
         let t = stamp(e.modified).replace("  ", " ");

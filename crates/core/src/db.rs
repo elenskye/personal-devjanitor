@@ -9,7 +9,7 @@ use rusqlite::Connection;
 use std::path::Path;
 use std::time::Duration;
 
-pub struct Migration {
+struct Migration {
     /// 1-based; equals the `user_version` after this migration ran. Must be its index + 1 (tested).
     pub version: u32,
     pub sql: &'static str,
@@ -18,7 +18,7 @@ pub struct Migration {
 /// RULE: once a migration has shipped in a release it is NEVER edited, reordered or removed; schema
 /// changes only APPEND a new migration (`version` = previous + 1). `tests::shipped_migrations_are_frozen`
 /// pins the text of every shipped one; add the new migration's checksum there when it ships.
-pub const MIGRATIONS: &[Migration] = &[
+const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
         sql: "CREATE TABLE settings (
@@ -86,7 +86,7 @@ pub fn user_version(conn: &Connection) -> Result<u32> {
 }
 
 /// Applies the migrations the database doesn't have yet; returns the resulting version.
-pub fn migrate(conn: &Connection) -> Result<u32> {
+fn migrate(conn: &Connection) -> Result<u32> {
     migrate_with(conn, MIGRATIONS)
 }
 

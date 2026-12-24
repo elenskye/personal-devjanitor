@@ -35,9 +35,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// A COMMAND card's process is stopped after this long without output.
-pub const COMMAND_IDLE: Duration = Duration::from_secs(60);
+const COMMAND_IDLE: Duration = Duration::from_secs(60);
 /// The output a COMMAND card keeps (its tail).
-pub const OUTPUT_MAX: usize = 8 * 1024;
+const OUTPUT_MAX: usize = 8 * 1024;
 
 /// What the caller does after [`act`] changed the card.
 #[derive(Clone, Debug, PartialEq, Eq)]

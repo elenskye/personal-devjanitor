@@ -20,14 +20,14 @@ use crate::mode::Mode;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-pub const DATA_DIR_ENV: &str = "DEVJANITOR_DATA_DIR";
+const DATA_DIR_ENV: &str = "DEVJANITOR_DATA_DIR";
 /// Same as `identifier` in src-tauri/tauri.conf.json.
-pub const APP_DIR: &str = "com.elenskye.devjanitor";
-pub const SANDBOX_DIR: &str = "sandbox";
-pub const DRIVES_DIR: &str = "drives";
+const APP_DIR: &str = "com.elenskye.devjanitor";
+const SANDBOX_DIR: &str = "sandbox";
+const DRIVES_DIR: &str = "drives";
 pub const RECYCLE_DIR: &str = "recycle";
-pub const DB_FILE: &str = "app.db";
-pub const SCAN_DB_FILE: &str = "scan.db";
+const DB_FILE: &str = "app.db";
+const SCAN_DB_FILE: &str = "scan.db";
 
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -111,7 +111,7 @@ impl Paths {
 }
 
 /// Base data dir from an environment lookup (injected so tests don't touch the process env).
-pub fn base_dir(env: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
+fn base_dir(env: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
     let non_empty = |k: &str| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     if let Some(p) = non_empty(DATA_DIR_ENV) {
         // Relative overrides are taken from the current dir; a data dir that moves with cwd would be a trap.

@@ -111,7 +111,7 @@ impl Scope<'_> {
     }
 
     /// The privacy folders on this drive, relative to its root (`""` = the whole drive).
-    pub fn privacy_rels(&self) -> Vec<String> {
+    fn privacy_rels(&self) -> Vec<String> {
         self.settings.privacy.iter().filter_map(|p| crate::protect::rel_on_drive(p, &self.letter.to_string())).collect()
     }
 

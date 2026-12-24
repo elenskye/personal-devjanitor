@@ -81,7 +81,7 @@ fn nums(v: &str) -> Vec<u32> {
 }
 
 /// `1.8.0_462` → 8, `25.0.1` → 25.
-pub fn java_major(v: &str) -> Option<u32> {
+fn java_major(v: &str) -> Option<u32> {
     match nums(v).as_slice() {
         [1, m, ..] => Some(*m),
         [m, ..] => Some(*m),
@@ -91,7 +91,7 @@ pub fn java_major(v: &str) -> Option<u32> {
 
 /// Days since 1970 the line of `version` stops being supported; `None` = unknown (never old).
 /// `Some(i64::MIN)` = older than the table (long gone).
-pub fn end_of(tool: &str, version: &str) -> Option<i64> {
+fn end_of(tool: &str, version: &str) -> Option<i64> {
     let n = nums(version);
     let (table, key): (&[(u32, &str)], u32) = match tool {
         "node" => (NODE, *n.first()?),

@@ -69,7 +69,7 @@ pub struct SystemItem {
 }
 
 /// Installer and archive extensions (INSTALLERS).
-pub const PACK_EXTS: &[&str] = &[
+const PACK_EXTS: &[&str] = &[
     "exe",
     "msi",
     "msix",

@@ -17,11 +17,11 @@ pub enum ThemePref {
 }
 
 pub const MIB: u64 = 1 << 20;
-pub const DEFAULT_IDLE_DAYS: u32 = 30;
-pub const DEFAULT_BIG_MIN_BYTES: u64 = 500 * MIB;
-pub const DEFAULT_BIG_OLD_DAYS: u32 = 90;
+const DEFAULT_IDLE_DAYS: u32 = 30;
+const DEFAULT_BIG_MIN_BYTES: u64 = 500 * MIB;
+const DEFAULT_BIG_OLD_DAYS: u32 = 90;
 /// Day settings: 1 ..= this.
-pub const MAX_DAYS: u32 = 3650;
+const MAX_DAYS: u32 = 3650;
 /// The models the Agent may use; the first is the default. `agent::provider::Provider::of` says whose.
 pub const AGENT_MODELS: [&str; 5] =
     ["deepseek-flash", "deepseek-v4-pro", "claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"];

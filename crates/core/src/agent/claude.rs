@@ -31,7 +31,7 @@ use serde_json::{json, Map, Value};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub const CLAUDE_BASE: &str = "https://api.anthropic.com";
+const CLAUDE_BASE: &str = "https://api.anthropic.com";
 const VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 const SEARCH_TOOL: &str = "web_search_20260318";

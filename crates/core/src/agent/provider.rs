@@ -57,7 +57,7 @@ pub fn connect(key: Key, model: &str) -> Arc<dyn Model> {
     }
 }
 
-pub const DEEPSEEK_BASE: &str = "https://api.deepseek.com";
+const DEEPSEEK_BASE: &str = "https://api.deepseek.com";
 /// Output tokens a reply may take (thinking included).
 const MAX_TOKENS: u32 = 16_384;
 /// One SSE line / event may not grow past this.

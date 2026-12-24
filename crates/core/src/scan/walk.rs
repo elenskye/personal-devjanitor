@@ -49,7 +49,7 @@ pub struct Stats {
 }
 
 /// How many denied folders [`Stats::denied_paths`] keeps.
-pub const DENIED_KEPT: usize = 20;
+const DENIED_KEPT: usize = 20;
 
 /// A folder waiting to be listed.
 struct Job {
@@ -195,13 +195,13 @@ pub mod tag {
 }
 
 /// Whether a listed entry is a folder to walk into: not a link to another name (module doc).
-pub fn enters(attrs: u32, reparse_tag: u32) -> bool {
+fn enters(attrs: u32, reparse_tag: u32) -> bool {
     attrs & attr::DIRECTORY != 0 && (attrs & attr::REPARSE == 0 || reparse_tag & tag::NAME_SURROGATE == 0)
 }
 
 /// `alloc` as a listing reports it → bytes in clusters of their own: not a whole number of clusters
 /// means resident data (see the module doc). `cluster` 0 = unknown, left as is.
-pub fn cluster_alloc(alloc: u64, cluster: u64) -> u64 {
+fn cluster_alloc(alloc: u64, cluster: u64) -> u64 {
     if cluster > 0 && !alloc.is_multiple_of(cluster) {
         0
     } else {
@@ -210,7 +210,7 @@ pub fn cluster_alloc(alloc: u64, cluster: u64) -> u64 {
 }
 
 /// A byte count rounded up to whole clusters (`cluster` 0 = unknown, left as is).
-pub fn round_up(bytes: u64, cluster: u64) -> u64 {
+fn round_up(bytes: u64, cluster: u64) -> u64 {
     if cluster > 0 {
         bytes.div_ceil(cluster) * cluster
     } else {

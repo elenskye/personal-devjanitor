@@ -3,7 +3,7 @@
 use serde::Serialize;
 
 /// Env var that forces sandbox mode in a release build (`1` / `true`).
-pub const SANDBOX_ENV: &str = "DEVJANITOR_SANDBOX";
+const SANDBOX_ENV: &str = "DEVJANITOR_SANDBOX";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

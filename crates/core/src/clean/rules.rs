@@ -517,7 +517,7 @@ pub fn is_package(name: &str) -> bool {
 }
 
 /// `CleanRule.id` prefix of the Agent's rules: `agent:<id>`.
-pub const AGENT_PREFIX: &str = "agent:";
+const AGENT_PREFIX: &str = "agent:";
 
 /// Whether `id` is shaped like an Agent rule's (`agent:` + letters, digits, `-`, `_`).
 pub fn is_agent_id(id: &str) -> bool {

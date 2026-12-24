@@ -7,7 +7,7 @@ use crate::clean::rules::name_matches;
 use std::io::Read;
 
 /// Small text files (version files, settings, manifests) are read up to this.
-pub const SMALL: u64 = 256 * 1024;
+const SMALL: u64 = 256 * 1024;
 
 pub(crate) struct Ctx<'a> {
     pub sys: &'a Sys,

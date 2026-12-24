@@ -1,10 +1,11 @@
 //! `scan.db`: the latest scan of each drive, so the app shows it again after a restart without
 //! rescanning. Derived data: a wrong `SCAN_VERSION` or a corrupt file means delete and start empty.
 //!
-//! Items recycled after the scan are not rewritten into the node rows: `removed` lists the detached
-//! subtree roots (in-memory ids = stored ids), and [`Store::load`] applies them with `Tree::remove`.
+//! What changed after the scan is not rewritten into the node rows, they stay as the scan read them: `removed`
+//! lists the detached subtree roots (in-memory ids = stored ids), `binned` what of them is in the Recycle Bin;
+//! [`Store::load`] applies both (`Tree::remove`, `Tree::add_binned`).
 
-use super::tree::{Node, Tree};
+use super::tree::{Node, NodeId, Sums, Tree};
 use super::{Source, SCAN_VERSION};
 use crate::error::{Error, Result};
 use rusqlite::types::Type;
@@ -85,6 +86,28 @@ CREATE TABLE nodes (
 ) WITHOUT ROWID;
 ";
 
+/// Came after `SCAN_VERSION` 3 first shipped: added to a file that lacks it, so the scans in it stay.
+const BINNED: &str = "
+CREATE TABLE IF NOT EXISTS binned (
+    drive TEXT PRIMARY KEY NOT NULL,
+    len   INTEGER NOT NULL,
+    alloc INTEGER NOT NULL,
+    files INTEGER NOT NULL,
+    dirs  INTEGER NOT NULL
+) WITHOUT ROWID;
+";
+
+/// What changed on a drive since its scan ([`Store::record`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    /// Newly removed subtree roots with their node counts.
+    pub removed: Vec<(NodeId, u64)>,
+    /// The figures as they are now.
+    pub volume_used: Option<u64>,
+    pub used_bytes: Option<u64>,
+    pub binned: Sums,
+}
+
 impl Store {
     /// Opens (creating if missing) `scan.db`. A file of another `SCAN_VERSION`, or one that doesn't
     /// open or parse, is deleted (with its `-wal` / `-shm`) and recreated empty.
@@ -110,10 +133,12 @@ impl Store {
         tx.execute("DELETE FROM nodes WHERE drive = ?1", [&meta.drive])?;
         tx.execute("DELETE FROM scans WHERE drive = ?1", [&meta.drive])?;
         tx.execute("DELETE FROM removed WHERE drive = ?1", [&meta.drive])?;
+        // A tree changed before it was saved: the rows are the scan's, the changes go beside them.
+        let changed = tree.as_scanned();
         {
             let mut ins = tx.prepare_cached("INSERT INTO nodes VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")?;
             for id in tree.ids() {
-                let n = tree.node(id);
+                let n = changed.get(&id).unwrap_or_else(|| tree.node(id));
                 ins.execute(params![
                     meta.drive,
                     id,
@@ -145,7 +170,7 @@ impl Store {
                 serde_json::to_string(&meta.denied)?,
             ],
         )?;
-        // A tree saved after removals (not the usual order, but possible) keeps them.
+        put_binned(&tx, &meta.drive, &tree.binned())?;
         let mut ins = tx.prepare_cached("INSERT INTO removed VALUES (?1,?2,?3)")?;
         for (id, nodes) in tree.removed_roots() {
             ins.execute(params![meta.drive, id, nodes as i64])?;
@@ -155,30 +180,26 @@ impl Store {
         Ok(())
     }
 
-    /// Records that node `id` (`nodes` nodes with its subtree) of the scan of `drive` that finished at
-    /// `finished_at` was removed. A newer scan of the drive in the meantime: nothing to do (`false`).
-    pub fn mark_removed(&mut self, drive: &str, finished_at: i64, id: u32, nodes: u64) -> Result<bool> {
-        let n = self.conn.execute(
-            "INSERT OR REPLACE INTO removed SELECT ?1, ?3, ?4 WHERE EXISTS
-             (SELECT 1 FROM scans WHERE drive = ?1 AND finished_at = ?2)",
-            params![drive, finished_at, id, nodes as i64],
-        )?;
-        Ok(n == 1)
-    }
-
-    /// The volume figures of the scan of `drive` that finished at `finished_at`, after a clean freed space.
-    pub fn set_volume(
-        &mut self,
-        drive: &str,
-        finished_at: i64,
-        volume_used: Option<u64>,
-        used_bytes: Option<u64>,
-    ) -> Result<()> {
-        self.conn.execute(
+    /// Records what changed since the scan of `drive` that finished at `finished_at`. A newer scan of the drive in
+    /// the meantime, or one not saved yet: nothing to do (`false`).
+    pub fn record(&mut self, drive: &str, finished_at: i64, c: &Changes) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        let n = tx.execute(
             "UPDATE scans SET volume_used = ?3, used_bytes = ?4 WHERE drive = ?1 AND finished_at = ?2",
-            params![drive, finished_at, volume_used.map(|v| v as i64), used_bytes.map(|v| v as i64)],
+            params![drive, finished_at, c.volume_used.map(|v| v as i64), c.used_bytes.map(|v| v as i64)],
         )?;
-        Ok(())
+        if n == 0 {
+            return Ok(false);
+        }
+        put_binned(&tx, drive, &c.binned)?;
+        {
+            let mut ins = tx.prepare_cached("INSERT OR REPLACE INTO removed VALUES (?1,?2,?3)")?;
+            for &(id, nodes) in &c.removed {
+                ins.execute(params![drive, id, nodes as i64])?;
+            }
+        }
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Every stored scan, without loading trees.
@@ -271,6 +292,7 @@ impl Store {
         for id in removed {
             tree.remove(id); // an id below one removed earlier is gone already: nothing to do
         }
+        tree.add_binned(&self.binned(drive)?);
         let meta = ScanMeta {
             drive: drive.to_string(),
             source,
@@ -284,6 +306,25 @@ impl Store {
         };
         Ok(Some((meta, tree)))
     }
+
+    fn binned(&self, drive: &str) -> Result<Sums> {
+        let row = self.conn.query_row("SELECT len, alloc, files, dirs FROM binned WHERE drive = ?1", [drive], |r| {
+            let n = |i| r.get::<_, i64>(i).map(|v| v as u64);
+            Ok(Sums { len: n(0)?, alloc: n(1)?, files: n(2)?, dirs: n(3)? })
+        });
+        match row {
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(Sums::default()),
+            r => Ok(r?),
+        }
+    }
+}
+
+fn put_binned(conn: &Connection, drive: &str, s: &Sums) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO binned VALUES (?1,?2,?3,?4,?5)",
+        params![drive, s.len as i64, s.alloc as i64, s.files as i64, s.dirs as i64],
+    )?;
+    Ok(())
 }
 
 fn suffixed(path: &Path, suffix: &str) -> PathBuf {
@@ -306,6 +347,7 @@ fn try_open(path: &Path) -> Result<Connection> {
         (0, 0) => {
             let tx = conn.unchecked_transaction()?;
             tx.execute_batch(SCHEMA)?;
+            tx.execute_batch(BINNED)?;
             tx.execute_batch(&format!("PRAGMA user_version = {SCAN_VERSION}"))?;
             tx.commit()?;
         }
@@ -314,6 +356,7 @@ fn try_open(path: &Path) -> Result<Connection> {
             conn.query_row("SELECT count(*) FROM scans", [], |r| r.get::<_, i64>(0))?;
             conn.query_row("SELECT count(*) FROM nodes WHERE 0", [], |r| r.get::<_, i64>(0))?;
             conn.query_row("SELECT count(*) FROM removed WHERE 0", [], |r| r.get::<_, i64>(0))?;
+            conn.execute_batch(BINNED)?;
         }
         _ => return Err(Error::Refused(format!("scan.db version {version}, want {SCAN_VERSION}"))),
     }
@@ -420,25 +463,17 @@ mod tests {
         assert_eq!((m2.source, back.volume_used, back.len()), (Source::Walk, None, 1));
     }
 
-    /// A clean frees space: the tree, and the stored volume figures, hold that much less, so the gap
-    /// stays what the scan saw (it used to grow by everything cleaned).
     #[test]
-    fn freed_space_keeps_the_gap() {
+    fn volume_figures_follow() {
         let t = TempDir::new("store-freed");
         let tree = Tree::build(Source::Mft, 0, vec![dir(0, 0, "")], Some(10_000));
         let mut s = Store::open(&t.path().join("scan.db")).unwrap();
         let m = ScanMeta { used_bytes: Some(9_000), ..meta("C:") };
         s.save(&m, &tree).unwrap();
-        let mut tree = tree;
-        let gap = tree.gap_bytes();
-        tree.freed(4_000);
-        assert_eq!(tree.volume_used, Some(6_000));
-        tree.freed(u64::MAX);
-        assert_eq!(tree.volume_used, Some(0), "never below zero");
-        s.set_volume("C:", m.finished_at, Some(10_000 - 4_000), Some(9_000 - 4_000)).unwrap();
+        let now = Changes { volume_used: Some(6_000), used_bytes: Some(5_000), ..Changes::default() };
+        assert!(s.record("C:", m.finished_at, &now).unwrap());
         let (m2, back) = s.load("C:").unwrap().unwrap();
         assert_eq!((back.volume_used, m2.used_bytes), (Some(6_000), Some(5_000)));
-        assert!(back.gap_bytes() <= gap);
     }
 
     #[test]
@@ -511,9 +546,10 @@ mod tests {
         s.save(&m, &tree).unwrap();
         let me = tree.find(r"Users\me ünï 名").unwrap();
         let r = tree.remove(me).unwrap();
-        assert!(s.mark_removed("C:", m.finished_at, me, r.nodes).unwrap());
-        assert!(!s.mark_removed("C:", m.finished_at + 1, me, r.nodes).unwrap(), "another scan");
-        assert!(!s.mark_removed("D:", m.finished_at, me, r.nodes).unwrap(), "no such drive");
+        let now = Changes { removed: vec![(me, r.nodes)], ..Changes::default() };
+        assert!(s.record("C:", m.finished_at, &now).unwrap());
+        assert!(!s.record("C:", m.finished_at + 1, &now).unwrap(), "another scan");
+        assert!(!s.record("D:", m.finished_at, &now).unwrap(), "no such drive");
 
         let (m2, back) = Store::open(&path).unwrap().load("C:").unwrap().unwrap();
         assert_eq!(m2.nodes, tree.live_len() as u64);
@@ -534,6 +570,45 @@ mod tests {
         let (_, again) = s.load("C:").unwrap().unwrap();
         assert!(again.find(r"Users\me ünï 名").is_none());
         assert_eq!(again.live_len(), tree.live_len());
+        assert_eq!(again.node(0), tree.node(0), "taken off once, not twice");
+    }
+
+    #[test]
+    fn what_went_to_the_bin_survives_a_reload() {
+        let t = TempDir::new("store-bin");
+        let path = t.path().join("scan.db");
+        let mut entries = vec![dir(0, 0, ""), dir(1, 0, "$RECYCLE.BIN"), dir(2, 0, "x")];
+        entries.extend([file(3, 1, "$R1", 5_000, None), file(4, 2, "a", 90_000, None), file(5, 2, "b", 70_000, None)]);
+        let mut tree = Tree::build(Source::Mft, 0, entries, Some(1_000_000));
+        let scanned = tree.clone();
+        let m = meta("C:");
+        let mut s = Store::open(&path).unwrap();
+        // a scan.db from before this table keeps its scans
+        s.save(&m, &tree).unwrap();
+        s.conn.execute_batch("DROP TABLE binned").unwrap();
+        let mut s = Store::open(&path).unwrap();
+        assert_same(&s.load("C:").unwrap().unwrap().1, &tree);
+
+        let a = tree.find(r"x\a").unwrap();
+        let r = tree.remove(a).unwrap();
+        tree.add_binned(&(&r).into());
+        assert_eq!(tree.node(0), scanned.node(0), "still on the drive");
+        let now =
+            Changes { removed: vec![(a, r.nodes)], binned: tree.binned(), volume_used: Some(1), used_bytes: None };
+        assert!(s.record("C:", m.finished_at, &now).unwrap());
+        let by_record = s.load("C:").unwrap().unwrap().1;
+        s.save(&m, &tree).unwrap();
+        let by_save = s.load("C:").unwrap().unwrap().1;
+        for back in [by_record, by_save] {
+            assert_eq!(back.binned(), tree.binned());
+            for id in tree.ids().filter(|&i| tree.is_live(i)) {
+                assert_eq!(back.node(id), tree.node(id));
+                assert_eq!(back.children(id), tree.children(id));
+            }
+        }
+        // the next scan sees the bin as it is
+        s.save(&ScanMeta { finished_at: 9, ..m }, &scanned).unwrap();
+        assert_eq!(s.load("C:").unwrap().unwrap().1.binned(), Sums::default());
     }
 
     #[test]

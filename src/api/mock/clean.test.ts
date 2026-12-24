@@ -56,6 +56,21 @@ describe('mock clean: one-click items', () => {
     expect(await b.clean.check('C:', [venv.id])).toEqual([{ id: venv.id, inUse: null }]);
     expect((await b.drives())[0].usedBytes).toBe(r.summary.volumeUsed);
   });
+  it('recycling leaves total, used and gap as they are; emptying the bin frees it', async () => {
+    const b = fresh(), first = (await b.summary('C:'))!;
+    const bin = async () => (await b.clean.items('C:')).find((i) => i.rule === 'recycle-bin')!;
+    const had = await bin(), t = b.tree('C:');
+    const ids = ['Downloads\\ubuntu-26.04-desktop-amd64.iso', 'Projects\\old-experiments'].map((p) => t.lookup(`C:\\Users\\me\\${p}`));
+    const one = await b.recycle('C:', ids[0]);
+    const many = await b.recycleMany([{ driveId: 'C:', nodeId: ids[1] }]);
+    const moved = one.removedBytes + many.removedBytes, s = (await b.summary('C:'))!;
+    expect([s.allocBytes, s.volumeUsed, s.gapBytes]).toEqual([first.allocBytes, first.volumeUsed, first.gapBytes]);
+    expect((await bin()).bytes).toBe(had.bytes + moved);
+    const r = await b.clean.run('C:', [had.id]);
+    expect(r.freedBytes).toBe(had.bytes + moved);
+    expect([r.summary.gapBytes, r.summary.volumeUsed]).toEqual([first.gapBytes, first.volumeUsed! - r.freedBytes]);
+    expect(await bin()).toBeUndefined();
+  });
 });
 
 describe('mock clean: map flags, privacy', () => {

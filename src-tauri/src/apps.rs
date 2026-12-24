@@ -2,9 +2,7 @@
 //! the blocking pool; `apps://step` events), leftovers, dead uninstall entries. The page names apps and
 //! leftovers by id; everything else is looked up again here.
 
-use super::{
-    blocking, cmd_err, lock, owner_window, read, with_trees, AppState, Cleaning, CmdResult, ScanState, SkipReason,
-};
+use super::{blocking, cmd_err, lock, owner_window, with_trees, AppState, Cleaning, CmdResult, ScanState, SkipReason};
 use devjanitor_core::apps::residue::{self, Around, Residue};
 use devjanitor_core::apps::run::{self, At, Ctl, End};
 use devjanitor_core::apps::{self, App, AppsReport, How, Raw};
@@ -261,13 +259,7 @@ fn search(scan: &ScanState, paths: &Paths, sys: &Sys, gone: &[App]) -> Vec<Resid
 
 /// Takes `path` out of its drive's scan, if it is in one. Returns the bytes it held there.
 fn drop_path(scan: &Arc<ScanState>, paths: &Paths, path: &str) -> Option<u64> {
-    let id = path.get(..2)?.to_uppercase();
-    let d = scan.get(paths, &id).ok().flatten()?;
-    let node = {
-        let s = read(&d);
-        s.tree.find(path.get(3..)?).filter(|&n| n != 0 && s.tree.is_live(n))
-    }?;
-    Some(scan.drop_node(paths, &d, node).0)
+    scan.drop_rel(paths, &path.get(..2)?.to_uppercase(), path.get(3..)?)
 }
 
 /// Don't wait for this app's uninstaller any longer (it stays open). Too late for it: nothing.

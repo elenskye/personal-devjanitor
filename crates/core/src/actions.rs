@@ -6,8 +6,11 @@
 //! real, Windows   show: explorer.exe /select,"C:\…"   recycle: IFileOperation (Windows' own Recycle Bin)
 //! real, elsewhere unsupported
 //! sandbox         show: Explorer on the fake drive's folder (Windows only)
-//!                 recycle: moved to <data>\sandbox\recycle\<unix ms>\<rel>, never the real Recycle Bin
+//!                 recycle: moved to <data>\sandbox\recycle\C\<unix ms>\<rel>, never the real Recycle Bin
 //! ```
+//!
+//! Whoever then takes the item out of the scan asks [`went_to_bin`]: in the Recycle Bin it still takes its
+//! space; deleted for good, uninstalled or moved to another drive it doesn't.
 //!
 //! Recycle flags: `FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE` recycle; `FOF_NOCONFIRMATION` skips the
 //! "move to Recycle Bin?" question (the page asked already); `FOF_WANTNUKEWARNING` overrides that for
@@ -21,7 +24,26 @@ use crate::paths::Paths;
 use crate::protect::Protect;
 use crate::scan::labels::Labels;
 use crate::scan::tree::{NodeId, Tree};
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{LazyLock, Mutex, PoisonError};
+
+#[cfg(windows)]
+mod landing;
+
+/// Items this process moved to the Recycle Bin that [`went_to_bin`] was not asked about yet, by
+/// [`Place::key`]. Kept here because the Agent's cards only pass on that an item is gone.
+static BINNED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+
+fn note_binned(key: String) {
+    BINNED.lock().unwrap_or_else(PoisonError::into_inner).insert(key);
+}
+
+/// Whether the item that was at `rel` is in the Recycle Bin because it was moved there from here. Answers
+/// yes once per move.
+pub fn went_to_bin(place: &Place, rel: &str) -> bool {
+    BINNED.lock().unwrap_or_else(PoisonError::into_inner).remove(&place.key(rel))
+}
 
 /// Where a drive's items are on disk.
 #[derive(Clone, Debug)]
@@ -38,7 +60,7 @@ impl Place {
             Mode::Sandbox => {
                 let root = paths.sandbox_drive_root(&letter.to_string()).ok_or(Error::NoDataDir)?;
                 let bin = paths.sandbox_recycle_dir().ok_or(Error::NoDataDir)?;
-                Some((root, bin))
+                Some((root, bin.join(letter.to_ascii_uppercase().to_string())))
             }
         };
         Ok(Place { letter: letter.to_ascii_uppercase(), sandbox })
@@ -62,6 +84,22 @@ impl Place {
     /// The folder standing for the drive root (sandbox / tests); `None` for a real drive.
     pub fn root(&self) -> Option<&Path> {
         self.sandbox.as_ref().map(|(r, _)| r.as_path())
+    }
+
+    /// The item's own path on disk, unchecked, as Windows compares names.
+    fn key(&self, rel: &str) -> String {
+        let root = self.root().map_or_else(|| format!("{}:", self.letter), |r| r.to_string_lossy().into_owned());
+        let rel: Vec<&str> = rel.split('\\').filter(|c| !c.is_empty()).collect();
+        format!("{root}\\{}", rel.join("\\")).to_lowercase()
+    }
+
+    /// Empties the sandbox's own Recycle Bin of this drive; nothing on a real one.
+    pub fn empty_bin(&self) -> Result<()> {
+        let Some((_, bin)) = &self.sandbox else { return Ok(()) };
+        match std::fs::remove_dir_all(bin) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::io(bin, e)),
+            _ => Ok(()),
+        }
     }
 
     /// The item at `rel` (relative to the drive root, `\`-separated) on disk. Sandbox: inside the fake
@@ -120,8 +158,15 @@ impl Place {
                     std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
                 }
                 std::fs::rename(&path, &dest).map_err(|e| Error::io(&path, e))?;
+                note_binned(self.key(rel));
             }
-            None => recycle_real(&path, owner)?,
+            None => {
+                let (binned, r) = recycle_real(std::slice::from_ref(&path), owner, true);
+                if binned.contains(&0) {
+                    note_binned(self.key(rel));
+                }
+                r?;
+            }
         }
         match std::fs::symlink_metadata(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -157,7 +202,11 @@ pub fn recycle_many(items: &[(Place, String)], owner: Option<isize>) -> Vec<Resu
     }
     if !real.is_empty() {
         let paths: Vec<PathBuf> = real.iter().map(|(_, p)| p.clone()).collect();
-        let op = recycle_real_many(&paths, owner);
+        let (binned, op) = recycle_real(&paths, owner, false);
+        for at in binned {
+            let (place, rel) = &items[real[at].0];
+            note_binned(place.key(rel));
+        }
         for (i, path) in real {
             let gone = matches!(std::fs::symlink_metadata(&path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
             out[i] = Some(match (&op, gone) {
@@ -169,17 +218,6 @@ pub fn recycle_many(items: &[(Place, String)], owner: Option<isize>) -> Vec<Resu
         }
     }
     out.into_iter().map(|r| r.unwrap_or_else(|| Err(Error::Refused("not handled".into())))).collect()
-}
-
-#[cfg(windows)]
-fn recycle_real_many(paths: &[PathBuf], owner: Option<isize>) -> Result<()> {
-    win::recycle_many(paths, owner)
-}
-
-#[cfg(not(windows))]
-fn recycle_real_many(paths: &[PathBuf], owner: Option<isize>) -> Result<()> {
-    let _ = owner;
-    Err(Error::Unsupported(format!("the Recycle Bin is Windows only ({} items)", paths.len())))
 }
 
 /// The page's item, checked for a recycle or a show: not in or holding a privacy folder.
@@ -316,22 +354,28 @@ fn open_explorer(path: &Path) -> Result<()> {
     Err(Error::Unsupported(format!("showing {} needs Windows Explorer", path.display())))
 }
 
-#[cfg(windows)]
-fn recycle_real(path: &Path, owner: Option<isize>) -> Result<()> {
-    win::recycle(path, owner)
-}
-
-#[cfg(not(windows))]
-fn recycle_real(path: &Path, owner: Option<isize>) -> Result<()> {
-    let _ = owner;
-    Err(Error::Unsupported(format!("the Recycle Bin is Windows only: {}", path.display())))
+/// Recycles `paths` in one Windows operation; which of them are in the Recycle Bin now (the others are still
+/// there, or were deleted for good after Windows asked), and how it ended. `early`: stop at the first failure.
+fn recycle_real(paths: &[PathBuf], owner: Option<isize>, early: bool) -> (Vec<usize>, Result<()>) {
+    #[cfg(windows)]
+    {
+        win::recycle(paths, owner, early)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (owner, early);
+        let why = format!("the Recycle Bin is Windows only ({} items)", paths.len());
+        (Vec::new(), Err(Error::Unsupported(why)))
+    }
 }
 
 #[cfg(windows)]
 pub mod win {
+    use super::landing::{sink, Landed};
     use crate::error::{Error, Result};
     use std::os::windows::ffi::OsStrExt;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
+    use std::sync::PoisonError;
     use windows::core::{HRESULT, PCWSTR};
     use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
     use windows::Win32::System::Com::{
@@ -339,24 +383,23 @@ pub mod win {
         COINIT_DISABLE_OLE1DDE,
     };
     use windows::Win32::UI::Shell::{
-        FileOpenDialog, FileOperation, IFileOpenDialog, IFileOperation, IFileOperationProgressSink, IShellItem,
-        SHCreateItemFromParsingName, ShellExecuteW, COPYENGINE_E_USER_CANCELLED, FOFX_EARLYFAILURE,
-        FOFX_RECYCLEONDELETE, FOFX_SHOWELEVATIONPROMPT, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_SILENT,
-        FOF_WANTNUKEWARNING, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+        FileOpenDialog, FileOperation, IFileOpenDialog, IFileOperation, IShellItem, SHCreateItemFromParsingName,
+        ShellExecuteW, COPYENGINE_E_USER_CANCELLED, FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FOFX_SHOWELEVATIONPROMPT,
+        FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_SILENT, FOF_WANTNUKEWARNING, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST,
+        FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-    /// Recycles `path` through `IFileOperation`, on a thread of its own (COM, single-threaded apartment).
-    pub fn recycle(path: &Path, owner: Option<isize>) -> Result<()> {
-        let path = path.to_path_buf();
-        sta("recycle", move || recycle_sta(&[path], owner, true))
-    }
-
-    /// Recycles all `paths` in one `IFileOperation`; no early failure, so one bad item doesn't keep the
-    /// rest. The caller checks each path afterwards.
-    pub fn recycle_many(paths: &[PathBuf], owner: Option<isize>) -> Result<()> {
+    /// Recycles all `paths` in one `IFileOperation`, on a thread of its own (COM, single-threaded apartment):
+    /// the ones now in the Recycle Bin, and how it ended. `early`: stop at the first failure; without it one bad
+    /// item doesn't keep the rest. The caller checks each path afterwards.
+    pub fn recycle(paths: &[PathBuf], owner: Option<isize>, early: bool) -> (Vec<usize>, Result<()>) {
         let paths = paths.to_vec();
-        sta("recycle", move || recycle_sta(&paths, owner, false))
+        let binned = Landed::default();
+        let seen = binned.clone();
+        let r = sta("recycle", move || recycle_sta(&paths, owner, early, &seen));
+        let binned = std::mem::take(&mut *binned.lock().unwrap_or_else(PoisonError::into_inner));
+        (binned, r)
     }
 
     /// Runs `f` on a thread of its own with COM initialised single-threaded.
@@ -433,8 +476,8 @@ pub mod win {
         Error::Io { path: what.into(), source: std::io::Error::other(e.message()) }
     }
 
-    /// On a COM (STA) thread. `early`: stop at the first failure (one item).
-    fn recycle_sta(paths: &[PathBuf], owner: Option<isize>, early: bool) -> Result<()> {
+    /// On a COM (STA) thread. `binned`: gets the indexes of the items that land in the Recycle Bin.
+    fn recycle_sta(paths: &[PathBuf], owner: Option<isize>, early: bool, binned: &Landed) -> Result<()> {
         let path = paths.first().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         // SAFETY: COM is initialised on this thread; each wide string is NUL-terminated and outlives its call.
         unsafe {
@@ -455,11 +498,11 @@ pub mod win {
             if let Some(h) = owner {
                 op.SetOwnerWindow(HWND(h as *mut _)).map_err(|e| com("SetOwnerWindow", e))?;
             }
-            for p in paths {
+            for (at, p) in paths.iter().enumerate() {
                 let w = wide(&super::shell_path(p));
                 let item: IShellItem =
                     SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None).map_err(|e| com(&p.to_string_lossy(), e))?;
-                op.DeleteItem(&item, None::<&IFileOperationProgressSink>).map_err(|e| com("DeleteItem", e))?;
+                op.DeleteItem(&item, &sink(at, binned.clone())).map_err(|e| com("DeleteItem", e))?;
             }
             let done = op.PerformOperations();
             let aborted = op.GetAnyOperationsAborted().map(|b| b.as_bool()).unwrap_or(false);
@@ -528,9 +571,12 @@ mod tests {
         assert!(src.starts_with(&root) && src.is_file());
         place.recycle(rel, None).unwrap();
         assert!(!src.exists());
-        let bin = paths.sandbox_recycle_dir().unwrap();
+        let bin = paths.sandbox_recycle_dir().unwrap().join("C");
         let stamp = std::fs::read_dir(&bin).unwrap().next().unwrap().unwrap().path();
         assert!(stamp.join("Users").join("me").join("Downloads").join("ubuntu-26.04-desktop-amd64.iso").is_file());
+        assert!(went_to_bin(&place, &rel.to_uppercase()), "as Windows compares names");
+        assert!(!went_to_bin(&place, rel), "told once");
+        assert!(!went_to_bin(&place, r"Users\me\Documents"));
         // a folder too
         place.recycle(r"Users\me\Projects\weather-cli\node_modules", None).unwrap();
         assert!(!root.join("Users").join("me").join("Projects").join("weather-cli").join("node_modules").exists());
@@ -613,12 +659,15 @@ mod tests {
             let (tx, rx) = std::sync::mpsc::channel();
             let q = p.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(win::recycle(&q, None));
+                let _ = tx.send(win::recycle(&[q], None, true));
             });
-            let r =
+            let (binned, r) =
                 rx.recv_timeout(std::time::Duration::from_secs(60)).expect("IFileOperation did not return (a prompt?)");
             r.unwrap_or_else(|e| panic!("{}: {e}", p.display()));
             assert!(!p.exists(), "{} still there", p.display());
+            if before.is_some() {
+                assert_eq!(binned, [0], "{} is in the Recycle Bin", p.display());
+            }
         }
         if let (Some(b), Some(a)) = (before, count()) {
             assert!(a >= b + 2, "Recycle Bin items {b} → {a}");

@@ -296,6 +296,11 @@ pub fn execute(job: &Job, place: &Place, snap: &Snapshot, stop: &mut dyn FnMut()
         }
     }
     out.stopped = stopped;
+    if job.rule.id == "recycle-bin" && !stopped {
+        if let Err(e) = place.empty_bin() {
+            fail(&mut out, e.to_string());
+        }
+    }
     out.gone = !stopped && present == 0 && out.errors == 0;
     out
 }
@@ -711,8 +716,15 @@ pub fn prune(tree: &mut Tree, place: &Place, job: &Job, outcome: &Outcome) -> Pr
         out.stayed += if job.how == How::Whole {
             tree.node(*t).alloc
         } else if job.rule.id == "recycle-bin" {
+            // what went there since the scan has no nodes to look for: it went with an emptying that worked
+            let binned = if outcome.errors == 0 && !outcome.stopped && outcome.in_use.is_none() {
+                out.freed += tree.empty_binned().alloc;
+                0
+            } else {
+                tree.binned().alloc
+            };
             // Emptying the Recycle Bin keeps each user's folder and its desktop.ini: not a failure.
-            bin_leftovers(tree, *t)
+            bin_leftovers(tree, *t) + binned
         } else {
             tree.children(*t).iter().map(|&c| tree.node(c).alloc).sum()
         };
@@ -809,6 +821,16 @@ pub fn check(tree: &Tree, scope: &Scope, f: &Found, snap: &Snapshot) -> Option<S
 
 /// The drive's free bytes as Windows reports them; `None` off Windows.
 pub fn free_bytes(letter: char) -> Option<u64> {
+    space(letter).map(|(_, free)| free)
+}
+
+/// The drive's used bytes (total − free, as `drives::list` has them); `None` off Windows.
+pub fn used_bytes(letter: char) -> Option<u64> {
+    space(letter).map(|(total, free)| total.saturating_sub(free))
+}
+
+/// (total, free) bytes.
+fn space(letter: char) -> Option<(u64, u64)> {
     #[cfg(windows)]
     {
         use windows::core::PCWSTR;
@@ -818,7 +840,7 @@ pub fn free_bytes(letter: char) -> Option<u64> {
         // SAFETY: `root` is NUL-terminated; out-pointers to live locals.
         unsafe { GetDiskFreeSpaceExW(PCWSTR(root.as_ptr()), None, Some(&raw mut total), Some(&raw mut free)) }
             .ok()
-            .map(|()| free)
+            .map(|()| (total, free))
     }
     #[cfg(not(windows))]
     {

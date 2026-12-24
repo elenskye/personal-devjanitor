@@ -562,7 +562,7 @@ export class MockAgent implements AgentApi {
         this.setCard(c, { phase: 'delete' });
         this.later(300, tick);
       } else {
-        if (!c.back && c.nodeId !== null) void this.b.recycle(c.from.slice(0, 2), c.nodeId).catch(() => {});
+        if (!c.back && c.nodeId !== null) void this.b.leave(c.from.slice(0, 2), c.nodeId).catch(() => {});
         this.setCard(c, { state: 'done' });
         this.remark(c, c.back ? '搬回来了。' : `搬好了，在 ${c.to}。`);
       }

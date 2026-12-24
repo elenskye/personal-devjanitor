@@ -26,9 +26,13 @@ fn recycle_bin_keeps_desktop_ini_without_failing() {
     };
     // what SHEmptyRecycleBinW leaves behind
     std::fs::remove_file(sid.join("$RAB12.zip")).unwrap();
+    // and what was recycled since the scan
+    tree.add_binned(&crate::scan::tree::Sums { len: 5000, alloc: 5000, files: 1, dirs: 0 });
+    let failed = run::Outcome { errors: 1, ..run::Outcome::default() };
+    assert!(run::prune(&mut tree.clone(), &place, &job, &failed).stayed >= 5000);
     let pruned = run::prune(&mut tree, &place, &job, &run::Outcome::default());
-    assert_eq!(pruned.stayed, 0);
-    assert!(pruned.freed >= 9000);
+    assert_eq!((pruned.stayed, tree.binned().alloc), (0, 0));
+    assert!(pruned.freed >= 9000 + 5000);
     let (done, skipped) = run::report(&job, &run::Outcome::default(), &pruned);
     assert!(done.is_some() && skipped.is_none());
 }
@@ -49,7 +53,10 @@ fn sandbox_recycle_many() {
     let codes: Vec<&str> = r.iter().map(|x| x.as_ref().map_or_else(|e| e.code(), |()| "ok")).collect();
     assert_eq!(codes, ["ok", "ok", "gone", "protected"]);
     let pdf = c.manifest.entry(r"Users\me\Downloads\论文终稿.pdf").unwrap().logical_bytes;
-    assert_eq!(used_before - used(), 2 * pdf, "used bytes drop by what left the fake drive");
+    assert_eq!(used(), used_before, "the Recycle Bin still holds them");
+    assert_eq!(crate::sandbox::binned(&c.root, &c.manifest).1, 2 * pdf);
+    c.place().empty_bin().unwrap();
+    assert_eq!(used_before - used(), 2 * pdf);
     assert!(!c.root.join(r"Users/me/Downloads/论文终稿.pdf").exists());
     assert!(c.root.join(r"Users/me/Documents/论文/论文终稿.pdf").exists());
 }
@@ -73,6 +80,11 @@ fn real_recycle_many() {
         let _ = tx.send(crate::actions::recycle_many(&items, None));
     });
     let r = rx.recv_timeout(std::time::Duration::from_secs(60)).expect("IFileOperation did not return (a prompt?)");
+    let place = Place::real(letter);
+    let landed: Vec<bool> =
+        files.iter().map(|f| crate::actions::went_to_bin(&place, &crate::actions::shell_path(f)[3..])).collect();
+    // (a machine without a Recycle Bin would have asked, and run into the timeout above)
+    assert_eq!(landed, [true, true]);
     for (x, f) in r.iter().zip(&files) {
         assert!(x.is_ok(), "{}: {x:?}", f.display());
         assert!(!f.exists());

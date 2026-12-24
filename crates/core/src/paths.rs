@@ -8,7 +8,7 @@
 //!     ├── app.db
 //!     ├── scan.db
 //!     ├── drives\C\           the fake C: drive (+ C.manifest.json beside it; also D, E), see `sandbox`
-//!     └── recycle\<ms>\…      what the sandbox "recycled" (never the real Recycle Bin)
+//!     └── recycle\C\<ms>\…    what the sandbox "recycled" (never the real Recycle Bin)
 //! ```
 //!
 //! The base is the app identifier's folder (tauri.conf.json), where WebView2 keeps its own data too, so the

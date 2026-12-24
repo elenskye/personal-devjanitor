@@ -75,14 +75,14 @@ describe('Selection strip → item.recycle', () => {
   it('recycles the item, toasts the size, refreshes the drive and selects the parent', async () => {
     const { store, info } = await setup(['Users', 'me', 'Projects', 'old-experiments']);
     const spy = vi.spyOn(mockApi.item, 'recycle');
-    const before = store.get().summaries[C]!.allocBytes;
+    const { allocBytes, gapBytes } = store.get().summaries[C]!;
     const v0 = store.get().version[C] ?? 0;
     fireEvent.click(screen.getByRole('button', { name: 'RECYCLE' }));
     expect(spy).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'CONFIRM' }));
     expect(spy).toHaveBeenCalledWith(C, info.row.id);
     expect((await screen.findByRole('status')).textContent).toBe(`已移到回收站 · ${formatSize(info.row.alloc)}`);
-    expect(store.get().summaries[C]!.allocBytes).toBe(before - info.row.alloc);
+    expect(store.get().summaries[C]).toMatchObject({ allocBytes, gapBytes }); // in the Recycle Bin: still on the drive
     expect(store.get().version[C]).toBe(v0 + 1);
     expect(store.view(C).sel).toEqual({ kind: 'node', id: info.chain[info.chain.length - 2] });
     await expect(mockApi.scan.node(C, info.row.id)).rejects.toMatchObject({ code: 'gone' });

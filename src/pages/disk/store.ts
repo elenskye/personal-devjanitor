@@ -2,7 +2,7 @@
 // view (drill root, selection, open folders, search, type highlight). Lives as long as the app, so switching pages or
 // drives keeps every drive's view. Nothing here is persisted (settings stay as they are).
 import { useSyncExternalStore } from 'react';
-import type { Api, Cat, CmdError, Drive, Mode, NodeInfo, ScanEvent, ScanProgress, ScanSummary, SearchResult, SortKey } from '../../api/types';
+import type { Api, Cat, CmdError, Drive, Mode, NodeInfo, ScanEvent, ScanProgress, ScanSummary, TrashCard, SearchResult, SortKey } from '../../api/types';
 import { formatSize } from '../../lib/size';
 import type { Look } from './mapDraw';
 
@@ -97,6 +97,7 @@ export class DiskStore {
     this.started = true;
     const api = this.api;
     void api.scan.onEvent((e) => this.onEvent(e)).catch((e) => console.warn('scan events', e));
+    void api.agent.onEvent((e) => { if (e.kind === 'card' && e.data.kind === 'trash') this.trashed(e.data); }).catch((e) => console.warn('agent events', e));
     api.appInfo().then((i) => this.set({ mode: i.mode }), (e) => console.warn('app_info', e));
     Promise.all([
       api.drivesList(),
@@ -279,6 +280,13 @@ export class DiskStore {
     if (!summary) this.api.scan.summary(driveId).then((sm) => { if (sm) this.set((s) => ({ summaries: { ...s.summaries, [driveId]: sm } })); }, () => {});
     this.reloadDrives();
   }
+  /** Trash cards at work: once one ends, what it moved is off its drives' trees. */
+  private trashing = new Set<string>();
+  private trashed(c: TrashCard) {
+    if (c.state === 'running') { this.trashing.add(c.id); return; }
+    if (!this.trashing.delete(c.id)) return;
+    for (const d of new Set(c.items.map((i) => i.driveId))) if (d && this.state.summaries[d]) this.changed(d, null);
+  }
   private reloadDrives() { this.api.drivesList().then((drives) => this.set({ drives }), () => {}); }
   /** Settings that decide what is private / cleanable changed: every scanned drive refetches. */
   touchAll() {
@@ -295,7 +303,7 @@ export class DiskStore {
       this.notify(`已移到回收站 · ${formatSize(r.removedBytes)}`, 'ok');
     } catch (e) {
       const err = errOf(e);
-      if (err.code === 'gone') this.set((s) => ({ version: { ...s.version, [driveId]: (s.version[driveId] ?? 0) + 1 } }));
+      if (err.code === 'gone') this.changed(driveId, null);
       this.notify(RECYCLE_ERR[err.code] ?? `没移成：${err.message}`, 'bad');
       throw err;
     }

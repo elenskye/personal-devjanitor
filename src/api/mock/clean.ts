@@ -221,7 +221,7 @@ export class MockClean {
           report.done.push({ id, bytes: gone });
           skip(spec.keep.reason, spec.keep.detail, t.alloc[it.nodeId]);
         } else {
-          const bytes = targetsOf(t, spec, it.nodeId).reduce((a, x) => a + t.remove(x).bytes, 0);
+          const bytes = it.rule === 'recycle-bin' ? t.emptyBin() : targetsOf(t, spec, it.nodeId).reduce((a, x) => a + t.remove(x).bytes, 0);
           report.freedBytes += bytes;
           report.done.push({ id, bytes });
         }
@@ -353,7 +353,7 @@ export class MockClean {
       if (!t.exists(nodeId)) skip('gone');
       else if (nodeId === 0 || t.isLock(nodeId)) skip('protected');
       else if (t.isPrivate(nodeId)) skip('private');
-      else { out.removedBytes += t.remove(nodeId).bytes; out.done.push({ driveId, nodeId }); touched.add(driveId); }
+      else { out.removedBytes += t.recycle(nodeId).bytes; out.done.push({ driveId, nodeId }); touched.add(driveId); }
     }
     for (const d of touched) this.host.changed(d, 0); // the Recycle Bin still holds them: the volume's used bytes stay
     if (this.lastDupes) this.lastDupes = this.dropGone(this.lastDupes);

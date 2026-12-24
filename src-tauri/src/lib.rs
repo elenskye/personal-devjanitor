@@ -38,6 +38,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 mod apps;
 mod carry;
+mod gone;
 mod update;
 mod window;
 
@@ -433,37 +434,6 @@ impl ScanState {
         }
         if let Err(e) = engine::save(paths, &s.meta, &s.tree) {
             eprintln!("devjanitor: scan of {} not saved: {e}", s.meta.drive);
-        }
-    }
-
-    /// Drops `id` from the drive's tree (recycled, or found missing on disk) and records it in scan.db in
-    /// the background. Returns the bytes it held and the summary after.
-    fn drop_node(self: &Arc<Self>, paths: &Paths, scan: &Shared, id: u32) -> (u64, ScanSummary) {
-        let mut s = write(scan);
-        let removed = s.tree.remove(id);
-        let summary = s.summary();
-        let meta = s.meta.clone();
-        drop(s);
-        let Some(r) = removed else { return (0, summary) };
-        self.persist_removed(paths, meta, vec![(id, r.nodes)]);
-        (r.alloc, summary)
-    }
-
-    /// Records removed subtrees (id, nodes) in scan.db in the background.
-    fn persist_removed(self: &Arc<Self>, paths: &Paths, meta: ScanMeta, removed: Vec<(u32, u64)>) {
-        if removed.is_empty() {
-            return;
-        }
-        let (me, paths) = (self.clone(), paths.clone());
-        let persist = move || {
-            let _one = lock(&me.save);
-            // `false`: the scan isn't in scan.db yet; its full save, still to come, carries the removal.
-            if let Err(e) = engine::mark_removed_many(&paths, &meta, &removed) {
-                eprintln!("devjanitor: removal in {} not saved: {e}", meta.drive);
-            }
-        };
-        if let Err(e) = std::thread::Builder::new().name("scan-db".into()).spawn(persist) {
-            eprintln!("devjanitor: removal not saved: {e}");
         }
     }
 
@@ -1081,9 +1051,9 @@ fn clean_drive(
         let pruned = {
             let mut s = write(&d);
             let pruned = run::prune(&mut s.tree, &place, job, &outcome);
-            // Deleted for good: the volume holds that much less (the gap must not grow by it).
-            s.tree.freed(pruned.freed);
-            s.meta.used_bytes = s.meta.used_bytes.map(|u| u.saturating_sub(pruned.freed));
+            // Deleted for good: the volume holds that much less, until `cleaned` reads what it really holds.
+            let s = &mut *s;
+            engine::settle(&mut s.meta, &mut s.tree, None, pruned.freed);
             pruned
         };
         freed += pruned.freed;
@@ -1093,16 +1063,7 @@ fn clean_drive(
         removed.extend(pruned.removed);
     }
     progress(CleanProgress { done: total, total, freed_bytes: freed, at: None });
-    let (summary, meta, volume_used) = {
-        let s = read(&d);
-        (s.summary(), s.meta.clone(), s.tree.volume_used)
-    };
-    if freed > 0 {
-        if let Err(e) = engine::set_volume(paths, &meta, volume_used) {
-            eprintln!("devjanitor: volume figures of {} not saved: {e}", meta.drive);
-        }
-    }
-    scan.persist_removed(paths, meta, removed);
+    let summary = scan.cleaned(paths, &d, &ctx, removed);
     lock(&scan.found).remove(drive_id);
     let free_after = free_now(ctx.mode, paths, drive_id, letter).unwrap_or(free_before + freed);
     Ok(CleanReport { freed_bytes: freed, done, skipped, free_before, free_after, summary })
@@ -1547,12 +1508,7 @@ impl agent::World for ShellWorld {
     }
 
     fn prune(&self, drive_id: &str, rel: &str) -> u64 {
-        let Ok(Some(d)) = self.scan.get(&self.paths, drive_id) else { return 0 };
-        let id = {
-            let s = read(&d);
-            s.tree.find(rel).filter(|&n| n != 0 && s.tree.is_live(n))
-        };
-        id.map_or(0, |id| self.scan.drop_node(&self.paths, &d, id).0)
+        self.scan.drop_rel(&self.paths, drive_id, rel).unwrap_or(0)
     }
 
     fn env_report(&self) -> Option<EnvReport> {
@@ -1868,8 +1824,9 @@ mod tests {
         Place::new(&paths, 'C').unwrap().recycle(&rel, None).unwrap();
         let (removed, after) = state.drop_node(&paths, &d, id);
         assert_eq!(removed, alloc);
-        assert_eq!(after.alloc_bytes, before.alloc_bytes - alloc);
-        assert_eq!(after.files, before.files - 1);
+        // still on the drive, in its Recycle Bin: total and gap stay
+        assert_eq!((after.alloc_bytes, after.gap_bytes), (before.alloc_bytes, before.gap_bytes));
+        assert_eq!(after.files, before.files);
         assert_eq!(after.nodes, before.nodes - 1);
 
         // The removal reaches scan.db in the background.

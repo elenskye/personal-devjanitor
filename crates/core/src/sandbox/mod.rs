@@ -1,6 +1,6 @@
 //! The sandbox: fake drives made of real folders and files under `<data>\sandbox\drives\C` (and `D`,
 //! `E`), so scanning, deleting and the Agent can be developed and tested without touching the real disk.
-//! Recycled items go to `<data>\sandbox\recycle`, never the real Recycle Bin (`crate::actions`).
+//! Recycled items go to `<data>\sandbox\recycle\C`, never the real Recycle Bin (`crate::actions`).
 //!
 //! The trees are `spec::drive(..)` (C: is the design's invented drive). Sizes are scaled down
 //! (`DEFAULT_SCALE`: 1 GiB logical → 1 KiB on disk, ~400 KiB of content for the ~398 GiB drive);
@@ -12,6 +12,7 @@ pub mod spec;
 use crate::error::{Error, Result};
 use crate::mode::Mode;
 use crate::paths::Paths;
+use crate::scan::tree::Sums;
 use serde::{Deserialize, Serialize};
 use spec::{Cat, Clean, Kind, Node};
 use std::fs::{self, File, FileTimes};
@@ -115,8 +116,49 @@ pub fn materialise_all(paths: &Paths, scale: u64) -> Result<Vec<Manifest>> {
         .collect()
 }
 
-/// The fake drive's used bytes now: the manifest's, less the logical bytes of its files no longer on disk
-/// (cleaned or recycled). `None` if the drive isn't built.
+/// Where the fake drive at `root` recycles to: `<data>\sandbox\recycle\C`.
+fn bin_of(root: &Path) -> Option<PathBuf> {
+    Some(root.parent()?.parent()?.join(crate::paths::RECYCLE_DIR).join(root.file_name()?))
+}
+
+/// What the fake drive's Recycle Bin holds, as a scan would size it, and its logical bytes. Items lie at
+/// `<bin>\<ms>\<path on the drive>` (`actions::Place`).
+pub fn binned(root: &Path, m: &Manifest) -> (Sums, u64) {
+    let (mut sums, mut logical) = (Sums::default(), 0);
+    let mut stack: Vec<(PathBuf, String)> = Vec::new();
+    let list = |p: &Path| fs::read_dir(p).into_iter().flatten().flatten();
+    for stamp in bin_of(root).iter().flat_map(|b| list(b)) {
+        stack.push((stamp.path(), String::new()));
+    }
+    let known: std::collections::HashMap<&str, &Entry> = match stack.is_empty() {
+        true => Default::default(),
+        false => m.entries.iter().map(|e| (e.path.as_str(), e)).collect(),
+    };
+    while let Some((dir, rel)) = stack.pop() {
+        for e in list(&dir) {
+            let Ok(md) = e.metadata() else { continue };
+            let name = e.file_name().to_string_lossy().into_owned();
+            let rel = if rel.is_empty() { name } else { format!("{rel}\\{name}") };
+            if md.is_dir() {
+                stack.push((e.path(), rel));
+                continue;
+            }
+            sums.files += 1;
+            let entry = known.get(rel.as_str());
+            if entry.is_some_and(|e| e.literal) {
+                continue;
+            }
+            let size = md.len().saturating_mul(m.scale);
+            sums.len += size;
+            sums.alloc += size;
+            logical += entry.map_or(size, |e| e.logical_bytes);
+        }
+    }
+    (sums, logical)
+}
+
+/// The fake drive's used bytes now: the manifest's, less the logical bytes of its files no longer on disk,
+/// but for those in its Recycle Bin: as in Windows, recycling frees nothing. `None` if the drive isn't built.
 pub fn used_now(root: &Path) -> Result<Option<u64>> {
     let Some(m) = load_manifest(root)? else { return Ok(None) };
     let gone: u64 = m
@@ -130,7 +172,7 @@ pub fn used_now(root: &Path) -> Result<Option<u64>> {
         })
         .map(|e| e.logical_bytes)
         .sum();
-    Ok(Some(m.used_bytes.saturating_sub(gone)))
+    Ok(Some((m.used_bytes + binned(root, &m).1).saturating_sub(gone)))
 }
 
 /// Builds the fake drive at `root` (must be `paths.sandbox_drive_root(<letter>)`), or does nothing if an
@@ -152,6 +194,9 @@ pub fn materialise(paths: &Paths, root: &Path, scale: u64) -> Result<Manifest> {
     let mpath = manifest_path(root);
     remove_if_exists(&mpath, false)?;
     remove_if_exists(root, true)?;
+    if let Some(bin) = bin_of(root) {
+        remove_if_exists(&bin, true)?;
+    }
     fs::create_dir_all(root).map_err(|e| Error::io(root, e))?;
 
     let mut entries = Vec::new();

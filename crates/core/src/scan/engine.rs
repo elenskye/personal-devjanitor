@@ -13,8 +13,8 @@
 //! to stop and the helper stays connected. Either way the scan ends with [`Error::Cancelled`].
 
 use super::helper::{self, HelperClient};
-use super::store::{ScanMeta, Store, StoredScan};
-use super::tree::Tree;
+use super::store::{Changes, ScanMeta, Store, StoredScan};
+use super::tree::{Sums, Tree};
 use super::{mft, walk, Entry, Progress, Source};
 use crate::drives::Drive;
 use crate::error::{Error, Result};
@@ -33,7 +33,7 @@ pub struct ScanRequest {
     pub mode: Mode,
     /// The fake drive's root (`Paths::sandbox_drive_root`); required in sandbox mode, ignored otherwise.
     pub sandbox_root: Option<PathBuf>,
-    /// The volume's used bytes, for the gap (sandbox mode: taken from the fake drive's manifest).
+    /// The volume's used bytes, for the gap (sandbox mode: the fake drive's own).
     pub volume_used: Option<u64>,
     /// The app window (HWND) the UAC prompt for the helper belongs to.
     pub owner_window: Option<isize>,
@@ -132,6 +132,7 @@ pub fn scan_drive(
     let letter = drive_letter(&req.drive.letter)?;
     let plan = choose_source(req, helper::is_elevated())?;
     let mut volume_used = req.volume_used;
+    let mut binned = Sums::default();
     let mut read_tick = |p: Progress, at: Option<String>| tick(Tick { phase: Phase::Read, progress: p, at });
     let (source, root, entries, denied, fallback, used_bytes) = match plan {
         Plan::Walk(root) => {
@@ -140,7 +141,8 @@ pub fn scan_drive(
                 Mode::Sandbox => {
                     let m = crate::sandbox::load_manifest(&root)?
                         .ok_or_else(|| Error::Refused(format!("sandbox drive not built: {}", root.display())))?;
-                    volume_used = Some(m.used_bytes);
+                    volume_used = crate::sandbox::used_now(&root)?;
+                    binned = crate::sandbox::binned(&root, &m).0;
                     (Some(m.scale), crate::sandbox::literal_keys(&m))
                 }
                 Mode::Real => (None, Default::default()),
@@ -165,7 +167,8 @@ pub fn scan_drive(
     }
     let n = entries.len() as u64;
     tick(Tick { phase: Phase::Build, progress: Progress { entries: n, ..Progress::default() }, at: None });
-    let tree = Tree::build(source, root, entries, volume_used);
+    let mut tree = Tree::build(source, root, entries, volume_used);
+    tree.add_binned(&binned); // the sandbox's own bin is not on its fake drive
     let meta = ScanMeta {
         drive: req.drive.id.clone(),
         source,
@@ -368,24 +371,24 @@ pub fn list(paths: &Paths) -> Result<Vec<StoredScan>> {
     Store::open(&file)?.list()
 }
 
-/// Records a removed node of the stored scan `meta` (see [`Store::mark_removed`]).
-pub fn mark_removed(paths: &Paths, meta: &ScanMeta, id: u32, nodes: u64) -> Result<bool> {
-    Store::open(&paths.scan_db_file())?.mark_removed(&meta.drive, meta.finished_at, id, nodes)
+/// Stores what changed on the drive since the scan `meta`: `removed` just now, the figures as `meta` and `tree`
+/// have them ([`Store::record`]).
+pub fn record(paths: &Paths, meta: &ScanMeta, tree: &Tree, removed: Vec<(u32, u64)>) -> Result<bool> {
+    let now = Changes { removed, volume_used: tree.volume_used, used_bytes: meta.used_bytes, binned: tree.binned() };
+    Store::open(&paths.scan_db_file())?.record(&meta.drive, meta.finished_at, &now)
 }
 
-/// [`mark_removed`] for several (id, nodes), one open of scan.db.
-pub fn mark_removed_many(paths: &Paths, meta: &ScanMeta, removed: &[(u32, u64)]) -> Result<bool> {
-    let mut store = Store::open(&paths.scan_db_file())?;
-    let mut all = true;
-    for &(id, nodes) in removed {
-        all &= store.mark_removed(&meta.drive, meta.finished_at, id, nodes)?;
-    }
-    Ok(all)
-}
-
-/// Stores the volume figures after a clean (`volume_used`: the tree's; `meta.used_bytes`).
-pub fn set_volume(paths: &Paths, meta: &ScanMeta, volume_used: Option<u64>) -> Result<()> {
-    Store::open(&paths.scan_db_file())?.set_volume(&meta.drive, meta.finished_at, volume_used, meta.used_bytes)
+/// After things left the drive's folders (recycled, cleaned, moved away): the volume's used bytes are
+/// `used_now`, so total and gap add up to what Windows says; unknown: `freed` less than before. The $Bitmap's
+/// figure moves along (what NTFS holds back stays the same).
+pub fn settle(meta: &mut ScanMeta, tree: &mut Tree, used_now: Option<u64>, freed: u64) {
+    let old = tree.volume_used;
+    let new = used_now.or(old.map(|v| v.saturating_sub(freed)));
+    meta.used_bytes = meta.used_bytes.map(|u| match (old, new) {
+        (Some(old), Some(new)) => u.saturating_add(new).saturating_sub(old),
+        _ => u.saturating_sub(freed),
+    });
+    tree.volume_used = new;
 }
 
 #[cfg(test)]
@@ -447,6 +450,54 @@ mod tests {
         let plan = choose_source(&req(Mode::Real, d, Some(PathBuf::from("/x"))), false).unwrap();
         assert_eq!(plan, Plan::Walk(PathBuf::from("D:\\")));
         assert!(choose_source(&req(Mode::Real, real_drive("CD:", true), None), false).is_err());
+    }
+
+    #[test]
+    fn figures_settle_on_what_windows_says() {
+        let entry = |id: u64, name: &str, dir: bool, alloc: u64| Entry {
+            id,
+            parent: 0,
+            name: name.into(),
+            is_dir: dir,
+            len: alloc,
+            alloc,
+            modified: 0,
+            attrs: 0,
+            file_key: None,
+        };
+        let meta = |used_bytes| ScanMeta {
+            drive: "C:".into(),
+            source: Source::Mft,
+            finished_at: 1,
+            took_ms: 1,
+            nodes: 0,
+            used_bytes,
+            fallback: None,
+            denied_count: 0,
+            denied: Vec::new(),
+        };
+        let build =
+            |volume| Tree::build(Source::Mft, 0, vec![entry(0, "", true, 0), entry(1, "a", false, 600)], volume);
+        // 1000 used, 50 of it reserved, 600 in the tree: gap 350
+        let (mut m, mut t) = (meta(Some(950)), build(Some(1000)));
+        let sum = |m: &ScanMeta, t: &Tree| {
+            let s = ScanSummary::new(m, t);
+            (s.alloc_bytes, s.gap_bytes, s.reserved_bytes)
+        };
+        assert_eq!(sum(&m, &t), (600, 350, Some(50)));
+        settle(&mut m, &mut t, Some(1010), 0);
+        assert_eq!(sum(&m, &t), (600, 360, Some(50)), "another program wrote 10");
+        t.remove(1).unwrap();
+        settle(&mut m, &mut t, Some(410), 600);
+        assert_eq!((sum(&m, &t), t.volume_used), ((0, 360, Some(50)), Some(410)), "deleted for good");
+        // unknown now: by what went; a walk has no $Bitmap figure; never below zero
+        settle(&mut m, &mut t, None, 100);
+        assert_eq!((t.volume_used, m.used_bytes), (Some(310), Some(260)));
+        settle(&mut m, &mut t, None, u64::MAX);
+        assert_eq!((t.volume_used, m.used_bytes), (Some(0), Some(0)));
+        let (mut m, mut t) = (meta(None), build(Some(1000)));
+        settle(&mut m, &mut t, Some(900), 0);
+        assert_eq!(sum(&m, &t), (600, 300, None));
     }
 
     #[test]
@@ -563,7 +614,7 @@ mod tests {
         let mut tree = back;
         let dl = tree.find(r"Users\me\Downloads").unwrap();
         let r = tree.remove(dl).unwrap();
-        assert!(mark_removed(&paths, &m, dl, r.nodes).unwrap());
+        assert!(record(&paths, &m, &tree, vec![(dl, r.nodes)]).unwrap());
         let (m2, again) = load(&paths, &req.drive.id).unwrap().unwrap();
         assert_eq!(ScanSummary::new(&m2, &again), ScanSummary::new(&m, &tree));
         assert_eq!(list(&paths).unwrap()[0].nodes, tree.live_len() as u64);

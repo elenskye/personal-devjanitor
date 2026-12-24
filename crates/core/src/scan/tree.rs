@@ -4,9 +4,13 @@
 
 use super::{Entry, Source};
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 /// Index of a node in [`Tree`]; the root is `0`.
 pub type NodeId = u32;
+
+/// Windows' Recycle Bin, a folder at the drive root (`$RECYCLE.BIN` on some drives).
+pub const RECYCLE_BIN: &str = "$Recycle.Bin";
 
 /// Marks "parent unknown" while linking.
 const NONE: u32 = u32::MAX;
@@ -47,6 +51,16 @@ pub struct Tree {
     /// Nodes detached by [`Tree::remove`] (their whole subtrees); empty until the first removal.
     removed: Vec<bool>,
     removed_count: usize,
+    binned: Sums,
+}
+
+/// A subtree's sizes and counts, as a [`Node`] rolls them up; `dirs` includes the subtree's own folder.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sums {
+    pub len: u64,
+    pub alloc: u64,
+    pub files: u64,
+    pub dirs: u64,
 }
 
 /// What [`Tree::remove`] took away.
@@ -54,6 +68,8 @@ pub struct Tree {
 pub struct Removed {
     pub len: u64,
     pub alloc: u64,
+    pub files: u64,
+    pub dirs: u64,
     /// Nodes in the subtree, itself included.
     pub nodes: u64,
 }
@@ -185,7 +201,20 @@ impl Tree {
         let (ranges, mut children) = link_children(&par);
         roll_up(&mut nodes, &ranges, &children);
         sort_children(&nodes, &names, &spans, &ranges, &mut children);
-        Tree { source, volume_used, nodes, names, spans, ranges, children, removed: Vec::new(), removed_count: 0 }
+        Tree::whole(source, volume_used, nodes, names, spans, ranges, children)
+    }
+
+    fn whole(
+        source: Source,
+        volume_used: Option<u64>,
+        nodes: Vec<Node>,
+        names: String,
+        spans: Vec<(u32, u32)>,
+        ranges: Vec<(u32, u32)>,
+        children: Vec<NodeId>,
+    ) -> Tree {
+        let (removed, removed_count, binned) = (Vec::new(), 0, Sums::default());
+        Tree { source, volume_used, nodes, names, spans, ranges, children, removed, removed_count, binned }
     }
 
     /// Rebuilds a tree from nodes that are already rolled up (what [`Tree::build`] produced and the
@@ -212,7 +241,7 @@ impl Tree {
         let par: Vec<u32> = nodes.iter().map(|x| x.parent).collect();
         let (ranges, mut children) = link_children(&par);
         sort_children(&nodes, &names, &spans, &ranges, &mut children);
-        Some(Tree { source, volume_used, nodes, names, spans, ranges, children, removed: Vec::new(), removed_count: 0 })
+        Some(Tree::whole(source, volume_used, nodes, names, spans, ranges, children))
     }
 
     /// Every node ever built, removed ones included (ids are `0..len`).
@@ -240,7 +269,7 @@ impl Tree {
         if self.removed.is_empty() {
             self.removed = vec![false; self.nodes.len()];
         }
-        let n = self.nodes[id as usize].clone();
+        let sums = self.sums(id);
         let mut count = 0u64;
         let mut stack = vec![id];
         while let Some(x) = stack.pop() {
@@ -250,28 +279,85 @@ impl Tree {
         }
         self.removed_count += count as usize;
 
-        let p = n.parent;
+        let p = self.nodes[id as usize].parent;
+        if self.bin() == Some(id) {
+            self.binned = Sums::default(); // goes with its folder
+        }
         let (s, l) = self.ranges[p as usize];
         let kids = &mut self.children[s as usize..(s + l) as usize];
         if let Some(at) = kids.iter().position(|&c| c == id) {
             kids[at..].rotate_left(1);
             self.ranges[p as usize].1 -= 1;
         }
-        let mut cur = p;
+        self.roll(p, |a| a.take(&sums));
+        let Sums { len, alloc, files, dirs } = sums;
+        Some(Removed { len, alloc, files, dirs, nodes: count })
+    }
+
+    /// Changes `from` and every folder above it, keeping each parent's children in order.
+    fn roll(&mut self, from: NodeId, change: impl Fn(&mut Node)) {
+        let mut cur = from;
         loop {
-            let a = &mut self.nodes[cur as usize];
-            a.len = a.len.saturating_sub(n.len);
-            a.alloc = a.alloc.saturating_sub(n.alloc);
-            a.files = a.files.saturating_sub(n.files);
-            a.dirs = a.dirs.saturating_sub(n.dirs + u64::from(n.is_dir));
+            change(&mut self.nodes[cur as usize]);
             if cur == 0 {
                 break;
             }
-            let up = a.parent;
             self.resort_in_parent(cur);
-            cur = up;
+            cur = self.nodes[cur as usize].parent;
         }
-        Some(Removed { len: n.len, alloc: n.alloc, nodes: count })
+    }
+
+    fn sums(&self, id: NodeId) -> Sums {
+        let n = &self.nodes[id as usize];
+        Sums { len: n.len, alloc: n.alloc, files: n.files, dirs: n.dirs + u64::from(n.is_dir) }
+    }
+
+    /// The drive's `$Recycle.Bin`.
+    fn bin(&self) -> Option<NodeId> {
+        let named = |&&c: &&NodeId| self.name(c).eq_ignore_ascii_case(RECYCLE_BIN) && self.nodes[c as usize].is_dir;
+        self.children(0).iter().find(named).copied()
+    }
+
+    /// What went to the Recycle Bin since the scan ([`Tree::add_binned`]).
+    pub fn binned(&self) -> Sums {
+        self.binned
+    }
+
+    /// Items moved to the Recycle Bin (and taken out with [`Tree::remove`]) are still on the drive: their sizes
+    /// count as `$Recycle.Bin`'s own, without nodes, until the next scan sees them there. A drive whose bin
+    /// the scan didn't have (none was ever used): as the drive root's own.
+    pub fn add_binned(&mut self, s: &Sums) {
+        self.binned.add(s);
+        self.roll(self.bin().unwrap_or(0), |n| n.add(s));
+    }
+
+    /// The Recycle Bin was emptied: takes [`Tree::binned`] off again and returns it.
+    pub fn empty_binned(&mut self) -> Sums {
+        let s = std::mem::take(&mut self.binned);
+        self.roll(self.bin().unwrap_or(0), |n| n.take(&s));
+        s
+    }
+
+    /// Per folder whose sizes changed since the scan: what they were then, for a store that applies the
+    /// changes ([`Tree::removed_roots`], [`Tree::binned`]) again on load.
+    pub fn as_scanned(&self) -> HashMap<NodeId, Node> {
+        let mut out: HashMap<NodeId, Node> = HashMap::new();
+        let mut roll = |from: NodeId, change: &dyn Fn(&mut Node)| {
+            let mut cur = from;
+            loop {
+                change(out.entry(cur).or_insert_with(|| self.nodes[cur as usize].clone()));
+                if cur == 0 {
+                    break;
+                }
+                cur = self.nodes[cur as usize].parent;
+            }
+        };
+        roll(self.bin().unwrap_or(0), &|n| n.take(&self.binned));
+        for (id, _) in self.removed_roots() {
+            let s = self.sums(id);
+            roll(self.nodes[id as usize].parent, &|n| n.add(&s));
+        }
+        out
     }
 
     /// Roots of the removed subtrees, each with its node count (what `scan.db` records).
@@ -291,7 +377,7 @@ impl Tree {
         out
     }
 
-    /// `id` got smaller: moves it towards the end of its parent's children until the order holds again.
+    /// `id` changed its size: moves it among its parent's children until the order holds again.
     fn resort_in_parent(&mut self, id: NodeId) {
         let p = self.nodes[id as usize].parent;
         let (s, l) = self.ranges[p as usize];
@@ -304,6 +390,10 @@ impl Tree {
             }
             self.children.swap(s + at, s + at + 1);
             at += 1;
+        }
+        while at > 0 && self.child_order(self.children[s + at - 1], id) == Ordering::Greater {
+            self.children.swap(s + at, s + at - 1);
+            at -= 1;
         }
     }
 
@@ -373,14 +463,40 @@ impl Tree {
         self.nodes[0].alloc
     }
 
-    /// Deleted for good (not recycled): the volume holds `bytes` less, so the gap stays what it was.
-    pub fn freed(&mut self, bytes: u64) {
-        self.volume_used = self.volume_used.map(|v| v.saturating_sub(bytes));
-    }
-
     /// Volume used bytes the tree can't account for (`volume_used − root alloc`, never negative).
     pub fn gap_bytes(&self) -> u64 {
         self.volume_used.unwrap_or(0).saturating_sub(self.root_alloc())
+    }
+}
+
+impl From<&Removed> for Sums {
+    fn from(r: &Removed) -> Sums {
+        Sums { len: r.len, alloc: r.alloc, files: r.files, dirs: r.dirs }
+    }
+}
+
+impl Sums {
+    pub fn add(&mut self, o: &Sums) {
+        self.len += o.len;
+        self.alloc += o.alloc;
+        self.files += o.files;
+        self.dirs += o.dirs;
+    }
+}
+
+impl Node {
+    fn add(&mut self, s: &Sums) {
+        self.len += s.len;
+        self.alloc += s.alloc;
+        self.files += s.files;
+        self.dirs += s.dirs;
+    }
+
+    fn take(&mut self, s: &Sums) {
+        self.len = self.len.saturating_sub(s.len);
+        self.alloc = self.alloc.saturating_sub(s.alloc);
+        self.files = self.files.saturating_sub(s.files);
+        self.dirs = self.dirs.saturating_sub(s.dirs);
     }
 }
 
@@ -692,6 +808,56 @@ mod tests {
         t.remove(t.find(r"a\big").unwrap()).unwrap();
         assert_eq!(order(&t), ["b", "c", "a"]);
         assert_eq!(t.node(0).alloc, 31_000);
+    }
+
+    #[test]
+    fn the_bin_takes_what_is_recycled() {
+        let entries = |bin: bool| {
+            let mut e = vec![dir(0, 0, ""), dir(2, 0, "b"), dir(3, 0, "c"), dir(4, 2, "sub")];
+            e.extend([file(5, 4, "big", 1, 30_000), file(6, 4, "y", 1, 20_000), file(7, 3, "z", 1, 10_000)]);
+            if bin {
+                e.extend([dir(1, 0, "$RECYCLE.BIN"), file(8, 1, "$R", 1, 1000)]);
+            }
+            e
+        };
+        let order = |t: &Tree| t.children(0).iter().map(|&c| t.name(c).to_string()).collect::<Vec<_>>();
+        let mut t = Tree::build(Source::Walk, 0, entries(true), Some(100_000));
+        let (whole, gap) = (t.node(0).clone(), t.gap_bytes());
+        assert_eq!(order(&t), ["b", "c", "$RECYCLE.BIN"]);
+        let r = t.remove(t.find(r"b\sub").unwrap()).unwrap();
+        assert_eq!((r.alloc, r.files, r.dirs), (50_000, 2, 1));
+        t.add_binned(&(&r).into());
+        assert_eq!(order(&t), ["$RECYCLE.BIN", "c", "b"], "it moves up too");
+        assert_eq!((t.node(0), t.gap_bytes()), (&whole, gap));
+        let bin = t.find("$Recycle.Bin").unwrap();
+        assert_eq!((t.node(bin).alloc, t.node(bin).files, t.node(bin).dirs), (51_000, 3, 1));
+
+        // what the scan read, to store beside the changes
+        let was = t.as_scanned();
+        let fresh = Tree::build(Source::Walk, 0, entries(true), Some(100_000));
+        for (&id, n) in &was {
+            assert_eq!(n, fresh.node(id), "{}", fresh.path(id));
+        }
+        for id in t.ids().filter(|id| t.is_live(*id) && !was.contains_key(id)) {
+            assert_eq!(t.node(id), fresh.node(id));
+        }
+
+        assert_eq!(t.empty_binned(), Sums::from(&r));
+        assert_eq!((t.node(bin).alloc, t.node(0).alloc, t.binned()), (1000, 11_000, Sums::default()));
+        assert_eq!(order(&t), ["c", "$RECYCLE.BIN", "b"]);
+        // the folder itself goes: what it held goes with it
+        t.add_binned(&(&r).into());
+        assert_eq!(t.remove(bin).unwrap().alloc, 51_000);
+        assert_eq!((t.node(0).alloc, t.empty_binned()), (10_000, Sums::default()));
+
+        // no bin on the drive yet: its root has the bytes
+        let mut t = Tree::build(Source::Walk, 0, entries(false), None);
+        let whole = t.node(0).clone();
+        let r = t.remove(t.find("b").unwrap()).unwrap();
+        t.add_binned(&(&r).into());
+        assert_eq!((order(&t), t.node(0)), (vec!["c".to_string()], &whole));
+        t.empty_binned();
+        assert_eq!(t.node(0).alloc, 10_000);
     }
 
     /// `n` entries below the root: n/20 folders (a bushy tree), the rest files.

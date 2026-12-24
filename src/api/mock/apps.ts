@@ -67,11 +67,12 @@ export class MockApps implements AppsApi {
     return { apps: apps.sort((a, b) => (b.bytes ?? -1) - (a.bytes ?? -1)), unscanned: [...unscanned].sort() };
   }
 
-  private async drop(path: string) {
+  /** Takes `path` off its drive: uninstalled for good, or `binned` to the Recycle Bin. */
+  private async drop(path: string, binned = false) {
     const hit = this.at(await this.scanned(), path);
     if (!hit) return 0;
-    const { bytes } = hit.t.remove(hit.id);
-    this.be.changed(hit.driveId, bytes);
+    const { bytes } = binned ? hit.t.recycle(hit.id) : hit.t.remove(hit.id);
+    this.be.changed(hit.driveId, binned ? 0 : bytes);
     return bytes;
   }
   private async find(a: Fake): Promise<Residue[]> {
@@ -119,7 +120,7 @@ export class MockApps implements AppsApi {
   async recycle(ids: string[]): Promise<ResidueReport> {
     const out: ResidueReport = { removedBytes: 0, done: [], skipped: [] };
     for (const id of ids) {
-      const r = this.left.get(id), bytes = r ? await this.drop(r.path) : 0;
+      const r = this.left.get(id), bytes = r ? await this.drop(r.path, true) : 0;
       if (!r || !bytes) { out.skipped.push({ id, reason: 'gone', detail: null }); continue; }
       this.left.delete(id);
       out.removedBytes += bytes;

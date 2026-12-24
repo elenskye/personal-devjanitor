@@ -110,6 +110,28 @@ describe('FakeTree', () => {
     expect(CATS[u.cat[find(u, ['big'])]]).toBe('media');
     expect(u.search(0, { exts: ['.iso'] }, 5).total).toBe(0);
   });
+  it('recycle keeps the bytes in the bin, also under new ids, until it is emptied', () => {
+    const c = buildC(2000), sum = (i: number) => [c.alloc[i], c.len[i], c.files[i], c.dirs[i]];
+    const bin = c.lookup('C:\\$Recycle.Bin'), target = c.lookup('C:\\Users\\me\\Projects\\notes-sync\\target');
+    const whole = sum(0), was = c.alloc[bin], moved = c.alloc[target];
+    c.classify([bin], [], []);
+    const auto = c.map(0, 500).cleans[0];
+    expect(c.recycle(target).bytes).toBe(moved);
+    expect(sum(0)).toEqual(whole);
+    expect([c.alloc[bin], c.exists(target)]).toEqual([was + moved, false]);
+    expect(c.children(0, 'alloc', true, 0, 50).rows.map((r) => r.alloc)).toEqual(c.children(0, 'alloc', true, 0, 50).rows.map((r) => r.alloc).sort((a, b) => b - a));
+    const m = c.map(0, 500);
+    expect(m.cleans[0]).toBe(auto + moved);
+    expect(m.cats.reduce((a, b) => a + b, 0)).toBeCloseTo(c.alloc[0], -3);
+    // the bin drawn: its children and a rest make up its size
+    const b = c.map(bin, 5000);
+    expect(b.parent.reduce((a, p, k) => (p === 0 ? a + b.alloc[k] : a), 0)).toBeCloseTo(c.alloc[bin], -3);
+    const again = c.renumbered();
+    expect(again.alloc[0]).toBe(c.alloc[0]);
+    expect(again.alloc[again.lookup('C:\\$Recycle.Bin')]).toBe(was + moved);
+    expect(again.emptyBin()).toBe(was + moved);
+    expect([again.alloc[again.lookup('C:\\$Recycle.Bin')], again.alloc[0]]).toEqual([0, whole[0] - was - moved]);
+  });
 });
 
 describe('the mock C: drive', () => {

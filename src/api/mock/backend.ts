@@ -219,8 +219,12 @@ export class MockBackend implements ScanApi, ItemApi {
     const t = this.live(driveId, nodeId);
     if (nodeId === 0 || t.isLock(nodeId)) throw fail('protected', `${t.path(nodeId)} is protected`);
     if (t.isPrivate(nodeId)) throw fail('protected', `${t.path(nodeId)} is a privacy folder`);
-    const { bytes } = t.remove(nodeId);
+    const { bytes } = t.recycle(nodeId);
     return { removedBytes: bytes, summary: this.changed(driveId, 0) };
+  }
+  /** Moved to another drive (a move card): its bytes leave this one. */
+  async leave(driveId: string, nodeId: number): Promise<void> {
+    this.changed(driveId, this.live(driveId, nodeId).remove(nodeId).bytes);
   }
   recycleMany(items: { driveId: string; nodeId: number }[]) { return this.clean.recycleMany(items); }
   /** No Windows folder picker in a browser: the SET page asks for the path inline in mock mode. */

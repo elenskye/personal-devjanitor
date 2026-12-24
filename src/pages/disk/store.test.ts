@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockApi } from '../../api/mock';
 import { resetMockBackend } from '../../api/mock/backend';
+import type { TrashCard } from '../../api/types';
 import { drivesIn } from '../../lib/drives';
 import { DiskStore } from './store';
 
@@ -35,6 +36,18 @@ describe('refresh (after a command, after SLIM)', () => {
     expect(start).not.toHaveBeenCalled();
     expect(s.get().toast?.text).toMatch(/^C: .*RESCAN/);
   });
+});
+
+it('a trash card that ends refetches the drives it touched', async () => {
+  let tell!: Parameters<typeof mockApi.agent.onEvent>[0];
+  vi.spyOn(mockApi.agent, 'onEvent').mockImplementation(async (cb) => { tell = cb; return () => {}; });
+  const s = await store();
+  const card = (state: TrashCard['state']) => tell({ kind: 'card', data: { id: 'k', kind: 'trash', state, items: [{ driveId: 'C:' }, { driveId: 'D:' }, { driveId: null }] } as unknown as TrashCard });
+  card('done'); // an old one, listed again
+  expect(s.get().version['C:']).toBeUndefined();
+  card('running');
+  card('partial');
+  expect(s.get().version).toEqual({ 'C:': 1 }); // D: was never scanned
 });
 
 it('drivesIn: Windows and the drives a command names', async () => {

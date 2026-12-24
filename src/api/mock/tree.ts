@@ -39,6 +39,9 @@ export class TreeBuilder {
   }
 }
 
+/** What went to the Recycle Bin (FakeTree.recycle): one node's sizes and counts, without the node. */
+interface Binned { bytes: number; len: number; files: number; dirs: number }
+
 interface Heap { ids: number[]; key: (i: number) => number }
 const hpush = (h: Heap, id: number) => {
   const a = h.ids; a.push(id);
@@ -77,6 +80,8 @@ export class FakeTree {
   readonly kidStart: Int32Array; readonly kidCount: Int32Array; readonly kids: Int32Array;
   private sorted = new Map<string, Int32Array>();
   live: number;
+  /** In the Recycle Bin since the scan: part of its folder's sizes, without nodes (Rust: Tree::binned). */
+  binned: Binned = { bytes: 0, len: 0, files: 0, dirs: 0 };
   /** Per node: 1 auto / 2 ask (own mark or one above it), else 0; 1 = a privacy folder or inside one. */
   readonly eff: Uint8Array; readonly priv: Uint8Array;
   /** Bytes below each node by clean bucket [auto, ask, none, lock] (private counts as lock). */
@@ -150,6 +155,8 @@ export class FakeTree {
     B.fill(0);
     const dead = new Uint8Array(n);
     for (let i = 0; i < n; i++) dead[i] = this.flags[i] & F_GONE || (i > 0 && dead[this.parent[i]]) ? 1 : 0;
+    const bin = this.bin();
+    if (this.binned.bytes) B[bin * NK + (this.priv[bin] ? K_LOCK : this.eff[bin] === 1 ? K_AUTO : K_NONE)] += this.binned.bytes;
     for (let i = n - 1; i >= 0; i--) {
       if (dead[i]) continue;
       if (!(this.flags[i] & F_DIR)) {
@@ -267,10 +274,11 @@ export class FakeTree {
         else takenBytes[po + this.cat[id]] += A[id];
       }
     }
-    // folders with some children left out get one REST block: what is left, in its largest category
+    // folders with some children left out (or bytes of their own: the bin) get one REST block: what is left, in its largest category
+    const bin = this.binned.bytes ? this.bin() : -1;
     for (let k = 0; k < n0; k++) {
       const id = ids[k], t = pos.get(id);
-      if (!t || t >= this.kidCount[id]) continue;
+      if (!t || (t >= this.kidCount[id] && id !== bin)) continue;
       const o = this.dirIdx[id] * NC, left = new Float64Array(NC);
       let sum = 0;
       for (let c = 0; c < NC; c++) { left[c] = Math.max(0, this.catBytes[o + c] - takenBytes[k * NC + c]); sum += left[c]; }
@@ -355,7 +363,48 @@ export class FakeTree {
       b.close();
     };
     add(0);
-    return b.build();
+    const t = b.build();
+    t.addBinned(this.binned);
+    return t;
+  }
+
+  /** The drive's Recycle Bin folder; the root when there is none. */
+  private bin(): number {
+    for (const k of this.kidsOf(0)) if (this.names[k].toLowerCase() === '$recycle.bin') return k;
+    return 0;
+  }
+  /** Changes the sizes of `from` and every folder above it; each stays in place among its siblings, largest first. */
+  private roll(from: number, sign: 1 | -1, v: Binned, cats: ArrayLike<number>) {
+    for (let i = from; i >= 0; i = this.parent[i]) {
+      this.alloc[i] += sign * v.bytes; this.len[i] += sign * v.len; this.files[i] += sign * v.files; this.dirs[i] += sign * v.dirs;
+      const o = this.dirIdx[i] * NC;
+      for (let k = 0; k < NC; k++) this.catBytes[o + k] = Math.max(0, this.catBytes[o + k] + sign * cats[k]);
+      this.cat[i] = argmax(this.catBytes, o);
+      const pp = this.parent[i];
+      if (pp >= 0) this.kidsOf(pp).sort((x, y) => this.alloc[y] - this.alloc[x] || x - y);
+    }
+    this.sorted.clear();
+    this.cleanDirty = true;
+  }
+  addBinned(v: Binned, sign: 1 | -1 = 1) {
+    const cats = new Float64Array(NC);
+    cats[NC - 1] = v.bytes;
+    this.roll(this.bin(), sign, v, cats);
+    const b = this.binned;
+    this.binned = { bytes: b.bytes + sign * v.bytes, len: b.len + sign * v.len, files: b.files + sign * v.files, dirs: b.dirs + sign * v.dirs };
+  }
+  /** To the Recycle Bin: the node goes, its bytes stay on the drive. */
+  recycle(id: number): { bytes: number; nodes: number } {
+    const v: Binned = { bytes: this.alloc[id], len: this.len[id], files: this.files[id], dirs: this.dirs[id] + (this.isDir(id) ? 1 : 0) };
+    const r = this.remove(id);
+    this.addBinned(v);
+    return r;
+  }
+  /** Empties the Recycle Bin (its folder stays). Returns the bytes freed. */
+  emptyBin(): number {
+    const bin = this.bin(), bytes = this.binned.bytes;
+    this.addBinned(this.binned, -1);
+    return bytes + (bin ? Array.from(this.kidsOf(bin)).reduce((a, k) => a + this.remove(k).bytes, 0) : 0);
   }
 
   /** Drops a node: out of its parent's list, sizes rolled up. Returns the bytes it held. */
@@ -371,17 +420,7 @@ export class FakeTree {
     const at = this.kids.subarray(s, s + c).indexOf(id);
     this.kids.copyWithin(s + at, s + at + 1, s + c);
     this.kidCount[p]--;
-    for (let i = p; i >= 0; i = this.parent[i]) {
-      this.alloc[i] -= da; this.len[i] -= dl; this.files[i] -= df; this.dirs[i] -= dd;
-      const o = this.dirIdx[i] * NC;
-      for (let k = 0; k < NC; k++) this.catBytes[o + k] = Math.max(0, this.catBytes[o + k] - dv[k]);
-      this.cat[i] = argmax(this.catBytes, o);
-      // keep the parent's list largest-first: this folder shrank, so it may move down among its siblings
-      const pp = this.parent[i];
-      if (pp >= 0) this.kidsOf(pp).sort((x, y) => this.alloc[y] - this.alloc[x] || x - y);
-    }
-    this.sorted.clear();
-    this.cleanDirty = true;
+    this.roll(p, -1, { bytes: da, len: dl, files: df, dirs: dd }, dv);
     this.live -= nodes;
     return { bytes: da, nodes };
   }

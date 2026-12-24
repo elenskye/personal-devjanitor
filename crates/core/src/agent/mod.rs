@@ -47,9 +47,10 @@ use crate::mode::Mode;
 use crate::paths::Paths;
 use crate::protect::Protect;
 use crate::relocate::{Moved, Order, Progress};
+use crate::sandbox::spec::civil_from_days;
 use crate::scan::labels::Labels;
 use crate::scan::tree::Tree;
-use crate::settings::Settings;
+use crate::settings::{Settings, MIB};
 use std::sync::atomic::AtomicBool;
 
 /// One drive's latest scan, read-only. `labels` carry the privacy marks of the settings now.
@@ -209,7 +210,6 @@ fn named_in(text: &str, name: &str) -> bool {
 }
 
 pub const GIB: u64 = 1 << 30;
-pub const MIB: u64 = 1 << 20;
 
 /// `6.1 GB` · `712 MB` · `12 KB` (binary units, as the design writes them).
 pub fn size(b: u64) -> String {
@@ -229,21 +229,8 @@ pub fn date(ms: i64) -> String {
     if ms <= 0 {
         return String::new();
     }
-    let (y, m, d) = civil(ms.div_euclid(86_400_000));
+    let (y, m, d) = civil_from_days(ms.div_euclid(86_400_000));
     format!("{y:04}-{m:02}-{d:02}")
-}
-
-/// Days since 1970-01-01 → (y, m, d).
-pub fn civil(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
 /// `29827` → `29,827`.
@@ -257,11 +244,6 @@ pub fn grouped(n: u64) -> String {
         out.push(ch);
     }
     out
-}
-
-/// Unix ms now.
-pub fn now_ms() -> i64 {
-    crate::scan::engine::now_ms()
 }
 
 /// The user folder, full (`C:\Users\me`).

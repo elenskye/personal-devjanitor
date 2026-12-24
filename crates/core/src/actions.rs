@@ -373,7 +373,7 @@ fn recycle_real(paths: &[PathBuf], owner: Option<isize>, early: bool) -> (Vec<us
 pub mod win {
     use super::landing::{sink, Landed};
     use crate::error::{Error, Result};
-    use std::os::windows::ffi::OsStrExt;
+    use crate::win::to_wide;
     use std::path::PathBuf;
     use std::sync::PoisonError;
     use windows::core::{HRESULT, PCWSTR};
@@ -420,10 +420,6 @@ pub mod win {
             .unwrap_or_else(|_| Err(Error::Refused(format!("the {label} thread panicked"))))
     }
 
-    pub(crate) fn wide(s: &str) -> Vec<u16> {
-        std::ffi::OsStr::new(s).encode_wide().chain([0]).collect()
-    }
-
     /// The folder picker (`IFileOpenDialog` with `FOS_PICKFOLDERS`); `None` when cancelled.
     pub fn pick_folder(owner: Option<isize>) -> Result<Option<PathBuf>> {
         sta("pick folder", move || {
@@ -451,7 +447,7 @@ pub mod win {
 
     /// Opens a URI with its handler (`ms-settings:…`, `https://…`).
     pub fn open_uri(uri: &str) -> Result<()> {
-        let (verb, target) = (wide("open"), wide(uri));
+        let (verb, target) = (to_wide("open"), to_wide(uri));
         // SAFETY: both strings are NUL-terminated and outlive the call.
         let h =
             unsafe { ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(target.as_ptr()), None, None, SW_SHOWNORMAL) };
@@ -499,7 +495,7 @@ pub mod win {
                 op.SetOwnerWindow(HWND(h as *mut _)).map_err(|e| com("SetOwnerWindow", e))?;
             }
             for (at, p) in paths.iter().enumerate() {
-                let w = wide(&super::shell_path(p));
+                let w = to_wide(super::shell_path(p));
                 let item: IShellItem =
                     SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None).map_err(|e| com(&p.to_string_lossy(), e))?;
                 op.DeleteItem(&item, &sink(at, binned.clone())).map_err(|e| com("DeleteItem", e))?;

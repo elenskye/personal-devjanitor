@@ -155,21 +155,19 @@ pub use other::*;
 #[cfg(windows)]
 mod win {
     use super::{missing, opened_at, rot13, Child, Proc};
-    use crate::actions::win::{sta, wide};
+    use crate::actions::win::sta;
     use crate::apps::{Entry, Package, Root};
     use crate::env::sys::{expand, reg, Sys};
     use crate::error::{Error, Result};
+    use crate::win::{processes, to_wide};
     use std::collections::HashMap;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows::core::{GUID, HSTRING, PCWSTR, PWSTR};
     use windows::ApplicationModel::PackageSignatureKind;
     use windows::Management::Deployment::PackageManager;
-    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE, HWND, PROPERTYKEY};
+    use windows::Win32::Foundation::{ERROR_CANCELLED, HANDLE, HWND, PROPERTYKEY};
     use windows::Win32::System::ApplicationInstallationAndServicing::{MsiQueryProductStateW, INSTALLSTATE_UNKNOWN};
     use windows::Win32::System::Com::CoTaskMemFree;
-    use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-    };
     use windows::Win32::System::Registry::{RegDeleteTreeW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     use windows::Win32::System::Threading::{GetExitCodeProcess, GetProcessId};
     use windows::Win32::UI::Shell::{
@@ -439,7 +437,7 @@ mod win {
         let (exe, args) = (expand_real(exe), args.to_owned());
         sta("uninstall", move || {
             let dir = std::path::Path::new(&exe).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-            let (file, params, dir) = (wide(&exe), wide(&args), wide(&dir));
+            let (file, params, dir) = (to_wide(&exe), to_wide(&args), to_wide(&dir));
             let mut info = SHELLEXECUTEINFOW {
                 cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
                 fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
@@ -472,28 +470,7 @@ mod win {
     }
 
     pub fn procs() -> Vec<Proc> {
-        struct Snap(HANDLE);
-        impl Drop for Snap {
-            fn drop(&mut self) {
-                // SAFETY: a handle we opened and own.
-                let _ = unsafe { CloseHandle(self.0) };
-            }
-        }
-        // SAFETY: plain Win32 call.
-        let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return Vec::new() };
-        let snap = Snap(snap);
-        let mut out = Vec::new();
-        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        // SAFETY: `e` is sized; the snapshot handle is live.
-        let mut ok = unsafe { Process32FirstW(snap.0, &raw mut e) }.is_ok();
-        while ok {
-            let end = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            let name = String::from_utf16_lossy(&e.szExeFile[..end]).to_lowercase();
-            out.push((e.th32ProcessID, e.th32ParentProcessID, name));
-            // SAFETY: as above.
-            ok = unsafe { Process32NextW(snap.0, &raw mut e) }.is_ok();
-        }
-        out
+        processes().into_iter().map(|(pid, parent, name)| (pid, parent, name.to_lowercase())).collect()
     }
 
     /// Deletes this user's uninstall entry `key` (one subkey's name, nothing else).

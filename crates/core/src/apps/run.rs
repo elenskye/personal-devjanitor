@@ -322,7 +322,7 @@ pub fn forget(paths: &Paths, app: &App, admin: &mut dyn FnMut(&str) -> Result<()
     let dir = paths.data_dir().join("registry-backup");
     std::fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
     let name: String = app.name.chars().filter(|c| c.is_alphanumeric() || " -_.".contains(*c)).take(60).collect();
-    let file = dir.join(format!("{} {}.reg", crate::scan::engine::now_ms(), name.trim().trim_end_matches('.')));
+    let file = dir.join(format!("{} {}.reg", crate::now_ms(), name.trim().trim_end_matches('.')));
     if paths.mode() == Mode::Sandbox {
         std::fs::write(&file, format!("[{}]\r\n", registry_path(*root, key))).map_err(|e| Error::io(&file, e))?;
         sandbox::remove(paths, &app.id)?;

@@ -6,6 +6,7 @@
 
 use crate::error::{Error, Result};
 use crate::scan::ReadAt;
+use crate::win::to_wide;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE};
 use windows::Win32::Storage::FileSystem::{
@@ -36,7 +37,7 @@ pub fn open(letter: char) -> Result<Volume> {
         return Err(Error::Refused(format!("not a drive letter: {letter:?}")));
     }
     let path = format!(r"\\.\{}:", letter.to_ascii_uppercase());
-    let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    let wide = to_wide(&path);
     // SAFETY: `wide` is NUL-terminated and outlives the call; no security attributes or template.
     // Sharing read + write is required for a volume that is mounted and in use.
     let handle = unsafe {

@@ -3,9 +3,8 @@
 use super::protocol::{proto, read_hello, write_hello, write_request, Request};
 use super::HELPER_ARG;
 use crate::error::{Error, Result};
-use std::ffi::OsStr;
+use crate::win::to_wide;
 use std::fs::File;
-use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -32,10 +31,6 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 /// From launch to connected (after UAC was answered: ShellExecuteExW returns only then).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const PIPE_BUFFER: u32 = 1 << 20;
-
-fn wide(s: &OsStr) -> Vec<u16> {
-    s.encode_wide().chain([0]).collect()
-}
 
 fn last_error(what: &str) -> Error {
     Error::Helper(format!("{what}: {}", std::io::Error::last_os_error()))
@@ -78,7 +73,7 @@ pub fn is_elevated() -> bool {
 
 /// Helper side: opens the UI's pipe and checks it is served by the UI process named in it.
 pub fn open_client(name: &str, ui_pid: u32) -> Result<File> {
-    let w = wide(OsStr::new(name));
+    let w = to_wide(name);
     // SAFETY: `w` is NUL-terminated and outlives the call. Identification-level impersonation only:
     // the (unelevated) server may not act with this elevated process's token.
     let h = unsafe {
@@ -113,7 +108,7 @@ pub struct PipeServer {
 
 impl PipeServer {
     pub fn create(name: &str) -> Result<PipeServer> {
-        let w = wide(OsStr::new(name));
+        let w = to_wide(name);
         // SAFETY: `w` is NUL-terminated and outlives the call; default security (creator + admins +
         // SYSTEM full control), one instance, and only if no pipe of that name exists yet.
         let h = unsafe {
@@ -301,9 +296,9 @@ impl Client {
 
 /// `ShellExecuteExW(runas)`: the UAC prompt, owned by window `owner`. Returns the helper's process handle.
 fn runas(exe: &std::path::Path, params: &str, owner: Option<isize>) -> Result<OwnedHandle> {
-    let file = wide(exe.as_os_str());
-    let params = wide(OsStr::new(params));
-    let verb = wide(OsStr::new("runas"));
+    let file = to_wide(exe);
+    let params = to_wide(params);
+    let verb = to_wide("runas");
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,

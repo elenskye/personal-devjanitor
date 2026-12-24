@@ -5,7 +5,7 @@
 //! and reopens the new version. Nothing is kept on disk: the next start checks (and asks) again.
 
 use super::{cmd_err, lock, AppState, CmdResult};
-use devjanitor_core::Mode;
+use devjanitor_core::{now_ms, Mode};
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -110,10 +110,6 @@ impl Throttle {
         self.last = now;
         true
     }
-}
-
-fn now_ms() -> i64 {
-    devjanitor_core::scan::engine::now_ms()
 }
 
 /// Changes the state and emits the whole info (under the lock, so events go out in order).

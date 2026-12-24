@@ -63,6 +63,7 @@ fn real() -> Vec<Drive> {
 #[cfg(windows)]
 mod win {
     use super::Drive;
+    use crate::win::{from_wide, to_wide};
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::{
         GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
@@ -90,7 +91,7 @@ mod win {
 
     /// `None` = skip this drive (not fixed/removable, no media, or unreadable).
     fn one(letter: u8) -> Option<Drive> {
-        let root: Vec<u16> = format!("{}:\\", letter as char).encode_utf16().chain([0]).collect();
+        let root = to_wide(format!("{}:\\", letter as char));
         let root = PCWSTR(root.as_ptr());
         // SAFETY: `root` is NUL-terminated and alive for every call below.
         let kind = unsafe { GetDriveTypeW(root) };
@@ -105,24 +106,19 @@ mod win {
         // Total free bytes (not "available to caller", which quotas shrink): used = total - free.
         // SAFETY: out-pointers to live locals.
         unsafe { GetDiskFreeSpaceExW(root, None, Some(&raw mut total), Some(&raw mut free)) }.ok()?;
-        let fs = wide(&fs);
+        let fs = from_wide(&fs);
         let removable = kind == DRIVE_REMOVABLE;
         let letter = format!("{}:", letter as char);
         Some(Drive {
             id: letter.clone(),
             letter,
-            label: wide(&label),
+            label: from_wide(&label),
             fast: fs == "NTFS" && !removable,
             fs,
             total_bytes: total,
             used_bytes: total.saturating_sub(free),
             removable,
         })
-    }
-
-    fn wide(buf: &[u16]) -> String {
-        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        String::from_utf16_lossy(&buf[..end])
     }
 }
 

@@ -145,36 +145,20 @@ fn real() -> Vec<Proc> {
 #[cfg(windows)]
 mod win {
     use super::Proc;
+    use crate::win::{processes, to_wide, Handle};
     use std::collections::HashMap;
     use windows::core::{PCWSTR, PWSTR};
     use windows::Wdk::System::Threading::{
         NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation, ProcessWow64Information,
         PROCESSINFOCLASS,
     };
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, UNICODE_STRING};
+    use windows::Win32::Foundation::UNICODE_STRING;
     use windows::Win32::Storage::FileSystem::GetLongPathNameW;
     use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-    use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-    };
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_INFORMATION,
         PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
     };
-
-    struct Handle(HANDLE);
-
-    impl Drop for Handle {
-        fn drop(&mut self) {
-            // SAFETY: a handle we opened and own.
-            let _ = unsafe { CloseHandle(self.0) };
-        }
-    }
-
-    fn wide(buf: &[u16]) -> String {
-        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        String::from_utf16_lossy(&buf[..end])
-    }
 
     /// One row of the process list.
     struct Row {
@@ -187,21 +171,14 @@ mod win {
     }
 
     pub fn list() -> Vec<Proc> {
-        // SAFETY: plain Win32 call.
-        let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return Vec::new() };
-        let snap = Handle(snap);
-        let mut rows = Vec::new();
-        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        // SAFETY: `e` is sized; the snapshot handle is live.
-        let mut ok = unsafe { Process32FirstW(snap.0, &raw mut e) }.is_ok();
-        while ok {
-            let pid = e.th32ProcessID;
-            let (image, cmd) = details(pid).unwrap_or_default();
-            let cwd = current_dir(pid).unwrap_or_default();
-            rows.push(Row { pid, parent: e.th32ParentProcessID, name: wide(&e.szExeFile), image, cmd, cwd });
-            // SAFETY: as above.
-            ok = unsafe { Process32NextW(snap.0, &raw mut e) }.is_ok();
-        }
+        let mut rows: Vec<Row> = processes()
+            .into_iter()
+            .map(|(pid, parent, name)| {
+                let (image, cmd) = details(pid).unwrap_or_default();
+                let cwd = current_dir(pid).unwrap_or_default();
+                Row { pid, parent, name, image, cmd, cwd }
+            })
+            .collect();
         forget_own(&mut rows, std::process::id());
         let home = std::env::var("USERPROFILE").unwrap_or_default();
         let home = home.trim_end_matches('\\');
@@ -282,7 +259,7 @@ mod win {
     }
 
     fn long_path(short: &str) -> Option<String> {
-        let short: Vec<u16> = short.encode_utf16().chain([0]).collect();
+        let short = to_wide(short);
         let mut buf = vec![0u16; 32_768];
         // SAFETY: `short` is NUL-terminated; `buf` is as long as it says.
         let n = unsafe { GetLongPathNameW(PCWSTR(short.as_ptr()), Some(&mut buf)) } as usize;

@@ -41,12 +41,8 @@ fn main() {
             a.bytes.unwrap_or(0) >> 20,
             a.sure,
             a.path.as_deref().unwrap_or("-"),
-            a.opened.map_or("-".into(), |o| ((raw_now() - o) / 86_400_000).to_string()),
+            a.opened.map_or("-".into(), |o| ((devjanitor_core::now_ms() - o) / 86_400_000).to_string()),
             a.how
         );
     }
-}
-
-fn raw_now() -> i64 {
-    devjanitor_core::scan::engine::now_ms()
 }

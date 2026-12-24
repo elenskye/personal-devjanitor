@@ -268,10 +268,11 @@ fn worker(sh: Shared, cluster: u64, tx: mpsc::Sender<(PathBuf, Vec<Entry>)>) {
 #[cfg(windows)]
 mod sys {
     use super::*;
+    use crate::win::{to_wide, Handle};
     use std::ffi::OsString;
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::os::windows::ffi::OsStringExt;
     use windows::core::{HRESULT, PCWSTR};
-    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_NO_MORE_FILES, HANDLE, NO_ERROR};
+    use windows::Win32::Foundation::{GetLastError, ERROR_NO_MORE_FILES, NO_ERROR};
     use windows::Win32::Storage::FileSystem::{
         CreateFileW, FileCompressionInfo, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo, FileStreamInfo,
         GetCompressedFileSizeW, GetDiskFreeSpaceW, GetFileInformationByHandleEx, GetVolumePathNameW,
@@ -283,7 +284,7 @@ mod sys {
     /// Cluster size of the volume `p` is on; 0 if it can't be found out.
     pub fn cluster_size(p: &Path) -> u64 {
         let p = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
-        let wide: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
+        let wide = to_wide(p);
         let mut vol = [0u16; 1024];
         // SAFETY: `wide` is NUL-terminated; the crate passes `vol`'s length.
         if unsafe { GetVolumePathNameW(PCWSTR(wide.as_ptr()), &mut vol) }.is_err() {
@@ -322,17 +323,6 @@ mod sys {
         }
     }
 
-    /// Closes the handle on every exit path.
-    struct Handle(HANDLE);
-    impl Drop for Handle {
-        fn drop(&mut self) {
-            // SAFETY: the handle came from a successful CreateFileW and is closed exactly once, here.
-            unsafe {
-                let _ = CloseHandle(self.0);
-            }
-        }
-    }
-
     const BUF_LEN: usize = 64 * 1024;
     const STREAM_BUF_LEN: usize = 16 * 1024;
     // Field offsets inside FILE_ID_BOTH_DIR_INFO (taken from the bindings, not typed in).
@@ -367,12 +357,8 @@ mod sys {
         buf.get(at..at + N)?.try_into().ok()
     }
 
-    fn wide(p: &Path) -> Vec<u16> {
-        p.as_os_str().encode_wide().chain([0]).collect()
-    }
-
     fn open(path: &Path, access: FILE_ACCESS_RIGHTS, flags: FILE_FLAGS_AND_ATTRIBUTES) -> Option<Handle> {
-        let w = wide(path);
+        let w = to_wide(path);
         // SAFETY: `w` is NUL-terminated and outlives the call; the other arguments are plain values.
         let h = unsafe {
             CreateFileW(
@@ -509,7 +495,7 @@ mod sys {
     /// `GetCompressedFileSizeW`: what Explorer shows as size on disk; wof.sys fills it in for WOF files
     /// whose streams a handle never shows.
     fn path_compressed_size(path: &Path) -> Option<u64> {
-        let w = wide(path);
+        let w = to_wide(path);
         let mut high = 0u32;
         // SAFETY: `w` is NUL-terminated and outlives the call; `high` is a live local.
         let low = unsafe { GetCompressedFileSizeW(PCWSTR(w.as_ptr()), Some(&raw mut high)) };

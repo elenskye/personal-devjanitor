@@ -116,10 +116,6 @@ fn rel_str(rel: &Path) -> String {
     rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("\\")
 }
 
-pub fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
-}
-
 /// Scans one drive. `helper` is the app's helper connection: started here on first need, kept for
 /// later scans, dropped when it broke. `cancel` stops it ([`Error::Cancelled`]).
 pub fn scan_drive(
@@ -172,7 +168,7 @@ pub fn scan_drive(
     let meta = ScanMeta {
         drive: req.drive.id.clone(),
         source,
-        finished_at: now_ms(),
+        finished_at: crate::now_ms(),
         took_ms: started.elapsed().as_millis() as u64,
         nodes: tree.live_len() as u64,
         used_bytes,

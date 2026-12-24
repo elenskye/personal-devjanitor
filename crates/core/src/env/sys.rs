@@ -91,7 +91,7 @@ impl Sys {
             _ => vars.get("PATH").cloned().unwrap_or_default(),
         };
         let path = split_path(&expand(&path, &vars));
-        let today = crate::scan::engine::now_ms().div_euclid(86_400_000);
+        let today = crate::now_ms().div_euclid(86_400_000);
         Sys { roots: None, links: Vec::new(), path, vars, wsl: reg::wsl(), today, known: Vec::new() }
     }
 
@@ -365,6 +365,7 @@ pub fn split_path(s: &str) -> Vec<String> {
 #[cfg(windows)]
 pub(crate) mod reg {
     use super::Distro;
+    use crate::win::from_wide;
     use windows::core::HSTRING;
     use windows::Win32::Foundation::{
         ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND, WIN32_ERROR,
@@ -406,8 +407,7 @@ pub(crate) mod reg {
         if r.is_err() {
             return Err(r);
         }
-        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        Ok(Some(String::from_utf16_lossy(&buf[..end])).filter(|s| !s.is_empty()))
+        Ok(Some(from_wide(&buf)).filter(|s| !s.is_empty()))
     }
 
     /// A REG_DWORD value.

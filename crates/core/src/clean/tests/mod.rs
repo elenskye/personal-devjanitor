@@ -145,7 +145,7 @@ fn on_disk(root: &Path) -> BTreeSet<String> {
 
 /// `days` from now: files written just now are that old.
 fn env_in(days: i64) -> Env {
-    let now_ms = crate::scan::engine::now_ms() + days * DAY_MS;
+    let now_ms = crate::now_ms() + days * DAY_MS;
     Env { profile: Some(('C', r"Users\me".into())), system: Some('C'), now_ms, msi: None }
 }
 

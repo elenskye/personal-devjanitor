@@ -26,7 +26,7 @@ use devjanitor_core::scan::store::{ScanMeta, StoredScan};
 use devjanitor_core::scan::tree::Tree;
 use devjanitor_core::scan::Progress;
 use devjanitor_core::settings::Settings;
-use devjanitor_core::{db, drives, sandbox, settings, Error, Mode, Paths};
+use devjanitor_core::{db, drives, now_ms, sandbox, settings, Error, Mode, Paths};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -517,7 +517,7 @@ impl ScanState {
     fn ctx(&self) -> CleanCtx {
         let mut c = read(&self.ctx).clone();
         if c.mode == Mode::Real {
-            c.env.now_ms = engine::now_ms();
+            c.env.now_ms = now_ms();
             c.env.msi = self.msi_known();
         }
         c
@@ -831,7 +831,7 @@ async fn scan_search(
     limit: u32,
 ) -> CmdResult<SearchResult> {
     with_scan(&state, drive_id, move |s| {
-        query::search(&s.tree, &s.labels, s.letter, node_id, &query, limit as usize, engine::now_ms())
+        query::search(&s.tree, &s.labels, s.letter, node_id, &query, limit as usize, now_ms())
     })
     .await
 }
@@ -2053,6 +2053,6 @@ mod tests {
         assert_eq!(ctx.env.now_ms, sandbox::today_ms());
         let state =
             ScanState { ctx: RwLock::new(CleanCtx::new(Mode::Real, Settings::default())), ..ScanState::default() };
-        assert!(state.ctx().env.now_ms >= engine::now_ms() - 1000);
+        assert!(state.ctx().env.now_ms >= now_ms() - 1000);
     }
 }

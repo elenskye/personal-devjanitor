@@ -340,8 +340,8 @@ fn months_idle(date: &str) -> i64 {
     if p.len() != 3 {
         return 0;
     }
-    let (y, m, _) = super::civil(crate::sandbox::today_ms() / 86_400_000);
-    (y * 12 + i64::from(m)) - (p[0] * 12 + p[1])
+    let (y, m, _) = crate::sandbox::spec::civil_from_days(crate::sandbox::today_ms() / 86_400_000);
+    (i64::from(y) * 12 + i64::from(m)) - (p[0] * 12 + p[1])
 }
 
 fn what(round: usize, q: &str, results: &[(String, Value)]) -> Reply {

@@ -64,9 +64,7 @@ impl Env {
                 let profile = Some(('C', r"Users\me".into()));
                 Env { profile, system: Some('C'), now_ms: crate::sandbox::today_ms(), msi: msi_known(mode) }
             }
-            Mode::Real => {
-                Env { msi: msi_known(mode), ..Env::from_vars(|k| std::env::var(k).ok(), crate::scan::engine::now_ms()) }
-            }
+            Mode::Real => Env { msi: msi_known(mode), ..Env::from_vars(|k| std::env::var(k).ok(), crate::now_ms()) },
         }
     }
 

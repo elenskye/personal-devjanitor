@@ -100,7 +100,8 @@ mod imp {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use crate::win::{from_wide, to_wide};
+    use std::os::windows::ffi::OsStringExt;
     use std::os::windows::fs::{FileTimesExt, MetadataExt, OpenOptionsExt};
     use std::os::windows::io::AsRawHandle;
     use windows::core::{GUID, PCWSTR, PWSTR};
@@ -132,10 +133,6 @@ mod imp {
     /// Recall-on-open / on-data-access: a cloud file whose content may not be here.
     const RECALL: u32 = 0x4_0000 | 0x40_0000;
     const INHERITED: u8 = 0x10;
-
-    fn wide(p: &Path) -> Vec<u16> {
-        p.as_os_str().encode_wide().chain([0]).collect()
-    }
 
     fn io(e: windows::core::Error) -> std::io::Error {
         let c = e.code().0 as u32;
@@ -184,8 +181,8 @@ mod imp {
         // SAFETY: NUL-terminated paths; `data` outlives the call.
         unsafe {
             CopyFileExW(
-                PCWSTR(wide(a).as_ptr()),
-                PCWSTR(wide(b).as_ptr()),
+                PCWSTR(to_wide(a).as_ptr()),
+                PCWSTR(to_wide(b).as_ptr()),
                 Some(progress),
                 Some(data as *const core::ffi::c_void),
                 None,
@@ -216,7 +213,7 @@ mod imp {
         let keep = std::fs::symlink_metadata(a)?.file_attributes() & (0x1 | 0x2 | 0x4 | 0x20 | 0x2000);
         let attrs = if keep == 0 { 0x80 } else { keep };
         // SAFETY: NUL-terminated path.
-        unsafe { SetFileAttributesW(PCWSTR(wide(b).as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(attrs)) }.map_err(io)
+        unsafe { SetFileAttributesW(PCWSTR(to_wide(b).as_ptr()), FILE_FLAGS_AND_ATTRIBUTES(attrs)) }.map_err(io)
     }
 
     struct Sd(PSECURITY_DESCRIPTOR);
@@ -262,7 +259,7 @@ mod imp {
         // SAFETY: live out-pointers; `sd` is freed by `Sd`, the others point into it.
         check(unsafe {
             GetNamedSecurityInfoW(
-                PCWSTR(wide(a).as_ptr()),
+                PCWSTR(to_wide(a).as_ptr()),
                 SE_FILE_OBJECT,
                 ask,
                 Some(&raw mut owner),
@@ -296,7 +293,7 @@ mod imp {
             // SAFETY: the parts of the descriptor above, still alive.
             check(unsafe {
                 SetNamedSecurityInfoW(
-                    PCWSTR(wide(b).as_ptr()),
+                    PCWSTR(to_wide(b).as_ptr()),
                     SE_FILE_OBJECT,
                     part,
                     owners.then_some(owner),
@@ -350,7 +347,7 @@ mod imp {
     /// A folder's own alternate data streams (a file's come with CopyFileEx).
     pub fn copy_dir_streams(a: &Path, b: &Path) -> Io<()> {
         let mut d = WIN32_FIND_STREAM_DATA::default();
-        let name = wide(a);
+        let name = to_wide(a);
         // SAFETY: NUL-terminated path, a live struct of the size this level wants.
         let find =
             match unsafe { FindFirstStreamW(PCWSTR(name.as_ptr()), FindStreamInfoStandard, (&raw mut d).cast(), None) }
@@ -399,7 +396,7 @@ mod imp {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(SDDL, 1, &raw mut sd, None).map_err(io)?;
             let sd = Sd(sd);
             let what = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
-            SetFileSecurityW(PCWSTR(wide(p).as_ptr()), what, sd.0).ok().map_err(io)
+            SetFileSecurityW(PCWSTR(to_wide(p).as_ptr()), what, sd.0).ok().map_err(io)
         }
     }
 
@@ -438,8 +435,7 @@ mod imp {
         if files.is_empty() {
             return Vec::new();
         }
-        let names: Vec<Vec<u16>> =
-            files.iter().map(|p| crate::actions::shell_path(p).encode_utf16().chain([0]).collect()).collect();
+        let names: Vec<Vec<u16>> = files.iter().map(|p| to_wide(crate::actions::shell_path(p))).collect();
         let ptrs: Vec<PCWSTR> = names.iter().map(|n| PCWSTR(n.as_ptr())).collect();
         let mut session = 0u32;
         let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
@@ -455,8 +451,7 @@ mod imp {
                 let r = RmGetList(session, &raw mut need, &raw mut n, Some(list.as_mut_ptr()), &raw mut why);
                 if r.is_ok() || r.0 == 234 {
                     for p in &list[..(n as usize).min(list.len())] {
-                        let end = p.strAppName.iter().position(|&c| c == 0).unwrap_or(p.strAppName.len());
-                        let name = String::from_utf16_lossy(&p.strAppName[..end]);
+                        let name = from_wide(&p.strAppName);
                         if !name.is_empty() && !out.contains(&name) {
                             out.push(name);
                         }

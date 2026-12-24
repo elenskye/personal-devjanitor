@@ -83,6 +83,7 @@ pub fn system_store() -> Box<dyn KeyStore> {
 mod win {
     use super::{target, Key, KeyStore, Provider};
     use crate::error::{Error, Result};
+    use crate::win::to_wide;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{ERROR_NOT_FOUND, FILETIME};
     use windows::Win32::Security::Credentials::{
@@ -91,10 +92,6 @@ mod win {
     };
 
     pub struct CredStore;
-
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(Some(0)).collect()
-    }
 
     fn not_found(e: &windows::core::Error) -> bool {
         e.code() == ERROR_NOT_FOUND.to_hresult()
@@ -107,7 +104,7 @@ mod win {
 
     impl KeyStore for CredStore {
         fn get(&self, who: Provider) -> Result<Option<Key>> {
-            let target = wide(target(who));
+            let target = to_wide(target(who));
             let mut cred: *mut CREDENTIALW = std::ptr::null_mut();
             // SAFETY: `target` is NUL-terminated; `cred` is freed with CredFree below.
             let r = unsafe { CredReadW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None, &mut cred) };
@@ -130,8 +127,8 @@ mod win {
         }
 
         fn set(&self, who: Provider, key: &Key) -> Result<()> {
-            let mut target = wide(target(who));
-            let mut user = wide(&who.name().to_lowercase());
+            let mut target = to_wide(target(who));
+            let mut user = to_wide(who.name().to_lowercase());
             let mut blob: Vec<u8> = key.expose().encode_utf16().flat_map(u16::to_le_bytes).collect();
             let cred = CREDENTIALW {
                 Flags: CRED_FLAGS(0),
@@ -154,7 +151,7 @@ mod win {
         }
 
         fn clear(&self, who: Provider) -> Result<()> {
-            let target = wide(target(who));
+            let target = to_wide(target(who));
             // SAFETY: `target` is NUL-terminated.
             match unsafe { CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None) } {
                 Err(e) if not_found(&e) => Ok(()),

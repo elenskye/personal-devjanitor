@@ -2,8 +2,9 @@
 //! `Get-ChildItem` list the fake drive from its scan; the rest is a small table in the spirit of the fake C:
 //! (Docker's 12.3 GB reclaimable like the design); anything else a plausible generic answer.
 
+use super::grouped;
 use super::readonly::Checked;
-use super::{civil, grouped};
+use crate::sandbox::spec::civil_from_days;
 
 /// One entry a listing shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,7 +19,7 @@ pub struct Listed {
 /// `YYYY/MM/DD  HH:MM` (UTC) as cmd's `dir` writes it.
 fn stamp(ms: i64) -> String {
     let days = ms.div_euclid(86_400_000);
-    let (y, m, d) = civil(days);
+    let (y, m, d) = civil_from_days(days);
     let mins = ms.rem_euclid(86_400_000) / 60_000;
     format!("{y:04}/{m:02}/{d:02}  {:02}:{:02}", mins / 60, mins % 60)
 }
@@ -214,6 +215,5 @@ mod tests {
         let (lines, code) = card_command("docker system prune --all --volumes --force");
         assert_eq!((lines.last().unwrap().as_str(), code), ("Total reclaimed space: 12.31GB", 0));
         assert_eq!(grouped(1234567), "1,234,567");
-        assert_eq!(civil(0), (1970, 1, 1));
     }
 }

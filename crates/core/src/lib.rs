@@ -16,12 +16,19 @@ pub mod relocate;
 pub mod sandbox;
 pub mod scan;
 pub mod settings;
+#[cfg(windows)]
+mod win;
 
 pub use error::{Error, Result};
 pub use mode::Mode;
 pub use paths::Paths;
 /// Re-exported so the shell holds a `Connection` without its own rusqlite dependency.
 pub use rusqlite;
+
+/// Unix ms now.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
 
 #[cfg(test)]
 pub(crate) mod testutil {

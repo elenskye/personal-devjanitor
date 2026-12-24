@@ -835,7 +835,7 @@ fn space(letter: char) -> Option<(u64, u64)> {
     {
         use windows::core::PCWSTR;
         use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-        let root: Vec<u16> = format!("{letter}:\\").encode_utf16().chain([0]).collect();
+        let root = crate::win::to_wide(format!("{letter}:\\"));
         let (mut total, mut free) = (0u64, 0u64);
         // SAFETY: `root` is NUL-terminated; out-pointers to live locals.
         unsafe { GetDiskFreeSpaceExW(PCWSTR(root.as_ptr()), None, Some(&raw mut total), Some(&raw mut free)) }
@@ -853,7 +853,7 @@ fn space(letter: char) -> Option<(u64, u64)> {
 fn empty_recycle_bin(letter: char) -> Result<()> {
     use windows::core::PCWSTR;
     use windows::Win32::UI::Shell::{SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND};
-    let root: Vec<u16> = format!("{letter}:\\").encode_utf16().chain([0]).collect();
+    let root = crate::win::to_wide(format!("{letter}:\\"));
     // SAFETY: `root` is NUL-terminated and outlives the call.
     let r = unsafe {
         SHEmptyRecycleBinW(None, PCWSTR(root.as_ptr()), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND)

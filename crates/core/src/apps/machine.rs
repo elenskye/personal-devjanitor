@@ -15,7 +15,9 @@ impl Raw {
         {
             let entries = win::entries(sys);
             let steam = steam(&entries, sys);
-            Raw { entries, packages: win::packages(), opened: win::opened(), steam }
+            let opened = win::opened();
+            let ids = win::app_ids(&opened);
+            Raw { entries, packages: win::packages(), opened, ids, steam }
         }
         #[cfg(not(windows))]
         {
@@ -145,10 +147,11 @@ mod win {
     use crate::apps::{Entry, Package, Root};
     use crate::env::sys::{expand, reg, Sys};
     use crate::error::{Error, Result};
-    use windows::core::{GUID, HSTRING, PCWSTR};
+    use std::collections::HashMap;
+    use windows::core::{GUID, HSTRING, PCWSTR, PWSTR};
     use windows::ApplicationModel::PackageSignatureKind;
     use windows::Management::Deployment::PackageManager;
-    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE, HWND};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE, HWND, PROPERTYKEY};
     use windows::Win32::System::ApplicationInstallationAndServicing::{MsiQueryProductStateW, INSTALLSTATE_UNKNOWN};
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -157,8 +160,9 @@ mod win {
     use windows::Win32::System::Registry::{RegDeleteTreeW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     use windows::Win32::System::Threading::GetProcessId;
     use windows::Win32::UI::Shell::{
-        SHGetKnownFolderPath, ShellExecuteExW, KF_FLAG_DONT_VERIFY, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
-        SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+        FOLDERID_AppsFolder, IShellItem2, SHCreateItemInKnownFolder, SHGetKnownFolderPath, ShellExecuteExW,
+        KF_FLAG_DEFAULT, KF_FLAG_DONT_VERIFY, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
+        SHELLEXECUTEINFOW,
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -359,13 +363,50 @@ mod win {
 
     fn known_folder(guid: &str) -> Option<String> {
         let id = GUID::try_from(&guid[1..37]).ok()?;
-        // SAFETY: the returned string is freed once copied.
+        // SAFETY: the string is the call's own, handed to us.
+        unsafe { owned(SHGetKnownFolderPath(&id, KF_FLAG_DONT_VERIFY, None).ok()?) }
+    }
+
+    /// A string the shell allocated for us, copied and freed.
+    ///
+    /// # Safety
+    /// `p` is NUL-terminated, from `CoTaskMemAlloc`, and not used again.
+    unsafe fn owned(p: PWSTR) -> Option<String> {
+        // SAFETY: the caller's word.
         unsafe {
-            let p = SHGetKnownFolderPath(&id, KF_FLAG_DONT_VERIFY, None).ok()?;
             let s = p.to_string().ok();
             CoTaskMemFree(Some(p.0 as *const _));
             s
         }
+    }
+
+    /// `System.Link.TargetParsingPath`: what a shortcut starts.
+    const LINK_TARGET: PROPERTYKEY =
+        PROPERTYKEY { fmtid: GUID::from_u128(0xb9b4b3fc_2b51_4a42_b5d8_324146afcf25), pid: 2 };
+
+    /// What the app ids among `opened` start, as Start's list of apps has it (`shell:AppsFolder`, made of the
+    /// Start menu's shortcuts and their `System.AppUserModel.ID`): app id → path, both lower-case. An id Start
+    /// doesn't list is left out. Asked one by one: reading the whole list takes seconds.
+    pub fn app_ids(opened: &[(String, i64)]) -> HashMap<String, String> {
+        let ids: Vec<String> =
+            opened.iter().map(|(what, _)| what).filter(|w| !w.contains(['\\', '!'])).cloned().collect();
+        sta("app ids", move || {
+            let mut out = HashMap::new();
+            for id in ids {
+                // SAFETY: COM is initialised on this thread; the shell's string goes to `owned`, once.
+                let target = unsafe {
+                    SHCreateItemInKnownFolder(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, &HSTRING::from(&id))
+                        .and_then(|item: IShellItem2| item.GetString(&LINK_TARGET))
+                        .ok()
+                        .and_then(|p| owned(p))
+                };
+                if let Some(target) = target {
+                    out.insert(id, target.to_lowercase());
+                }
+            }
+            Ok(out)
+        })
+        .unwrap_or_default()
     }
 
     /// Starts an uninstaller the way Windows' own list does: its own window, its own UAC prompt. Its pid; none

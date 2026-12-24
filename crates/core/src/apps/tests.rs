@@ -5,6 +5,7 @@ use crate::clean::leftovers::Installed;
 use crate::mode::Mode;
 use crate::paths::Paths;
 use crate::testutil::TempDir;
+use std::collections::HashMap;
 
 fn entry(key: &str, name: &str, uninstall: &str) -> Entry {
     Entry {
@@ -158,6 +159,7 @@ fn last_opened_goes_to_the_innermost_app() {
             name: "A".into(),
             ..Package::default()
         }],
+        ids: HashMap::new(),
         opened: vec![
             (r"e:\steam\steam.exe".into(), 5),
             (r"e:\steam\uninstall.exe".into(), 99),
@@ -182,6 +184,64 @@ fn last_opened_goes_to_the_innermost_app() {
     );
     assert_eq!(r.unscanned, ["E:"]);
     assert!(serde_json::to_string(&r).unwrap().contains(r#""kind":"game""#));
+}
+
+#[test]
+fn last_opened_by_app_id() {
+    let at_dir = |key: &str, name: &str, dir: &str| {
+        let mut e = entry(key, name, &format!(r"{dir}\uninstall.exe"));
+        e.location = Some(dir.into());
+        e
+    };
+    let office = r"E:\Office";
+    let t = TempDir::new("apps-ids");
+    for f in
+        [r"Office\root\Office16\winword.exe", r"Office\root\Office16\onenote.exe", r"Office\root\Office16\excel.exe"]
+    {
+        let p = f.split('\\').fold(t.path().to_path_buf(), |p, s| p.join(s));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "").unwrap();
+    }
+    for d in ["Chrome", "Note"] {
+        std::fs::create_dir_all(t.path().join(d)).unwrap();
+    }
+    let sys = Sys::fake(vec![('E', t.path().to_path_buf())]);
+    let opened = |ids: &[(&str, &str)], log: &[(&str, i64)]| {
+        let raw = Raw {
+            entries: vec![
+                at_dir("O365", "Microsoft 365 - zh-cn", office),
+                at_dir("OneNote", "Microsoft OneNote - zh-cn", office),
+                at_dir("Chrome", "Google Chrome", r"E:\Chrome"),
+                at_dir("Note", "Note", r"E:\Note"),
+            ],
+            opened: log.iter().map(|&(w, at)| (w.to_owned(), at)).collect(),
+            ids: ids.iter().map(|&(a, b)| (a.to_owned(), b.to_owned())).collect(),
+            ..Raw::default()
+        };
+        let r = report(&raw, &sys, &[]);
+        ["m:O365", "m:OneNote", "m:Chrome", "m:Note"].map(|id| r.apps.iter().find(|a| a.id == id).unwrap().opened)
+    };
+    // what Start's list says
+    let ids = [
+        ("chrome", r"e:\chrome\chrome.exe"),
+        ("microsoft.office.winword.exe.15", r"e:\office\root\office16\winword.exe"),
+        ("microsoft.office.onenote.exe.15", r"e:\office\root\office16\onenote.exe"),
+        ("manual", r"e:\note\readme.html"),
+    ];
+    let log =
+        [("chrome", 4), ("microsoft.office.winword.exe.15", 7), ("microsoft.office.onenote.exe.15", 9), ("manual", 11)];
+    assert_eq!(opened(&ids, &log), [Some(7), Some(9), Some(4), None]);
+    // Office's ids without the list: the program in an app's folder; the suite's newest counts
+    let log = [
+        ("microsoft.office.winword.exe.15", 7),
+        ("microsoft.office.excel.exe.15", 8),
+        ("microsoft.office.powerpnt.exe.15", 30),
+        ("microsoft.office.winword.exe.beta", 31),
+        ("chrome", 4),
+        ("visualstudio.1a2b", 5),
+    ];
+    // (`chrome` is also this entry's key: a name match without the list)
+    assert_eq!(opened(&[], &log), [Some(8), None, Some(4), None]);
 }
 
 #[test]

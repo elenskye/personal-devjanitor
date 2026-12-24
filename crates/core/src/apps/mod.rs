@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! machine  the uninstall entries of the registry (HKLM, HKLM 32-bit, HKCU), the user's Store packages, when
-//!          programs were last opened (UserAssist), Steam's own records; starting an uninstaller
+//!          programs were last opened (UserAssist) and what Start's app ids start, Steam's own records;
+//!          starting an uninstaller
 //! mod      the page's list: names, kinds, folders, sizes (from the scans), last opened
 //! run      the queue: one uninstaller at a time, done when its entry is gone
 //! residue  what is still on disk of an uninstalled app, and moving it to the Recycle Bin
@@ -93,6 +94,8 @@ pub struct Raw {
     pub packages: Vec<Package>,
     /// (lower-case path, shortcut or app id → unix ms).
     pub opened: Vec<(String, i64)>,
+    /// Start's apps: app id → the path its entry starts, both lower-case.
+    pub ids: HashMap<String, String>,
     /// By Steam app id.
     pub steam: HashMap<String, SteamGame>,
 }
@@ -533,7 +536,7 @@ pub fn report(raw: &Raw, sys: &Sys, drives: &[DriveTree]) -> AppsReport {
     }
     same_twice(&mut apps);
     let unscanned = sizes(&mut apps, sys, drives);
-    opened(&mut apps, &raw.opened);
+    opened(&mut apps, raw, sys);
     apps.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     AppsReport { apps, unscanned }
 }
@@ -587,9 +590,59 @@ fn sizes(apps: &mut [App], sys: &Sys, drives: &[DriveTree]) -> Vec<String> {
     unscanned.into_iter().collect()
 }
 
+/// Office's programs, each with the word a product of that one alone is named with (`Microsoft OneNote` beside
+/// the suite, in the same folder).
+const OFFICE: &[(&str, &str)] = &[
+    ("winword", "word"),
+    ("excel", "excel"),
+    ("powerpnt", "powerpoint"),
+    ("outlook", "outlook"),
+    ("onenote", "onenote"),
+    ("msaccess", "access"),
+    ("mspub", "publisher"),
+    ("visio", "visio"),
+    ("winproj", "project"),
+];
+
+/// The program an app id (`Chrome`, `Microsoft.Office.WINWORD.EXE.15`) stands for, lower-case: what Start's list
+/// says, else for an id of Office's the program of that name in an app's folder. `None`: not known.
+fn program(id: &str, ids: &HashMap<String, String>, apps: &[App], sys: &Sys) -> Option<String> {
+    if let Some(target) = ids.get(id) {
+        return target.ends_with(".exe").then(|| target.clone());
+    }
+    let (exe, version) = id.strip_prefix("microsoft.office.")?.rsplit_once(".exe.")?;
+    let version: u32 = version.parse().ok()?;
+    if exe.is_empty() || !exe.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    // (Office 16 still writes `.15`)
+    let below =
+        [version.saturating_add(1), version].map(|v| [format!(r"root\Office{v}"), format!("Office{v}")]).concat();
+    apps.iter()
+        .filter_map(|a| a.path.as_deref())
+        .flat_map(|p| below.iter().map(move |d| join(&join(p, d), &format!("{exe}.exe"))))
+        .find(|f| sys.local(f).is_some_and(|l| l.is_file()))
+        .map(|f| f.to_lowercase())
+}
+
+/// Which of the apps installed in one folder a program there counts for. Office's: the product named after it,
+/// else the suites (named after no single program). Others: the last listed.
+fn owners(apps: &[App], mut homes: Vec<usize>, stem: &str) -> Vec<usize> {
+    let Some(&(_, word)) = OFFICE.iter().find(|(exe, _)| *exe == stem) else {
+        return homes.pop().into_iter().collect();
+    };
+    let named = |i: usize, word: &str| flat(&plain_name(&apps[i].name)).contains(word);
+    let own: Vec<usize> = homes.iter().copied().filter(|&i| named(i, word)).collect();
+    if !own.is_empty() {
+        return own;
+    }
+    homes.retain(|&i| !OFFICE.iter().any(|(_, w)| named(i, w)));
+    homes
+}
+
 /// When each app was last opened: a program in its folder (the innermost app's), a shortcut with its name, its
-/// Store id.
-fn opened(apps: &mut [App], log: &[(String, i64)]) {
+/// Store id, an app id that stands for a program.
+fn opened(apps: &mut [App], raw: &Raw, sys: &Sys) {
     let mut best: Vec<Option<i64>> = apps.iter().map(|a| a.opened).collect();
     let mut put = |i: usize, at: i64| best[i] = best[i].max(Some(at));
     let mut names: HashMap<String, Vec<usize>> = HashMap::new();
@@ -598,7 +651,7 @@ fn opened(apps: &mut [App], log: &[(String, i64)]) {
             names.entry(n).or_default().push(i);
         }
     }
-    for (what, at) in log {
+    for (what, at) in &raw.opened {
         if let Some((family, _)) = what.split_once('!') {
             for (i, a) in apps.iter().enumerate() {
                 if matches!(&a.how, How::Package { family: f, .. } if f.eq_ignore_ascii_case(family)) {
@@ -607,6 +660,8 @@ fn opened(apps: &mut [App], log: &[(String, i64)]) {
             }
             continue;
         }
+        let resolved = program(what, &raw.ids, apps, sys);
+        let what = resolved.as_deref().unwrap_or(what);
         let file = file_name(what);
         let (stem, ext) = file.rsplit_once('.').unwrap_or((file, ""));
         if ext == "exe" && what.contains('\\') {
@@ -614,13 +669,12 @@ fn opened(apps: &mut [App], log: &[(String, i64)]) {
             if stem.contains("unins") || stem.contains("setup") {
                 continue;
             }
-            let home = apps
-                .iter()
-                .enumerate()
-                .filter(|(_, a)| a.path.as_deref().is_some_and(|p| within(what, p)))
-                .max_by_key(|(_, a)| a.path.as_ref().map_or(0, String::len));
-            if let Some((i, _)) = home {
-                put(i, *at);
+            let depth = |a: &App| a.path.as_deref().filter(|p| within(what, p)).map(str::len);
+            if let Some(innermost) = apps.iter().filter_map(depth).max() {
+                let homes = (0..apps.len()).filter(|&i| depth(&apps[i]) == Some(innermost)).collect();
+                for i in owners(apps, homes, stem) {
+                    put(i, *at);
+                }
                 continue;
             }
         }

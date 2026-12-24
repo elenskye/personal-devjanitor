@@ -1,7 +1,8 @@
 //! What leaves a drive's folders after its scan (recycled, cleaned, uninstalled, moved): out of the tree, its
 //! bytes to the Recycle Bin if that is where it went, the volume figures re-read, all of it into scan.db.
 
-use super::{lock, read, write, CleanCtx, ScanState, Shared};
+use crate::state::{CleanCtx, ScanState, Shared};
+use crate::{lock, read, write};
 use devjanitor_core::actions::{self, Place};
 use devjanitor_core::clean::run;
 use devjanitor_core::mode::Mode;
@@ -98,8 +99,9 @@ impl ScanState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{sandbox_paths, scan};
-    use crate::{clean_drive, sandbox_drives};
+    use crate::clean::clean_drive;
+    use crate::scan::sandbox_drives;
+    use crate::testutil::{sandbox_paths, scan};
     use devjanitor_core::clean;
     use std::time::{Duration, Instant};
 
@@ -179,5 +181,53 @@ mod tests {
             assert!(t.elapsed() < Duration::from_secs(10), "not saved: {s:?}");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn recycle_rolls_up_and_survives_a_reload() {
+        let (_tmp, paths) = sandbox_paths("recycle");
+        let state = Arc::new(ScanState::default());
+        let d = scan(&paths, "C:");
+        lock(&state.drives).insert("C:".into(), d.clone());
+        state.save(&paths, &d);
+
+        // The largest recyclable file.
+        let (id, rel, alloc, before) = {
+            let s = read(&d);
+            let id = s
+                .tree
+                .ids()
+                .filter(|&i| !s.tree.node(i).is_dir)
+                .filter(|&i| actions::recyclable(&s.tree, &s.labels, &s.protect, i).is_ok())
+                .max_by_key(|&i| s.tree.node(i).alloc)
+                .unwrap();
+            (id, s.tree.path(id), s.tree.node(id).alloc, s.summary())
+        };
+        assert!(alloc > 0);
+        Place::new(&paths, 'C').unwrap().recycle(&rel, None).unwrap();
+        let (removed, after) = state.drop_node(&paths, &d, id);
+        assert_eq!(removed, alloc);
+        // still on the drive, in its Recycle Bin: total and gap stay
+        assert_eq!((after.alloc_bytes, after.gap_bytes), (before.alloc_bytes, before.gap_bytes));
+        assert_eq!(after.files, before.files);
+        assert_eq!(after.nodes, before.nodes - 1);
+
+        // The removal reaches scan.db in the background.
+        let t = Instant::now();
+        while engine::list(&paths).unwrap()[0].nodes != after.nodes {
+            assert!(t.elapsed() < Duration::from_secs(10), "removal not saved");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let fresh = ScanState::default();
+        let loaded = fresh.need(&paths, "C:").unwrap();
+        let s = read(&loaded);
+        assert!(!s.tree.is_live(id));
+        assert_eq!(s.summary(), after);
+        // the same without the tree
+        let cold = ScanState::default();
+        assert_eq!(cold.summary(&paths, "C:").unwrap(), Some(after));
+        assert_eq!(cold.summary(&paths, "D:").unwrap(), None);
+        assert!(lock(&cold.drives).is_empty());
+        assert!(s.labels.lock(0), "labels computed on load");
     }
 }

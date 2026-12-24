@@ -1,7 +1,8 @@
 //! After a rescan the DISK page stays where it was. Its node ids belong to the scan that was replaced, so that
 //! tree is kept until the page has had time to ask (`core::scan::carry` moves the ids by path).
 
-use super::{blocking, lock, read, AppState, CmdResult, ScanState, Shared};
+use crate::state::{AppState, ScanState, Shared};
+use crate::{blocking, lock, read, CmdResult};
 use devjanitor_core::scan::carry::{self, Place};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -60,7 +61,7 @@ pub async fn scan_carry(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{sandbox_paths, scan};
+    use crate::testutil::{sandbox_paths, scan};
     use crate::write;
 
     #[test]

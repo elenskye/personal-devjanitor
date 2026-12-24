@@ -2,10 +2,13 @@
 //! the blocking pool; `apps://step` events), leftovers, dead uninstall entries. The page names apps and
 //! leftovers by id; everything else is looked up again here.
 
-use super::{blocking, cmd_err, lock, owner_window, with_trees, AppState, Cleaning, CmdResult, ScanState, SkipReason};
+use crate::env::with_trees;
+use crate::state::{AppState, Cleaning, ScanState};
+use crate::{blocking, cmd_err, lock, owner_window, CmdResult};
 use devjanitor_core::apps::residue::{self, Around, Residue};
 use devjanitor_core::apps::run::{self, At, Ctl, End};
 use devjanitor_core::apps::{self, App, AppsReport, How, Raw};
+use devjanitor_core::clean::run::SkipReason;
 use devjanitor_core::env::Sys;
 use devjanitor_core::{Error, Paths};
 use serde::Serialize;
@@ -312,7 +315,7 @@ pub async fn apps_recycle(app: AppHandle, state: State<'_, AppState>, ids: Vec<S
                     out.done.push(id);
                 }
                 Err(e) => {
-                    let (reason, detail) = super::skip_of(&e);
+                    let (reason, detail) = crate::clean::skip_of(&e);
                     out.skipped.push(SkippedResidue { id, reason, detail });
                 }
             }

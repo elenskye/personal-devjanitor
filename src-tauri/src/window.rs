@@ -5,7 +5,7 @@
 //! Unmaximised it has the size of tauri.conf.json, or what the screen has room for: the action bar at its bottom
 //! must not end up behind the taskbar ([`fit`]).
 
-use super::AppState;
+use crate::state::AppState;
 use devjanitor_core::settings;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalRect, PhysicalSize, WebviewWindow, WindowEvent};

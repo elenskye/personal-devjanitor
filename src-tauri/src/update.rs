@@ -4,7 +4,8 @@
 //! key, and waits in memory as `ready` until INSTALL hands over to the NSIS installer, which exits this process
 //! and reopens the new version. Nothing is kept on disk: the next start checks (and asks) again.
 
-use super::{cmd_err, lock, AppState, CmdResult};
+use crate::state::AppState;
+use crate::{cmd_err, lock, CmdResult};
 use devjanitor_core::{now_ms, Mode};
 use serde::Serialize;
 use std::sync::Mutex;

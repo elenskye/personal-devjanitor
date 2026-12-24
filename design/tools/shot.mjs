@@ -6,13 +6,11 @@ import http from 'node:http';
 import { readFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { dirname, join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
+import { launch } from '../../scripts/browser.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..', '..');
 const PROJECT = join(HERE, '..', 'project');
-const require = createRequire(import.meta.url);
-const { chromium } = require('playwright');
 
 const args = process.argv.slice(2);
 const flag = (n) => { const i = args.indexOf(n); return i < 0 ? null : args.splice(i, 2)[1]; };
@@ -52,6 +50,7 @@ const port = server.address().port;
 
 const boards = args.length ? args : readdirSync(PROJECT).filter((f) => f.endsWith('.dc.html'));
 mkdirSync(out, { recursive: true });
+const chromium = await launch();
 const browser = await chromium.launch();
 let failed = 0;
 for (const file of boards) {

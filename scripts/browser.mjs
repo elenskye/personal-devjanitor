@@ -1,4 +1,4 @@
-// Shared by shot.mjs and perf.mjs: serve dist/ on a free port, find Playwright (local or the global install).
+// Shared by shot.mjs, perf.mjs and design/tools/shot.mjs: serve dist/ on a free port, find Playwright (local or the global install).
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync, statSync } from 'node:fs';

@@ -1,4 +1,4 @@
-//! ENV (Phase 6): which dev environments and tools are installed — versions, where, how big, who installed
+//! ENV: which dev environments and tools are installed — versions, where, how big, who installed
 //! them, the default — and big folders nobody recognises (handed to the Agent). Read only.
 //!
 //! ```text

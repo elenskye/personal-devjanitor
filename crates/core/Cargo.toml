@@ -23,9 +23,9 @@ windows = { version = "0.62", features = [
     "Wdk_System_Threading",
     "Win32_Foundation",
     "Win32_Security",
-    # CredReadW / CredWriteW (the DeepSeek Key, `agent::key`).
     # GetNamedSecurityInfoW (moving a folder keeps its permissions, `relocate::sys`).
     "Win32_Security_Authorization",
+    # CredReadW / CredWriteW (the providers' Keys, `agent::key`).
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
     # MsiQueryProductStateW (`apps::machine`).

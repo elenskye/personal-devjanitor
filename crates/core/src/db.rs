@@ -59,7 +59,7 @@ pub fn open(path: &Path) -> Result<Connection> {
         std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
     }
     let conn = Connection::open(path)?;
-    // WAL: readers don't block the writer (scan / Agent threads later). Returns the mode it ended up in.
+    // WAL: readers don't block the writer. Returns the mode it ended up in.
     let _: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
     configure(&conn)?;
     migrate(&conn)?;
@@ -133,9 +133,9 @@ mod tests {
     #[test]
     fn shipped_migrations_are_frozen() {
         const SHIPPED: &[u64] = &[
-            // v1 settings: not shipped yet (pre-1.0.0); pinned now so the first release freezes it.
+            // v1 settings
             0xde3e_2022_251d_d8a4,
-            // v2 agent: not shipped yet either.
+            // v2 agent
             0x617e_7f9b_dc52_94f3,
         ];
         for m in MIGRATIONS {

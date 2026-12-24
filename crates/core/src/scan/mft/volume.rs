@@ -88,10 +88,6 @@ impl Volume {
         self.len == 0
     }
 
-    pub fn sector_size(&self) -> u64 {
-        self.sector
-    }
-
     /// An output-only control code filling `out`.
     fn ioctl<T>(&self, code: u32, out: &mut T) -> std::io::Result<()> {
         let mut got = 0u32;

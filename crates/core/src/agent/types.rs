@@ -1,4 +1,4 @@
-//! The Agent's part of the page contract (`src/api/types.ts`, Phase 7): serde shapes only, camelCase.
+//! The Agent's part of the page contract (`src/api/types.ts`): serde shapes only, camelCase.
 //! `AgentCard` is tagged by `kind` (its base fields flattened beside the kind's), `CardAction` by `act`.
 
 use crate::relocate::{Kind, Phase};

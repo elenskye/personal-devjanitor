@@ -2,7 +2,7 @@
 //! One top-down pass, computed once per tree (after a scan, after loading from scan.db); not stored.
 //! No per-node path strings: the pass carries the matching state down the tree.
 //!
-//! Category (docs/requirements.md「我的决定」2026-12-08): position first, then extension.
+//! Category (docs/requirements.md「我的决定」): position first, then extension.
 //! - Position: the [`PLACES`] table (anchored at the drive root, `*` = any name) and [`NAMES`] (project
 //!   dependency / build folders, at any depth). A place's category holds for everything below it; a
 //!   deeper place wins (a cache inside an app area is cache). Name rules only apply outside places

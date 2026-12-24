@@ -1,4 +1,4 @@
-//! CLEAN (Phase 5): one-click cleaning, the lists (big files, installers, system items), duplicates.
+//! CLEAN: one-click cleaning, the lists (big files, installers, system items), duplicates.
 //! Everything starts from a drive's scanned tree and its labels; the page passes ids only.
 //!
 //! ```text

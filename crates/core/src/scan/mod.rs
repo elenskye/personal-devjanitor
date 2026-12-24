@@ -1,4 +1,4 @@
-//! The scan engine (Phase 3). Two ways to read a drive, one tree:
+//! The scan engine. Two ways to read a drive, one tree:
 //!
 //! ```text
 //! mft   NTFS: parse the volume's $MFT ourselves (needs admin → runs in the elevated helper)   ─┐
@@ -64,7 +64,6 @@ impl Source {
 
 /// Windows file attribute bits we look at (`FILE_ATTRIBUTE_*`). Readers on other OS synthesise them.
 pub mod attr {
-    pub const READONLY: u32 = 0x1;
     pub const HIDDEN: u32 = 0x2;
     pub const SYSTEM: u32 = 0x4;
     pub const DIRECTORY: u32 = 0x10;
@@ -123,7 +122,7 @@ impl ReadAt for &[u8] {
     }
 }
 
-/// Progress of one scan, as readers report it (the UI turns it into the progress bar in Phase 4).
+/// Progress of one scan, as readers report it (the UI turns it into the progress bar).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {

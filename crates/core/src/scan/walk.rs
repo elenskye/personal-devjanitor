@@ -190,8 +190,6 @@ pub fn default_threads() -> usize {
 pub mod tag {
     /// Windows Overlay Filter: CompactOS / `compact /exe` compressed file.
     pub const WOF: u32 = 0x8000_0017;
-    /// Data Deduplication: the data is in the volume's chunk store.
-    pub const DEDUP: u32 = 0x8000_0013;
     /// Bit set on links to another name: symlinks (0xA000000C), junctions / mount points (0xA0000003).
     pub const NAME_SURROGATE: u32 = 0x2000_0000;
 }

@@ -1,6 +1,6 @@
 //! Row actions on a scanned item: show it in Explorer, move it to the Recycle Bin. The page passes only
-//! (drive, node); the path is built here from our own tree (docs/architecture.md「运行方式」: 界面只传
-//! 条目的编号), so the page can't name an arbitrary path.
+//! (drive, node); the path is built here from our own tree (docs/architecture.md「页面」: 界面只传
+//! 编号), so the page can't name an arbitrary path.
 //!
 //! ```text
 //! real, Windows   show: explorer.exe /select,"C:\…"   recycle: IFileOperation (Windows' own Recycle Bin)

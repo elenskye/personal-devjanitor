@@ -4,6 +4,7 @@
 //!   `folder` (a folder's children from the scan), `find` (by name / extension / size / age below a
 //!   folder), `env` (ENV), `clean` (one-click items and the lists), `command` (one read-only command,
 //!   `readonly`). `tally` sets the big number (Rust sums `direct` and `bin`).
+//! - `web_search`, `web_read` (`web.rs`): steps too, only for a model that searches through the app.
 //! - Proposals, checked here before they become cards: `propose_trash`, `propose_command`, `propose_move`,
 //!   `propose_rule`, `ask_me`. A refused proposal goes back to the model with the reason; no card.
 //!
@@ -14,6 +15,7 @@ use super::fake::{self, Listed};
 use super::provider::ToolCall;
 use super::readonly;
 use super::types::*;
+use super::web::{self, Session};
 use super::{date, full, resolve, short, size, user_folder, with_view, Privacy, ScanView, World};
 use crate::clean::{self, AgentClean, Scope};
 use crate::mode::Mode;
@@ -36,6 +38,8 @@ pub const PROPOSE_COMMAND: &str = "propose_command";
 pub const PROPOSE_MOVE: &str = "propose_move";
 pub const PROPOSE_RULE: &str = "propose_rule";
 pub const ASK_ME: &str = "ask_me";
+pub const WEB_SEARCH: &str = "web_search";
+pub const WEB_READ: &str = "web_read";
 
 /// Folders below the user folder a rule may never cover (the owner's own things).
 pub const PERSONAL: &[&str] = &["Documents", "Downloads", "Desktop", "Pictures", "Videos", "Music", "OneDrive"];
@@ -45,11 +49,12 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
         "parameters": { "type": "object", "properties": properties, "required": required } } })
 }
 
-/// The tools as DeepSeek gets them (OpenAI-style functions; `claude.rs` reshapes them).
-pub fn schemas() -> Vec<Value> {
+/// The tools as DeepSeek gets them (OpenAI-style functions; `claude.rs` reshapes them); `web`: with the two
+/// that search through the app.
+pub fn schemas(web: bool) -> Vec<Value> {
     let s = |d: &str| json!({ "type": "string", "description": d });
     let n = |d: &str| json!({ "type": "number", "description": d });
-    vec![
+    let mut all = vec![
         tool(SCAN, "看扫描结果：每块盘多大、用了多少、扫没扫过，最大的几个文件夹，一键清理现在能清多少。只读。", json!({
             "drive": s("只看这块盘，如 C:；不写就是全部"),
         }), &[]),
@@ -119,7 +124,21 @@ pub fn schemas() -> Vec<Value> {
                 "isDefault": { "type": "boolean" },
             }, "required": ["label"] } },
         }), &["question", "options"]),
-    ]
+    ];
+    if web {
+        all.push(tool(WEB_SEARCH, "上网搜一个认不出来的文件夹是什么程序的、能不能删。回来几条结果：编号、标题、网址、日期、摘要。每一问最多 5 次。", json!({
+            "query": s("搜什么：只写文件夹、程序、厂商的名字，如「.wdm folder」。不能有完整路径、用户名、用户自己文件的名字"),
+        }), &["query"]));
+        all.push(tool(
+            WEB_READ,
+            "看一个网页的正文。只能看这一问里 web_search 搜出来的网址；摘要够用就不用看。每一问最多 5 个。",
+            json!({
+                "url": s("web_search 结果里的 url，照抄"),
+            }),
+            &["url"],
+        ));
+    }
+    all
 }
 
 /// What a tool call needs.
@@ -132,6 +151,8 @@ pub struct Ctx<'a> {
     pub stop: &'a AtomicBool,
     /// The cards so far (tally's `cardId`).
     pub cards: &'a [AgentCard],
+    /// This turn's web, when the model searches through the app.
+    pub web: Option<&'a Session<'a>>,
 }
 
 impl Ctx<'_> {
@@ -167,6 +188,9 @@ pub enum Outcome {
     Refused(String),
 }
 
+/// A web search's step, whoever runs it.
+pub const SEARCHED: &str = "搜了网页";
+
 /// The step a read-only call shows while it runs: (kind, title, code). None: not a step.
 pub fn describe(call: &ToolCall, user: Option<&str>) -> Option<(StepKind, String, Option<String>)> {
     let a: Value = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
@@ -184,6 +208,8 @@ pub fn describe(call: &ToolCall, user: Option<&str>) -> Option<(StepKind, String
         ENV => (StepKind::Env, "看了开发环境".into(), None),
         CLEAN => (StepKind::Clean, "看了一键清理".into(), None),
         COMMAND => (StepKind::Command, "跑了".into(), a["command"].as_str().map(|c| c.trim().to_owned())),
+        WEB_SEARCH => (StepKind::Web, SEARCHED.into(), a["query"].as_str().map(|q| web::one_line(q, 200))),
+        WEB_READ => (StepKind::Web, "看了网页".into(), a["url"].as_str().map(web::host)),
         _ => return None,
     })
 }
@@ -218,7 +244,12 @@ pub fn run(c: &Ctx, call: &ToolCall) -> Outcome {
             super::moving::propose(c, &args).map_or_else(Outcome::Refused, |b| Outcome::Card(CardBody::Move(b)))
         }
         ASK_ME => ask_me(&args).map_or_else(Outcome::Refused, |b| Outcome::Card(CardBody::Ask(b))),
-        other => Outcome::Refused(format!("没有 {other} 这个工具")),
+        name => match (name, c.web) {
+            // not scrubbed: what the web says is not the owner's
+            (WEB_SEARCH, Some(w)) => w.search(c.privacy, &args),
+            (WEB_READ, Some(w)) => w.read(&args),
+            _ => Outcome::Refused(format!("没有 {name} 这个工具")),
+        },
     }
 }
 
@@ -1105,14 +1136,15 @@ mod tests {
     /// tool_schemas` rewrites the snapshot.
     #[test]
     fn tool_schemas_match_the_snapshot() {
-        let now = serde_json::to_string_pretty(&schemas()).unwrap() + "\n";
+        let now = serde_json::to_string_pretty(&schemas(true)).unwrap() + "\n";
         if std::env::var_os("UPDATE_SNAPSHOTS").is_some_and(|v| v == "1") {
             std::fs::create_dir_all(std::path::Path::new(SNAPSHOT).parent().unwrap()).unwrap();
             std::fs::write(SNAPSHOT, &now).unwrap();
         }
         let want = std::fs::read_to_string(SNAPSHOT).expect("snapshot missing: run with UPDATE_SNAPSHOTS=1");
         assert_eq!(now, want.replace("\r\n", "\n"), "tool schemas changed: UPDATE_SNAPSHOTS=1 if on purpose");
-        let all = schemas();
+        let all = schemas(true);
+        assert_eq!(schemas(false)[..], all[..all.len() - 2], "the web tools come last");
         let names: Vec<&str> = all.iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
         assert_eq!(
             names,
@@ -1128,7 +1160,9 @@ mod tests {
                 PROPOSE_COMMAND,
                 PROPOSE_MOVE,
                 PROPOSE_RULE,
-                ASK_ME
+                ASK_ME,
+                WEB_SEARCH,
+                WEB_READ
             ]
         );
     }

@@ -98,6 +98,28 @@ export function Tally({ t, go }: { t: AgentTally; go: () => void }) {
   );
 }
 
+// ---------------------------------------------------------------- sources
+
+const host = (url: string) => { try { return new URL(url).host.replace(/^www\./, ''); } catch { return url; } };
+
+/** The pages behind the answer's [n]: a click opens one in the default browser. */
+function Sources({ turn, open }: { turn: AgentTurn; open: ViewProps['source'] }) {
+  if (!turn.sources.length) return null;
+  return (
+    <div className="dj-ag-src">
+      <span className="pk-mod-label">SOURCES</span>
+      <ol aria-label="网页来源">
+        {turn.sources.map((s) => (
+          <li key={s.n}>
+            <button type="button" className="pk-row dj-ag-srcrow" title={s.url} onClick={() => open(turn.id, s.n)}>
+              <span className="dj-code">[{s.n}]</span><span className="dj-ag-srcname">{s.title}</span><span className="dj-code">{host(s.url)}</span><i className="pk-i pk-i--out" />
+            </button>
+          </li>))}
+      </ol>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- one turn
 
 export interface ViewProps {
@@ -105,6 +127,7 @@ export interface ViewProps {
   cards: readonly AgentCard[];
   act: Act;
   bin: () => void;
+  source: (turnId: string, n: number) => void;
   stop: () => void;
   retry: (turnId: string) => void;
   go: (p: 'clean' | 'set') => void;
@@ -112,7 +135,7 @@ export interface ViewProps {
   compact?: boolean;
 }
 
-export function TurnView({ turn, stop, retry, go, compact }: { turn: AgentTurn } & Pick<ViewProps, 'stop' | 'retry' | 'go' | 'compact'>) {
+export function TurnView({ turn, source, stop, retry, go, compact }: { turn: AgentTurn } & Pick<ViewProps, 'source' | 'stop' | 'retry' | 'go' | 'compact'>) {
   const failed = turn.state === 'failed' && turn.error;
   const running = turn.state === 'running';
   const lastFailed = turn.steps.length > 0 && turn.steps[turn.steps.length - 1].state === 'failed';
@@ -132,6 +155,7 @@ export function TurnView({ turn, stop, retry, go, compact }: { turn: AgentTurn }
         </ol>
       )}
       {turn.answer && <div className="dj-ag-answer"><Markdown text={turn.answer} /></div>}
+      <Sources turn={turn} open={source} />
       {turn.tally && <Tally t={turn.tally} go={() => go('clean')} />}
       {running && !turn.answer && turn.steps.every((s) => s.state !== 'running') && <p className="dj-ag-wait"><span className="pk-twinkle" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <i key={i} />)}</span>在想</p>}
       {turn.state === 'stopped' && (
@@ -149,7 +173,7 @@ function Wrap({ flat, className, err, busy, state, children }: { flat: boolean; 
 }
 
 /** The model's remark on a finished card: one line under it. */
-function Remark({ turn, retry, go }: { turn: AgentTurn } & Pick<ViewProps, 'retry' | 'go'>) {
+function Remark({ turn, source, retry, go }: { turn: AgentTurn } & Pick<ViewProps, 'source' | 'retry' | 'go'>) {
   if (turn.state === 'failed' && turn.error) {
     return (
       <p className="dj-ag-remark dj-ag-remark--bad" data-remark="failed"><i className="pk-i pk-i--x pk-i--12" />{ERR_TITLE[turn.error.code]}
@@ -157,7 +181,12 @@ function Remark({ turn, retry, go }: { turn: AgentTurn } & Pick<ViewProps, 'retr
           ? <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm" onClick={() => go('set')}>SET KEY</button>
           : <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm" onClick={() => retry(turn.id)}>RETRY</button>}</p>);
   }
-  return <div className="dj-ag-remark" data-remark={turn.state}><i className="pk-i pk-i--chat pk-i--12" /><Markdown text={turn.answer || (turn.state === 'running' ? '…' : '')} /></div>;
+  return (
+    <>
+      <div className="dj-ag-remark" data-remark={turn.state}><i className="pk-i pk-i--chat pk-i--12" /><Markdown text={turn.answer || (turn.state === 'running' ? '…' : '')} /></div>
+      <Sources turn={turn} open={source} />
+    </>
+  );
 }
 
 /** Everything in order. Cards sit under the turn that proposed them; their `fromCard` turns under the card, with what those propose. */
@@ -167,7 +196,7 @@ export function Conversation(p: ViewProps & { asked: (t: AgentTurn) => ReactNode
   const cardsOf = (turnId: string): ReactNode => cards.filter((c) => c.turnId === turnId).map((c) => (
     <div key={c.id} id={`dj-card-${c.id}`} className="dj-ag-cardwrap">
       <CardView c={c} act={p.act} bin={p.bin} cards={cards} />
-      {turns.filter((t) => t.fromCard === c.id).map((r) => <Fragment key={r.id}><Remark turn={r} retry={p.retry} go={p.go} />{cardsOf(r.id)}</Fragment>)}
+      {turns.filter((t) => t.fromCard === c.id).map((r) => <Fragment key={r.id}><Remark turn={r} source={p.source} retry={p.retry} go={p.go} />{cardsOf(r.id)}</Fragment>)}
     </div>));
   return (
     <>
@@ -176,7 +205,7 @@ export function Conversation(p: ViewProps & { asked: (t: AgentTurn) => ReactNode
         return (
           <Fragment key={t.id}>
             {t.ask !== null && p.asked(t)}
-            {t.fromCard ? <Remark turn={t} retry={p.retry} go={p.go} /> : <TurnView turn={t} stop={p.stop} retry={p.retry} go={p.go} compact={p.compact} />}
+            {t.fromCard ? <Remark turn={t} source={p.source} retry={p.retry} go={p.go} /> : <TurnView turn={t} source={p.source} stop={p.stop} retry={p.retry} go={p.go} compact={p.compact} />}
             {cardsOf(t.id)}
           </Fragment>
         );

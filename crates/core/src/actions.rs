@@ -218,6 +218,21 @@ pub fn open_bin(paths: &Paths) -> Result<()> {
     }
 }
 
+/// A web page in the default browser; http(s) only.
+pub fn open_web(url: &str) -> Result<()> {
+    let Some(url) = crate::agent::web::page_url(url) else {
+        return Err(Error::Refused("not a web address".into()));
+    };
+    #[cfg(windows)]
+    {
+        win::open_uri(url.as_str())
+    }
+    #[cfg(not(windows))]
+    {
+        Err(Error::Unsupported(format!("opening {url} needs Windows")))
+    }
+}
+
 /// The Windows folder picker (owner = the app window); `None` when cancelled, and off Windows.
 pub fn pick_folder(owner: Option<isize>) -> Result<Option<PathBuf>> {
     #[cfg(windows)]
@@ -391,7 +406,7 @@ pub mod win {
         })
     }
 
-    /// Opens a URI with its handler (`ms-settings:…`).
+    /// Opens a URI with its handler (`ms-settings:…`, `https://…`).
     pub fn open_uri(uri: &str) -> Result<()> {
         let (verb, target) = (wide("open"), wide(uri));
         // SAFETY: both strings are NUL-terminated and outlive the call.

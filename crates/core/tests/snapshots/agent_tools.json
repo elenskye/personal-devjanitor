@@ -384,5 +384,43 @@
       }
     },
     "type": "function"
+  },
+  {
+    "function": {
+      "description": "上网搜一个认不出来的文件夹是什么程序的、能不能删。回来几条结果：编号、标题、网址、日期、摘要。每一问最多 5 次。",
+      "name": "web_search",
+      "parameters": {
+        "properties": {
+          "query": {
+            "description": "搜什么：只写文件夹、程序、厂商的名字，如「.wdm folder」。不能有完整路径、用户名、用户自己文件的名字",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "看一个网页的正文。只能看这一问里 web_search 搜出来的网址；摘要够用就不用看。每一问最多 5 个。",
+      "name": "web_read",
+      "parameters": {
+        "properties": {
+          "url": {
+            "description": "web_search 结果里的 url，照抄",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
   }
 ]

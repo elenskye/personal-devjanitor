@@ -134,6 +134,7 @@ export class AgentStore {
       this.set({ notice: err.code === 'busy' ? '这张卡片正在跑' : `没成：${err.message}` });
     }
   }
+  openSource(turnId: string, n: number) { this.api.agent.openSource(turnId, n).catch((e) => this.set({ notice: `打不开网页：${errOf(e).message}` })); }
   openBin() { this.api.agent.openBin().catch((e) => this.set({ notice: `打不开回收站：${errOf(e).message}` })); }
 
   // ---------------------------------------------------------------- Key

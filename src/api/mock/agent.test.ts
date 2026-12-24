@@ -70,15 +70,19 @@ describe('mock Agent: 「C 盘还能腾出多少」', () => {
 });
 
 describe('mock Agent: other scenarios', () => {
-  it('「这是什么」 with a folder context: steps and a short answer, no card', async () => {
+  it('「这是什么」 on the folder nobody recognises: look, search, read, an answer with its sources, no card', async () => {
     const w = await watch();
     const ctx = { label: '.WDM', path: 'C:\\Users\\me\\.wdm', driveId: 'C:', nodeId: null };
     const t = await mockApi.agent.ask('这是什么', ctx);
     await settle(w, t.id);
     const done = w.turns.get(t.id)!;
     expect(done.context).toEqual(ctx);
-    expect(done.steps).toHaveLength(3);
+    expect(done.steps.map((s) => s.kind)).toEqual(['folder', 'web', 'web']);
     expect(done.answer).toContain('.wdm');
+    expect(done.sources.map((s) => s.n)).toEqual([1, 2]);
+    for (const s of done.sources) expect(done.answer).toContain(`[${s.n}]`);
+    await mockApi.agent.openSource(t.id, 2);
+    await expect(mockApi.agent.openSource(t.id, 3)).rejects.toMatchObject({ code: 'refused' });
     expect(done.cardIds).toEqual([]);
     w.off();
   });

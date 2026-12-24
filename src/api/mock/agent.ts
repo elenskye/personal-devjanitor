@@ -2,13 +2,14 @@
 // It matches the question against a few scenarios, streams steps and answer with timers, and proposes cards;
 // approving a TRASH card really moves the nodes out of the fake tree (the backend's recycle), so the map and tree update.
 //   「C 盘还能腾出多少」 → 4 steps (R1-Agent) → tally → TRASH card (ubuntu iso + old-experiments) → approve → done → a fromCard turn
-//   「这是什么」 + a folder context → 3 steps + a short answer      「docker」 → COMMAND card      「管理员」/「压缩」 → admin COMMAND card (RUN, then CONFIRM)
+//   「这是什么」 + a folder context → 2 steps + a short answer; on `.wdm` (the one ENV doesn't recognise) also a web search, a page, SOURCES
+//   「docker」 → COMMAND card      「管理员」/「压缩」 → admin COMMAND card (RUN, then CONFIRM)
 //   「搬」             → MOVE card (old-experiments to D:; with「程序」an admin one); it really leaves the fake tree
 //   「规则」           → RULE card       「问我」/「拿不准」 → ASK card       anything else → one step and a short answer
 // URL switches: ?mock&agent=nokey (no Key) · error (the next ask fails with 'network') · cards (one card of every kind, waiting) · done (the R1-Agent conversation)
 import type {
   AgentApi, AgentCard, AgentContext, AgentKeys, AgentRule, AgentSkill, AgentState, AgentStep, AgentTally, AgentTurn, AskCard, CmdError, CommandCard,
-  MoveCard, Provider, RuleCard, TrashCard, TrashItem, CardAction,
+  MoveCard, Provider, RuleCard, TrashCard, TrashItem, CardAction, WebSource,
 } from '../types';
 import { formatSize } from '../../lib/size';
 import { providerOf } from '../../lib/models';
@@ -45,7 +46,7 @@ description: 帮我看清 C 盘被什么占了，提议能清的。
 # 说话
 中文，短句。大小写成 6.1 GB 这样。
 `;
-export const SKILL_FIXED = ['工具和四种卡片', '受保护的地方', '隐私文件夹', '只读命令清单', '不读文件内容'];
+export const SKILL_FIXED = ['工具和四种卡片', '受保护的地方', '隐私文件夹', '只读命令清单', '不读文件内容', '联网搜索'];
 
 const ME = 'C:\\Users\\me';
 const ISO_PATH = `${ME}\\Downloads\\ubuntu-26.04-desktop-amd64.iso`;
@@ -109,7 +110,7 @@ export class MockAgent implements AgentApi {
     return c;
   }
   private newTurn(ask: string | null, context: AgentContext | null, fromCard: string | null = null): AgentTurn {
-    return { id: this.id('t'), ask, context, fromCard, at: Date.now(), steps: [], answer: '', tally: null, cardIds: [], state: 'running', error: null, tookMs: 0 };
+    return { id: this.id('t'), ask, context, fromCard, at: Date.now(), steps: [], answer: '', sources: [], tally: null, cardIds: [], state: 'running', error: null, tookMs: 0 };
   }
 
   // ---------------------------------------------------------------- the scanned tree
@@ -153,7 +154,7 @@ export class MockAgent implements AgentApi {
     if (this.busy) throw fail('busy', 'a turn is running');
     const old = this.turns.find((t) => t.id === turnId);
     if (!old || (old.state !== 'failed' && old.state !== 'stopped')) throw fail('io', 'nothing to retry');
-    Object.assign(old, { steps: [], answer: '', tally: null, cardIds: [], state: 'running', error: null, tookMs: 0, at: Date.now() } satisfies Partial<AgentTurn>);
+    Object.assign(old, { steps: [], answer: '', sources: [], tally: null, cardIds: [], state: 'running', error: null, tookMs: 0, at: Date.now() } satisfies Partial<AgentTurn>);
     this.touchTurn(old);
     this.run(old, old.ask ?? '', old.context);
     return clone(old);
@@ -191,6 +192,10 @@ export class MockAgent implements AgentApi {
   private skillOf(): AgentSkill { return { text: this.skill, isDefault: this.skill === SKILL_DEFAULT, defaultText: SKILL_DEFAULT, fixed: [...SKILL_FIXED] }; }
   async rules() { return clone(this.ruleList); }
   async ruleRemove(id: string) { this.ruleList = this.ruleList.filter((r) => r.id !== id); return clone(this.ruleList); }
+  async openSource(turnId: string, n: number) {
+    // a browser preview opens nothing by itself; it only checks what Rust checks
+    if (!this.turns.find((t) => t.id === turnId)?.sources.some((s) => s.n === n)) throw fail('refused', 'no such source');
+  }
   async openBin() { /* no Explorer in a browser */ }
   async onEvent(cb: (e: Ev) => void) { this.listeners.add(cb); return () => { this.listeners.delete(cb); }; }
 
@@ -239,6 +244,7 @@ export class MockAgent implements AgentApi {
       return;
     }
     t.answer = p.answer;
+    t.sources = p.sources ?? [];
     t.tally = p.tally ?? null;
     for (const mk of p.cards ?? []) { const c = this.putCard(mk(t.id)); t.cardIds.push(c.id); }
     t.state = 'done';
@@ -307,6 +313,21 @@ export class MockAgent implements AgentApi {
     const name = path.split('\\').pop() || ctx.label;
     const l = ctx.path ? this.look(ctx.path) : null;
     const sz = l ? formatSize(l.bytes) : '不小';
+    if (name.toLowerCase() === '.wdm') {
+      return {
+        steps: [
+          this.step('folder', '看了', name, l ? `${l.files.toLocaleString('en-US')} 个文件，${sz}` : '看不到它的大小', 200),
+          this.step('web', '搜了网页', '.wdm folder', '2 条', 1300),
+          this.step('web', '看了网页', 'github.com', 'webdriver_manager · 38 字', 900),
+        ],
+        answer: `**${name}**：${sz}。\n\nPython 的 webdriver_manager 下的浏览器驱动，跑 Selenium 测试时下的[1]。里面按版本分文件夹，和盘上看到的对得上：删了，下次跑测试会自己再下[1][2]。`,
+        sources: [
+          { n: 1, title: 'webdriver_manager: manage browser drivers for Selenium', url: 'https://github.com/SergeyPirogov/webdriver_manager' },
+          { n: 2, title: 'webdriver-manager · PyPI', url: 'https://pypi.org/project/webdriver-manager/' },
+        ],
+        tookMs: 2400,
+      };
+    }
     return {
       steps: [
         this.step('folder', '看了', name, l ? `${l.files.toLocaleString('en-US')} 个文件，${sz}` : '看不到它的大小', 200),
@@ -601,6 +622,7 @@ export class MockAgent implements AgentApi {
 interface Plan {
   steps: AgentStep[];
   answer: string;
+  sources?: WebSource[];
   tally?: AgentTally;
   cards?: ((turnId: string) => AgentCard)[];
   tookMs?: number;

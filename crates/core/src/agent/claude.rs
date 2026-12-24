@@ -1,5 +1,5 @@
-//! Anthropic's Messages API ([`Claude`]), raw HTTP (there is no official Rust SDK): `POST
-//! {base}/v1/messages`, `stream: true`.
+//! Anthropic's Messages API ([`Claude`]): `POST {base}/v1/messages`, `stream: true`. Raw HTTP on purpose (an
+//! official Rust SDK exists): one plumbing for both providers, blocking, no async runtime.
 //!
 //! What differs from DeepSeek (`provider.rs`):
 //!
@@ -14,13 +14,19 @@
 //! - A refusal is HTTP 200 with `stop_reason: "refusal"`. Opus and Sonnet ask the API to try its own
 //!   fallback model first (`fallbacks: "default"`, beta); Haiku has none.
 //! - `cache_control`: each round re-reads the turn so far from the prompt cache.
+//! - The web: the server tool `web_search` runs on their side. Its call (`server_tool_use`) and its result are
+//!   blocks of the reply and go back like the others, `encrypted_content` and citations included. The result
+//!   may come at the start of a later reply (after `pause_turn`, or when our tools were called beside it).
+//!   An organisation with web search off answers 400: asked again without it.
 
 use super::key::Key;
+use super::provider::STREAM_TIMEOUT;
 use super::provider::{
     client, cut, http_error, net_error, odd, retrying, too_large, without_url, Event, Model, Msg, Provider, Request,
     Sse, ToolCall,
 };
 use super::types::{AgentError, AgentErrorCode};
+use super::web::{WebAccess, MAX_CALLS};
 use serde_json::{json, Map, Value};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,6 +34,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const CLAUDE_BASE: &str = "https://api.anthropic.com";
 const VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+const SEARCH_TOOL: &str = "web_search_20260318";
 /// Output tokens a reply may take (thinking included).
 const MAX_TOKENS: u32 = 32_000;
 const WHO: Provider = Provider::Anthropic;
@@ -39,20 +46,23 @@ pub struct Claude {
     model: String,
     base: String,
     retries: usize,
+    /// The organisation has web search off. One instance answers one turn, so within it the tools stay the same.
+    no_search: AtomicBool,
 }
 
 impl Claude {
     pub fn new(key: Key, model: &str) -> Claude {
-        Claude { key, model: model.into(), base: CLAUDE_BASE.into(), retries: 2 }
+        Claude { retries: 2, ..Claude::at(key, model, CLAUDE_BASE) }
     }
 
     /// Another endpoint (tests: a local server), no retries.
     pub fn at(key: Key, model: &str, base: &str) -> Claude {
-        Claude { key, model: model.into(), base: base.trim_end_matches('/').into(), retries: 0 }
+        let base = base.trim_end_matches('/').into();
+        Claude { key, model: model.into(), base, retries: 0, no_search: AtomicBool::new(false) }
     }
 
     fn once(&self, body: &str, stop: &AtomicBool, on: &mut dyn FnMut(Event)) -> Result<(), AgentError> {
-        let mut req = client(WHO, &self.base)?
+        let mut req = client(WHO, &self.base, STREAM_TIMEOUT)?
             .post(format!("{}/v1/messages", self.base))
             .header("x-api-key", self.key.expose())
             .header("anthropic-version", VERSION)
@@ -83,17 +93,37 @@ impl Model for Claude {
     }
 
     fn stream(&self, req: &Request, stop: &AtomicBool, on: &mut dyn FnMut(Event)) -> Result<(), AgentError> {
-        let body = body(&self.model, req).to_string();
-        retrying(self.retries, stop, on, &mut |on| self.once(&body, stop, on))
+        let search = !self.no_search.load(Ordering::SeqCst);
+        let mut ask = |search: bool| {
+            let body = body(&self.model, req, search).to_string();
+            retrying(self.retries, stop, on, &mut |on| self.once(&body, stop, on))
+        };
+        match ask(search) {
+            // only on a turn's first request: later the tools are part of what was signed
+            Err(e) if search && search_is_off(&e) && req.messages.iter().all(|m| m.blocks.is_empty()) => {
+                self.no_search.store(true, Ordering::SeqCst);
+                ask(false)
+            }
+            r => r,
+        }
     }
+
+    fn web(&self) -> WebAccess<'_> {
+        WebAccess::Server
+    }
+}
+
+fn search_is_off(e: &AgentError) -> bool {
+    let said = e.detail.as_deref().unwrap_or("").to_lowercase();
+    e.status == Some(400) && (said.contains("web search") || said.contains("web_search"))
 }
 
 fn has_fallback(model: &str) -> bool {
     !model.starts_with("claude-haiku")
 }
 
-/// The request body Claude gets.
-pub fn body(model: &str, req: &Request) -> Value {
+/// The request body Claude gets; `search`: with the web search tool.
+pub fn body(model: &str, req: &Request, search: bool) -> Value {
     let mut b = json!({
         "model": model,
         "max_tokens": MAX_TOKENS,
@@ -107,8 +137,14 @@ pub fn body(model: &str, req: &Request) -> Value {
     if !system.is_empty() {
         b["system"] = json!(system.join("\n\n"));
     }
-    if !req.tools.is_empty() {
-        b["tools"] = req.tools.iter().map(tool).collect();
+    let mut tools: Vec<Value> = req.tools.iter().map(tool).collect();
+    if search {
+        // direct: no code execution in between
+        tools.push(json!({ "type": SEARCH_TOOL, "name": "web_search", "max_uses": MAX_CALLS,
+            "allowed_callers": ["direct"] }));
+    }
+    if !tools.is_empty() {
+        b["tools"] = json!(tools);
     }
     if has_fallback(model) {
         b["fallbacks"] = json!("default");
@@ -128,7 +164,7 @@ fn tool(t: &Value) -> Value {
 }
 
 /// The chat as user / assistant messages of blocks; neighbours of one role become one message (all results
-/// of a round belong in a single user message).
+/// of a round belong in a single user message; a paused reply and what followed it are one reply).
 fn messages(msgs: &[Msg]) -> Vec<Value> {
     let mut out: Vec<(&str, Vec<Value>)> = Vec::new();
     for m in msgs.iter().filter(|m| m.role != "system") {
@@ -242,6 +278,39 @@ impl Block {
     }
 }
 
+impl Block {
+    /// The streamed input is in: into the block.
+    fn close(&mut self) {
+        if !self.json.is_empty() {
+            let json = std::mem::take(&mut self.json);
+            self.v.insert("input".into(), input(&json));
+        }
+    }
+
+    /// The web pages a text block cites: (title, url).
+    fn cited(&self) -> Vec<(String, String)> {
+        let list = self.v.get("citations").and_then(Value::as_array);
+        let web = list.into_iter().flatten().filter(|c| c["type"] == "web_search_result_location");
+        web.filter_map(|c| Some((c["title"].as_str().unwrap_or("").to_owned(), c["url"].as_str()?.to_owned())))
+            .collect()
+    }
+}
+
+/// What a search came to: how many pages, or why none.
+fn found(content: &Value) -> Result<usize, String> {
+    if let Some(list) = content.as_array() {
+        return Ok(list.iter().filter(|r| r["type"] == "web_search_result").count());
+    }
+    let code = content["error_code"].as_str().unwrap_or("?");
+    Err(match code {
+        "too_many_requests" => "搜得太频繁，这次没搜成".into(),
+        "max_uses_exceeded" => format!("这一问已经搜了 {MAX_CALLS} 次"),
+        "query_too_long" => "搜的词太长".into(),
+        "unavailable" => "搜索服务暂时用不了".into(),
+        _ => format!("没搜成（{code}）"),
+    })
+}
+
 /// Claude's stream events → [`Event`]s.
 #[derive(Default)]
 struct Parser {
@@ -269,8 +338,14 @@ impl Parser {
                 }
                 let Value::Object(b) = v["content_block"].clone() else { return Err(odd(WHO)) };
                 let b = Block { v: b, json: String::new() };
-                if b.kind() == "text" && !b.str("text").is_empty() {
-                    on(Event::Text(b.str("text").into()));
+                match b.kind() {
+                    "text" if !b.str("text").is_empty() => on(Event::Text(b.str("text").into())),
+                    // comes whole
+                    "web_search_tool_result" => on(Event::Searched {
+                        id: b.str("tool_use_id").into(),
+                        found: found(&v["content_block"]["content"]),
+                    }),
+                    _ => {}
                 }
                 self.blocks.push(b);
             }
@@ -293,6 +368,31 @@ impl Parser {
                     }
                     "signature_delta" => b.append("signature", s("signature")),
                     "input_json_delta" => b.json.push_str(s("partial_json")),
+                    "citations_delta" => match b.v.get_mut("citations") {
+                        Some(Value::Array(list)) => list.push(d["citation"].clone()),
+                        _ => {
+                            b.v.insert("citations".into(), json!([d["citation"]]));
+                        }
+                    },
+                    _ => {}
+                }
+            }
+            "content_block_stop" => {
+                let b = index.and_then(|i| self.blocks.get_mut(i)).ok_or_else(|| odd(WHO))?;
+                match b.kind() {
+                    "server_tool_use" => {
+                        b.close();
+                        if b.str("name") == "web_search" {
+                            let query = b.v["input"]["query"].as_str().unwrap_or("").to_owned();
+                            on(Event::Searching { id: b.str("id").into(), query });
+                        }
+                    }
+                    "text" => {
+                        let cited = b.cited();
+                        if !cited.is_empty() {
+                            on(Event::Cited(cited));
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -322,7 +422,7 @@ impl Parser {
                 };
                 return Err(http_error(WHO, status, None, data));
             }
-            // ping, content_block_stop, and whatever is added later
+            // ping, and whatever is added later
             _ => {}
         }
         Ok(())
@@ -351,13 +451,19 @@ impl Parser {
             _ => {}
         }
         // The API switched to its fallback model part-way: what the first model thought and called before
-        // that point is void.
+        // that point is void, and so is a search that brought nothing back.
         let from = self.blocks.iter().rposition(|b| b.kind() == "fallback").unwrap_or(0);
+        let answered: Vec<String> = self.blocks[..from].iter().map(|b| b.str("tool_use_id").to_owned()).collect();
         let mut raw = Vec::new();
         let mut calls = Vec::new();
         for (i, mut b) in std::mem::take(&mut self.blocks).into_iter().enumerate() {
             match b.kind() {
                 "thinking" | "redacted_thinking" | "tool_use" if i < from => continue,
+                "server_tool_use" if i < from && !answered.iter().any(|id| id == b.str("id")) => {
+                    on(Event::Searched { id: b.str("id").into(), found: Err("没搜完".into()) });
+                    continue;
+                }
+                "server_tool_use" => b.close(),
                 "text" if b.str("text").trim().is_empty() => continue,
                 "tool_use" => {
                     let arguments = if b.json.is_empty() {
@@ -383,6 +489,7 @@ impl Parser {
         let done = match self.reason.as_str() {
             "tool_use" => "tool_calls",
             "max_tokens" => "length",
+            "pause_turn" => "pause",
             _ => "stop",
         };
         on(Event::Done(done.into()));
@@ -474,8 +581,8 @@ mod tests {
             Msg::tool("toolu_1", r#"{"items":[]}"#),
             Msg::tool("toolu_2", r#"{"refused":"不行"}"#),
         ];
-        let tools = super::super::tools::schemas();
-        let b = body("claude-sonnet-5-5", &Request { messages: &msgs, tools: &tools });
+        let tools = super::super::tools::schemas(false);
+        let b = body("claude-sonnet-5-6", &Request { messages: &msgs, tools: &tools }, true);
         assert_eq!(b["system"], "规矩");
         assert_eq!(b["messages"].as_array().unwrap().len(), 3, "both results in one user message");
         assert_eq!(b["messages"][1], json!({ "role": "assistant", "content": blocks }));
@@ -486,14 +593,162 @@ mod tests {
                 { "type": "tool_result", "tool_use_id": "toolu_2", "content": "{\"refused\":\"不行\"}", "is_error": true },
             ])
         );
-        assert_eq!(b["tools"].as_array().unwrap().len(), tools.len());
+        assert_eq!(b["tools"].as_array().unwrap().len(), tools.len() + 1);
+        assert_eq!(
+            b["tools"][tools.len()],
+            json!({ "type": "web_search_20260318", "name": "web_search", "max_uses": 5, "allowed_callers": ["direct"] })
+        );
         let t = &b["tools"][0];
         assert!(t["name"].is_string() && t["input_schema"]["type"] == "object" && t["eager_input_streaming"] == true);
         assert_eq!((&b["fallbacks"], &b["thinking"]["type"]), (&json!("default"), &json!("adaptive")));
         for k in ["temperature", "top_p", "top_k", "tool_choice"] {
             assert!(b.get(k).is_none(), "{k}");
         }
-        assert!(body("claude-haiku-5-5", &Request { messages: &msgs, tools: &tools }).get("fallbacks").is_none());
+        let b = body("claude-haiku-5-5", &Request { messages: &msgs, tools: &tools }, false);
+        assert!(b.get("fallbacks").is_none() && b["tools"].as_array().unwrap().len() == tools.len());
+    }
+
+    fn stop(i: usize) -> Value {
+        json!({ "type": "content_block_stop", "index": i })
+    }
+
+    fn search(i: usize, id: &str) -> [Value; 4] {
+        [
+            start(i, json!({ "type": "server_tool_use", "id": id, "name": "web_search", "input": {} })),
+            delta(i, json!({ "type": "input_json_delta", "partial_json": "{\"query\":\".wdm" })),
+            delta(i, json!({ "type": "input_json_delta", "partial_json": " folder\"}" })),
+            stop(i),
+        ]
+    }
+
+    fn hits(id: &str) -> Value {
+        json!({ "type": "web_search_tool_result", "tool_use_id": id, "content": [
+            { "type": "web_search_result", "url": "https://a.example/", "title": "A", "encrypted_content": "ENC", "page_age": null },
+            { "type": "web_search_result", "url": "https://b.example/", "title": "B", "encrypted_content": "ENC2", "page_age": null },
+        ] })
+    }
+
+    fn blocks_of(e: &[Event]) -> Vec<Value> {
+        e.iter().find_map(|x| if let Event::Blocks(b) = x { Some(b.clone()) } else { None }).unwrap()
+    }
+
+    #[test]
+    fn a_search_and_its_citations_go_back_as_they_came() {
+        let cite = |n: &str| {
+            json!({ "type": "web_search_result_location", "url": format!("https://{n}.example/"), "title": n,
+                "encrypted_index": format!("IDX{n}"), "cited_text": "…" })
+        };
+        let mut e = search(0, "srvtoolu_1").to_vec();
+        e.extend([
+            start(1, hits("srvtoolu_1")),
+            stop(1),
+            start(2, json!({ "type": "text", "text": "", "citations": [] })),
+            delta(2, json!({ "type": "citations_delta", "citation": cite("a") })),
+            delta(2, json!({ "type": "text_delta", "text": "是浏览器驱动" })),
+            delta(2, json!({ "type": "citations_delta", "citation": cite("b") })),
+            stop(2),
+            start(3, json!({ "type": "text", "text": "" })),
+            delta(3, json!({ "type": "text_delta", "text": "。" })),
+            stop(3),
+        ]);
+        e.extend(stopped("end_turn"));
+        let (e, r) = run(&e);
+        r.unwrap();
+        let blocks = vec![
+            json!({ "type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": { "query": ".wdm folder" } }),
+            hits("srvtoolu_1"),
+            json!({ "type": "text", "text": "是浏览器驱动", "citations": [cite("a"), cite("b")] }),
+            json!({ "type": "text", "text": "。" }),
+        ];
+        let page = |n: &str| (n.to_owned(), format!("https://{n}.example/"));
+        assert_eq!(
+            e,
+            [
+                Event::Searching { id: "srvtoolu_1".into(), query: ".wdm folder".into() },
+                Event::Searched { id: "srvtoolu_1".into(), found: Ok(2) },
+                Event::Text("是浏览器驱动".into()),
+                Event::Cited(vec![page("a"), page("b")]),
+                Event::Text("。".into()),
+                Event::Usage { prompt: 0, completion: 30 },
+                Event::Blocks(blocks.clone()),
+                Event::Done("stop".into()),
+            ]
+        );
+        let msgs = [Msg::new("user", "q"), Msg { role: "assistant".into(), blocks: blocks.clone(), ..Msg::default() }];
+        let b = body("claude-sonnet-5-6", &Request { messages: &msgs, tools: &[] }, true);
+        assert_eq!(b["messages"][1]["content"], json!(blocks));
+    }
+
+    #[test]
+    fn searches_that_fail_pause_or_wait() {
+        let failed = |code: &str| {
+            let content = json!({ "type": "web_search_tool_result_error", "error_code": code });
+            let e = [start(0, json!({ "type": "web_search_tool_result", "tool_use_id": "s", "content": content }))];
+            let Event::Searched { found, .. } = run(&e).0.remove(0) else { panic!() };
+            found.unwrap_err()
+        };
+        assert!(failed("max_uses_exceeded").contains("5 次"));
+        assert!(failed("something_new").contains("something_new"));
+        assert_eq!(found(&json!([])), Ok(0));
+
+        // paused with a search not run yet: whole, and no calls of ours
+        let mut e = search(0, "s1").to_vec();
+        e.extend(stopped("pause_turn"));
+        let (e, r) = run(&e);
+        r.unwrap();
+        assert_eq!(blocks_of(&e)[0]["input"], json!({ "query": ".wdm folder" }));
+        assert_eq!(e.last(), Some(&Event::Done("pause".into())));
+        assert!(!e.iter().any(|x| matches!(x, Event::ToolCalls(_))));
+
+        // a call of ours beside one: both go back, only ours is run here
+        let mut e = search(0, "s1").to_vec();
+        e.push(start(1, json!({ "type": "tool_use", "id": "t1", "name": "scan", "input": {} })));
+        e.extend(stopped("tool_use"));
+        let (e, r) = run(&e);
+        r.unwrap();
+        assert_eq!(blocks_of(&e).len(), 2);
+        assert!(e.iter().any(|x| matches!(x, Event::ToolCalls(c) if c.len() == 1 && c[0].id == "t1")));
+
+        // a fallback: a finished search stays, an unfinished one goes
+        let mut e = search(0, "s1").to_vec();
+        e.push(start(1, hits("s1")));
+        e.extend(search(2, "s2"));
+        e.push(start(3, json!({ "type": "fallback", "from": { "model": "a" }, "to": { "model": "b" } })));
+        e.extend(search(4, "s3"));
+        e.extend(stopped("pause_turn"));
+        let (e, r) = run(&e);
+        r.unwrap();
+        let ids: Vec<Value> = blocks_of(&e).iter().map(|b| b["id"].clone()).collect();
+        assert_eq!(ids, [json!("s1"), Value::Null, Value::Null, json!("s3")]);
+        assert!(e.iter().any(|x| matches!(x, Event::Searched { id, found: Err(_) } if id == "s2")));
+    }
+
+    /// A paused reply, then the rest of it: one assistant message, and what was sent before stays the same.
+    #[test]
+    fn requests_of_a_turn_only_grow() {
+        let assistant = |b: Value| Msg { role: "assistant".into(), blocks: vec![b], ..Msg::default() };
+        let call = json!({ "type": "tool_use", "id": "t1", "name": "scan", "input": {} });
+        let msgs = [
+            Msg::new("system", "规矩"),
+            Msg::new("user", "q"),
+            assistant(
+                json!({ "type": "server_tool_use", "id": "s1", "name": "web_search", "input": { "query": "x" } }),
+            ),
+            Msg { tool_calls: vec![ToolCall::default()], ..assistant(call) },
+            Msg::tool("t1", "{}"),
+        ];
+        let flat = |n: usize| {
+            let b = body("claude-sonnet-5-6", &Request { messages: &msgs[..n], tools: &[] }, true);
+            let mut out = vec![b["system"].clone(), b["tools"].clone()];
+            for m in b["messages"].as_array().unwrap() {
+                out.extend(m["content"].as_array().unwrap().iter().map(|c| json!([m["role"], c])));
+            }
+            out
+        };
+        for n in 2..msgs.len() {
+            assert!(flat(n + 1).starts_with(&flat(n)), "{n}");
+        }
+        assert_eq!(flat(5).last().unwrap()[1]["type"], "tool_result");
     }
 
     #[test]
@@ -548,7 +803,40 @@ mod tests {
         assert!(e.iter().any(|x| matches!(x, Event::ToolCalls(c) if c.len() == 1 && c[0].id == "t2")));
     }
 
-    /// Answers each connection with the next reply; the request heads it got.
+    /// The organisation has web search off (HTTP 400): once more without it, and it stays off.
+    #[test]
+    fn without_web_search_when_the_organisation_has_it_off() {
+        let mut ok = vec![start(0, json!({ "type": "text", "text": "好" }))];
+        ok.extend(stopped("end_turn"));
+        let refused = |why: &str| {
+            json!({ "type": "error", "error": { "type": "invalid_request_error", "message": why } }).to_string()
+        };
+        let off = refused("Web search is not enabled for this organization.");
+        let (base, t) = serve(vec![
+            ("400 Bad Request", off.clone()),
+            ("200 OK", sse(&ok)),
+            ("200 OK", sse(&ok)),
+            ("400 Bad Request", off),
+            ("400 Bad Request", refused("messages: something else")),
+        ]);
+        let new = || Claude::at(Key::new("sk-ant-secret").unwrap(), "claude-sonnet-5-6", &base);
+        let msgs = [Msg::new("user", "在吗")];
+        let no = AtomicBool::new(false);
+        let c = new();
+        for _ in 0..2 {
+            c.stream(&Request { messages: &msgs, tools: &[] }, &no, &mut |_| {}).unwrap();
+        }
+        // mid-turn the tools can't change any more: the error is the turn's
+        let later =
+            [Msg::new("user", "q"), Msg { role: "assistant".into(), blocks: vec![json!({})], ..Msg::default() }];
+        assert!(new().stream(&Request { messages: &later, tools: &[] }, &no, &mut |_| {}).is_err());
+        assert!(new().stream(&Request { messages: &msgs, tools: &[] }, &no, &mut |_| {}).is_err());
+        let sent = t.join().unwrap();
+        let with: Vec<bool> = sent.iter().map(|r| r.contains("web_search_20260318")).collect();
+        assert_eq!(with, [true, false, false, true, true]);
+    }
+
+    /// Answers each connection with the next reply; the requests it got (heads in lower case).
     fn serve(replies: Vec<(&'static str, String)>) -> (String, std::thread::JoinHandle<Vec<String>>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
@@ -570,8 +858,9 @@ mod tests {
                     }
                     head.push_str(&line);
                 }
-                r.read_exact(&mut vec![0; len]).unwrap();
-                heads.push(head);
+                let mut body_in = vec![0; len];
+                r.read_exact(&mut body_in).unwrap();
+                heads.push(head + "\r\n" + &String::from_utf8(body_in).unwrap());
                 let n = body.len();
                 write!(s, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {n}\r\n\r\n{body}").unwrap();
             }
@@ -586,7 +875,7 @@ mod tests {
         ok.extend(stopped("end_turn"));
         let denied = r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#;
         let (base, t) = serve(vec![("200 OK", sse(&ok)), ("401 Unauthorized", denied.into())]);
-        let c = Claude::at(Key::new("sk-ant-secret").unwrap(), "claude-sonnet-5-5", &base);
+        let c = Claude::at(Key::new("sk-ant-secret").unwrap(), "claude-sonnet-5-6", &base);
         assert!(!format!("{c:?}").contains("secret"));
         let msgs = [Msg::new("user", "在吗")];
         let req = Request { messages: &msgs, tools: &[] };

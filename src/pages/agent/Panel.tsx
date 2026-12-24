@@ -59,8 +59,8 @@ export function AgentPanel({ agent, go }: { agent: AgentStore; go: (p: 'clean' |
         </p>
         {clear.row}
         <div className="dj-ap-body" ref={body}>
-          <Conversation turns={turns} cards={cards} compact act={(id, a) => void agent.card(id, a)} bin={() => agent.openBin()} stop={() => agent.stop()}
-            retry={(id) => void agent.retry(id)} go={go} asked={(t) => <Ask t={t} />} />
+          <Conversation turns={turns} cards={cards} compact act={(id, a) => void agent.card(id, a)} bin={() => agent.openBin()} source={(id, n) => agent.openSource(id, n)}
+            stop={() => agent.stop()} retry={(id) => void agent.retry(id)} go={go} asked={(t) => <Ask t={t} />} />
         </div>
       </section>
     </div>

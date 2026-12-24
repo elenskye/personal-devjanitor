@@ -85,7 +85,7 @@ export function AgentPage({ agent, disk, theme, go }: { agent: AgentStore; disk:
               <p className="t-small dj-ag-hint"><i className="pk-i pk-i--chat pk-i--12" />在底下问；先选中一个文件夹，问「这是什么」。</p>
               <div className="dj-ag-ex">{EXAMPLES.map((q) => <button key={q} type="button" className="pk-btn pk-btn--ghost pk-btn--sm" onClick={() => void agent.ask(q, { context: null })}><i className="pk-i pk-i--send pk-i--12" />{q}</button>)}</div>
             </section>)}
-          <Conversation turns={turns} cards={cards} act={act} bin={() => agent.openBin()} stop={() => agent.stop()} retry={(id) => void agent.retry(id)} go={go}
+          <Conversation turns={turns} cards={cards} act={act} bin={() => agent.openBin()} source={(id, n) => agent.openSource(id, n)} stop={() => agent.stop()} retry={(id) => void agent.retry(id)} go={go}
             asked={(t) => <Question t={t} />} />
           <div ref={end} />
         </div>

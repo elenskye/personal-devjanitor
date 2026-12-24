@@ -5,7 +5,7 @@ import { Conversation, Tally, TurnView } from './Conversation';
 import { Markdown } from './markdown';
 import { move, turn } from './fixtures';
 
-const props = { stop: vi.fn(), retry: vi.fn(), go: vi.fn() };
+const props = { source: vi.fn(), stop: vi.fn(), retry: vi.fn(), go: vi.fn() };
 
 describe('Tally', () => {
   it('direct number is big; the Recycle Bin part is its own row with the reminder', () => {
@@ -37,6 +37,27 @@ describe('TurnView', () => {
     render(<TurnView turn={turn({ state: 'running' })} {...props} />);
     fireEvent.click(screen.getByRole('button', { name: /STOP/ }));
     expect(props.stop).toHaveBeenCalled();
+  });
+});
+
+describe('web search', () => {
+  it('shows the search as a step and the cited pages under the answer; a click names the source, not its address', () => {
+    const step = { id: 's1', kind: 'web', title: '搜了网页', code: '.wdm folder', detail: '8 条', state: 'ok', ms: 1200 } as const;
+    const failed = { ...step, id: 's2', code: 'webdriver', detail: '搜得太频繁，这次没搜成', state: 'failed' } as const;
+    const sources = [{ n: 1, title: 'webdriver_manager', url: 'https://www.github.com/x/y' }, { n: 4, title: '<b>PyPI</b>', url: 'https://pypi.org/' }];
+    const { container } = render(<TurnView turn={turn({ id: 'tw', state: 'done', steps: [step, failed], answer: '是驱动[1]，会重下[4]。', sources })} {...props} />);
+    expect(container.querySelectorAll('[data-step="web"]')).toHaveLength(2);
+    expect(container.querySelector('.pk-step--fail')?.textContent).toContain('搜得太频繁');
+    expect(screen.getByText('.wdm folder').tagName).toBe('CODE');
+    expect(screen.getByText('是驱动[1]，会重下[4]。')).toBeTruthy();
+    const rows = screen.getByRole('list', { name: '网页来源' }).querySelectorAll('button');
+    expect([...rows].map((r) => r.textContent)).toEqual(['[1]webdriver_managergithub.com', '[4]<b>PyPI</b>pypi.org']);
+    fireEvent.click(rows[1]);
+    expect(props.source).toHaveBeenCalledWith('tw', 4);
+  });
+  it('no sources, no list', () => {
+    render(<TurnView turn={turn({ state: 'done', answer: 'x' })} {...props} />);
+    expect(screen.queryByText('SOURCES')).toBeNull();
   });
 });
 

@@ -16,7 +16,7 @@ export interface Settings {
   /** Privacy folders, full paths (`D:\Diary`): never looked into, never cleaned or listed, names never sent to the model. */
   privacy: string[];
   // Phase 7 (AGENT)
-  /** The Agent's model: 'deepseek-flash' (default) | 'deepseek-v4-pro' | 'claude-sonnet-5-5' | 'claude-opus-5-5' | 'claude-haiku-5-5'. The Keys are never here (agent_key_*). */
+  /** The Agent's model: 'deepseek-flash' (default) | 'deepseek-v4-pro' | 'claude-sonnet-5-6' | 'claude-opus-5-6' | 'claude-haiku-5-5'. The Keys are never here (agent_key_*). */
   agentModel: string;
 }
 export interface Drive {
@@ -449,10 +449,10 @@ export interface AgentContext {
   nodeId: number | null;
 }
 
-/** A read-only tool call, shown as a step: 看了扫描结果 / 看了 Downloads / 按名字找 … / 跑了 docker system df. */
+/** A read-only tool call, shown as a step: 看了扫描结果 / 看了 Downloads / 按名字找 … / 跑了 docker system df / 搜了网页 .wdm folder. */
 export interface AgentStep {
   id: string;
-  kind: 'scan' | 'folder' | 'find' | 'env' | 'clean' | 'command';
+  kind: 'scan' | 'folder' | 'find' | 'env' | 'clean' | 'command' | 'web';
   /** 'look at the scan' etc. in the page's words: '看了 Downloads'. Paths / commands in `code`. */
   title: string;
   code: string | null;
@@ -475,6 +475,9 @@ export type AgentErrorCode = 'network' | 'auth' | 'balance' | 'rate' | 'server' 
 /** A failed model call: 401 auth · 402 balance · 429 rate (retryAfterSec) · 5xx server · 400 bad · network · rounds (12 tool rounds used up). */
 export interface AgentError { code: AgentErrorCode; status: number | null; message: string; detail: string | null; retryAfterSec: number | null }
 
+/** A web page the answer cites as `[n]`. `url` is for showing (host, tooltip); opening goes by turn id + n. */
+export interface WebSource { n: number; title: string; url: string }
+
 /** One question and the Agent's answer. A card's result goes back to the model as a turn with `ask: null`, `fromCard` set. */
 export interface AgentTurn {
   id: string;
@@ -486,6 +489,7 @@ export interface AgentTurn {
   steps: AgentStep[];
   /** The reply, Markdown (paragraphs, lists, **bold**, `code`), streamed. */
   answer: string;
+  sources: WebSource[];
   tally: AgentTally | null;
   cardIds: string[];
   state: 'running' | 'done' | 'failed' | 'stopped';
@@ -635,6 +639,7 @@ export type CardAction =
 // agent_key_set(provider, key) -> void · agent_key_clear(provider) -> void   // Windows Credential Manager; never in app.db, logs or events
 // agent_skill_get() -> AgentSkill · agent_skill_set(text | null) -> AgentSkill   // null = back to the default
 // agent_rules() -> AgentRule[] · agent_rule_remove(id) -> AgentRule[]
+// agent_source_open(turnId, n) -> void                         // source n of that turn's answer in the default browser
 // open_bin() -> void                                           // the Recycle Bin in Explorer (TRASH done → BIN)
 // events: agent://turn AgentTurn (whole turn, throttled) · agent://card AgentCard
 
@@ -651,6 +656,7 @@ export interface AgentApi {
   skillSet(text: string | null): Promise<AgentSkill>;
   rules(): Promise<AgentRule[]>;
   ruleRemove(id: string): Promise<AgentRule[]>;
+  openSource(turnId: string, n: number): Promise<void>;
   openBin(): Promise<void>;
   onEvent(cb: (e: { kind: 'turn'; data: AgentTurn } | { kind: 'card'; data: AgentCard }) => void): Promise<() => void>;
 }

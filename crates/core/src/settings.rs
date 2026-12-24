@@ -24,7 +24,16 @@ pub const DEFAULT_BIG_OLD_DAYS: u32 = 90;
 pub const MAX_DAYS: u32 = 3650;
 /// The models the Agent may use; the first is the default. `agent::provider::Provider::of` says whose.
 pub const AGENT_MODELS: [&str; 5] =
-    ["deepseek-flash", "deepseek-v4-pro", "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
+    ["deepseek-flash", "deepseek-v4-pro", "claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"];
+
+/// A stored model that has a successor is read as that one.
+fn current_model(stored: String) -> String {
+    match stored.as_str() {
+        "claude-sonnet-5-5" => "claude-sonnet-5-6".into(),
+        "claude-opus-5-5" => "claude-opus-5-6".into(),
+        _ => stored,
+    }
+}
 
 /// What the page sees (`Settings` in `src/api/types.ts`). Add a field: its key constant, a line in `get`,
 /// in `patch` and in `SettingsPatch`.
@@ -96,6 +105,7 @@ pub fn get(conn: &Connection) -> Result<Settings> {
         skip_rules: read::<Vec<String>>(conn, SKIP_RULES)?.and_then(|v| skip_rules(v).ok()).unwrap_or_default(),
         privacy: read::<Vec<String>>(conn, PRIVACY)?.and_then(|v| privacy(v).ok()).unwrap_or_default(),
         agent_model: read::<String>(conn, AGENT_MODEL)?
+            .map(current_model)
             .filter(|m| AGENT_MODELS.contains(&m.as_str()))
             .unwrap_or(d.agent_model),
     })
@@ -255,6 +265,21 @@ mod tests {
         assert_eq!(s.agent_model, "deepseek-v4-pro");
         assert_eq!(s.privacy, [r"D:\Diary", r"C:\"]);
         assert_eq!(get(&conn).unwrap(), s);
+    }
+
+    #[test]
+    fn a_stored_model_moves_to_its_successor() {
+        let conn = open_in_memory().unwrap();
+        for (stored, now) in [
+            ("claude-sonnet-5-5", "claude-sonnet-5-6"),
+            ("claude-opus-5-5", "claude-opus-5-6"),
+            ("claude-haiku-5-5", "claude-haiku-5-5"),
+            ("claude-opus-5-6", "claude-opus-5-6"),
+            ("deepseek-chat", AGENT_MODELS[0]),
+        ] {
+            write(&conn, AGENT_MODEL, &stored).unwrap();
+            assert_eq!(get(&conn).unwrap().agent_model, now, "{stored}");
+        }
     }
 
     #[test]

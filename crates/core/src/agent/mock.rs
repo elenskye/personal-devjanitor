@@ -6,7 +6,8 @@
 //! ```text
 //! 腾出 / 多少 / 空间       scan → folder Downloads → folder Projects\old-experiments → docker system df
 //!                          → propose_trash (the iso + old-experiments) → tally → the answer
-//! 是什么 (+ a folder chip)  folder <path> → what it is
+//! 是什么 (+ a folder chip)  folder <path> → what it is; a name it doesn't know: web_search → web_read → what it
+//!                          is, with sources (`.wdm`, the folder ENV doesn't recognise; others find nothing)
 //! docker / prune / 命令     docker system df → propose_command (docker system prune …) → answer
 //! 搬回 / 搬               propose_move (Projects\old-experiments, or its way back) → answer
 //! 规则                    propose_rule (.wdm\*) → answer
@@ -15,10 +16,11 @@
 //! [卡片结果] …             one short sentence
 //! anything else            scan → a summary
 //! ```
-//! [`MockModel::script`] replays given replies round by round (tests).
+//! [`MockModel::script`] replays given replies round by round (tests). Both search a canned web ([`Web`]).
 
 use super::provider::{Event, Model, Msg, Request, ToolCall};
 use super::types::{AgentError, AgentErrorCode};
+use super::web::{Hit, Page, Web, WebAccess};
 use super::{size, GIB};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -121,7 +123,51 @@ impl Model for MockModel {
         }
         Ok(())
     }
+
+    fn web(&self) -> WebAccess<'_> {
+        WebAccess::Client(self)
+    }
 }
+
+/// What the web says about `.wdm`; nothing about anything else.
+impl Web for MockModel {
+    fn search(&self, query: &str) -> Result<Vec<Hit>, AgentError> {
+        if !query.to_lowercase().contains("wdm") {
+            return Ok(Vec::new());
+        }
+        let hit = |title: &str, url: &str, date: Option<&str>, summary: &str| Hit {
+            title: title.into(),
+            url: url.into(),
+            site: None,
+            date: date.map(str::to_owned),
+            summary: summary.into(),
+        };
+        Ok(vec![
+            hit(
+                "webdriver_manager: manage browser drivers for Selenium",
+                WDM_URL,
+                Some("2026-04-02"),
+                "Python 的 webdriver_manager 把下载的浏览器驱动放在用户文件夹的 .wdm 里。",
+            ),
+            hit(
+                "webdriver-manager · PyPI",
+                "https://pypi.org/project/webdriver-manager/",
+                None,
+                "跑 Selenium 测试时自动下载对应版本的驱动。",
+            ),
+        ])
+    }
+
+    fn read(&self, url: &str) -> Result<Page, AgentError> {
+        if url != WDM_URL {
+            return Err(AgentError::new(AgentErrorCode::Bad, "这个网页读不到内容。"));
+        }
+        let text = "驱动缓存在 ~/.wdm，按版本分文件夹。缓存里没有要用的版本时会重新下载。";
+        Ok(Page { title: "webdriver_manager".into(), text: text.into() })
+    }
+}
+
+const WDM_URL: &str = "https://github.com/SergeyPirogov/webdriver_manager";
 
 /// This turn: (rounds so far, the question, the tool results by name in order).
 fn this_turn(msgs: &[Msg]) -> (usize, &str, Vec<(String, Value)>) {
@@ -313,13 +359,25 @@ fn what(round: usize, q: &str, results: &[(String, Value)]) -> Reply {
         return text(format!("看不了：{e}"));
     }
     let name = path.rsplit('\\').next().unwrap_or(path).to_owned();
-    let guess = match name.to_lowercase().as_str() {
-        ".wdm" => "WebDriverManager 下的浏览器驱动（跑 Selenium 测试时下的）。删了下次跑测试会自己再下。",
+    let known = match name.to_lowercase().as_str() {
         "node_modules" => "npm / pnpm 装的依赖。删了 `npm install` 会装回来。",
         ".venv" | "venv" => "Python 的虚拟环境。删了要重新装依赖。",
         "target" => "Rust 的构建产物。删了下次 `cargo build` 重新生成。",
         "downloads" => "下载文件夹：大多是安装包和压缩包，装好了一般就用不上了。",
-        _ => "从名字看不出是哪个工具的。我只看名字、大小和时间，不看内容；拿不准就先别删。",
+        _ => "",
+    };
+    let found = result(results, "web_search").map(|v| &v["results"][0]);
+    let guess = match found {
+        _ if !known.is_empty() => known,
+        None => return call("web_search", json!({ "query": format!("{name} folder") })),
+        Some(hit) if hit.is_null() => {
+            "从名字看不出是哪个工具的，网上也没查到。我只看名字、大小和时间，不看内容；拿不准就先别删。"
+        }
+        Some(hit) if result(results, "web_read").is_none() => return call("web_read", json!({ "url": hit["url"] })),
+        Some(_) => {
+            "Python 的 webdriver_manager 下的浏览器驱动，跑 Selenium 测试时下的[1]。\
+里面按版本分文件夹，和盘上看到的对得上：删了，下次跑测试会自己再下[1][2]。"
+        }
     };
     text(format!(
         "**{name}**：{}，{} 个文件，最近一次改动在 {}。\n\n{guess}",

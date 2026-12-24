@@ -23,6 +23,8 @@ pub enum StepKind {
     Env,
     Clean,
     Command,
+    /// A web search, or a page read (its host is `code`).
+    Web,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +118,16 @@ pub enum TurnState {
     Stopped,
 }
 
+/// A web page the answer cites as `[n]`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebSource {
+    pub n: u32,
+    pub title: String,
+    /// http(s), checked (`web::page_url`).
+    pub url: String,
+}
+
 /// One question (or one card result) and the Agent's answer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -127,6 +139,9 @@ pub struct AgentTurn {
     pub at: i64,
     pub steps: Vec<AgentStep>,
     pub answer: String,
+    /// The pages behind the `[n]` in the answer (turns stored before v1.0.5 have none).
+    #[serde(default)]
+    pub sources: Vec<WebSource>,
     pub tally: Option<AgentTally>,
     pub card_ids: Vec<String>,
     pub state: TurnState,

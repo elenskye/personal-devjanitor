@@ -87,6 +87,11 @@
 .dj-md b{color:var(--color-text);font-weight:600}
 .dj-ag-answer{margin:0 0 var(--space-6)}
 .dj-ag-answer:last-child{margin-bottom:0}
+.dj-ag-src{margin:0 0 var(--space-6)}
+.dj-ag-src:last-child{margin-bottom:0}
+.dj-ag-src ol{list-style:none;margin:var(--space-3) 0 0;padding:0}
+.dj-ag-srcrow{grid-template-columns:auto minmax(0,1fr) auto 12px;font-size:12px;color:var(--color-text-3);cursor:pointer}
+.dj-ag-srcname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--color-text-2)}
 .dj-ag-wait{display:flex;align-items:center;gap:var(--space-4);margin:0;color:var(--color-text-3);font-size:12px}
 .dj-ag-big{display:flex;align-items:baseline;gap:var(--space-5);margin:0 0 var(--space-5)}
 .dj-ag-big b{font:900 26px/26px var(--font-dots);letter-spacing:.04em;color:var(--color-text)}

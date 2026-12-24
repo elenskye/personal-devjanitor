@@ -122,7 +122,7 @@ describe('AgentStore', () => {
     expect(keySet).toHaveBeenCalledWith('deepseek', 'sk-secret-123');
     expect(s.get().keySet).toBe(true);
     // each provider has its own; the chosen model says whose counts
-    s.setModel('claude-sonnet-5-5');
+    s.setModel('claude-sonnet-5-6');
     expect(s.get().keySet).toBe(false);
     await s.saveKey('anthropic', 'sk-ant-1');
     expect(s.get()).toMatchObject({ keySet: true, keys: { deepseek: true, anthropic: true } });

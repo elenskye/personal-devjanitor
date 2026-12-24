@@ -4,6 +4,7 @@
 //! ```text
 //! types     the page contract (AgentTurn, AgentCard, CardAction …)
 //! provider  the Model trait, DeepSeek (SSE, tool-call deltas, reasoning back, error codes)
+//! web       searching the web: DeepSeek's Search & Fetch, limits, privacy, the sources an answer cites
 //! claude    Anthropic's Messages API                syntax  a proposed command checked before it is a card
 //! mock      the scripted model: tests and the sandbox (plays the design's conversation)
 //! tools     tool schemas; read-only tools → steps; proposals → cards, checked by Rust first
@@ -33,6 +34,7 @@ pub mod store;
 pub mod syntax;
 pub mod tools;
 pub mod types;
+pub mod web;
 
 pub use run::{Agent, Brain, Sink};
 pub use types::*;
@@ -152,6 +154,13 @@ impl Privacy {
         self.folders.iter().any(|p| p.len() > 3 && t.contains(p.as_str())) || self.names.iter().any(|n| word_in(&t, n))
     }
 
+    /// As [`mentions`](Self::mentions), for words that leave for a search engine: stricter where a name runs
+    /// into Chinese text (`diary文件夹`).
+    pub fn in_query(&self, text: &str) -> bool {
+        let t = text.to_lowercase();
+        self.folders.iter().any(|p| p.len() > 3 && t.contains(p.as_str())) || self.names.iter().any(|n| named_in(&t, n))
+    }
+
     /// `text` without the lines that mention a privacy folder.
     pub fn scrub(&self, text: &str) -> String {
         if self.folders.is_empty() {
@@ -185,6 +194,18 @@ fn word_in(hay: &str, needle: &str) -> bool {
         from = s + hay[s..].chars().next().map_or(1, char::len_utf8);
     }
     false
+}
+
+/// `name` in `text`, whatever the case. A Latin letter or digit right beside a Latin end of the name makes it
+/// another word; Chinese has no such edge, so there any occurrence counts.
+fn named_in(text: &str, name: &str) -> bool {
+    let (t, n) = (text.to_lowercase(), name.trim().to_lowercase());
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    !n.is_empty()
+        && t.match_indices(&n).any(|(at, m)| {
+            let (before, after) = (t[..at].chars().next_back(), t[at + m.len()..].chars().next());
+            !(word(before) && word(n.chars().next()) || word(after) && word(n.chars().next_back()))
+        })
 }
 
 pub const GIB: u64 = 1 << 30;

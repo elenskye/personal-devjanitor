@@ -2,7 +2,7 @@
 import type { AgentTurn, CommandCard, MoveCard, RuleCard, TrashCard, TrashItem } from '../../api/types';
 
 export const turn = (o: Partial<AgentTurn> = {}): AgentTurn => ({
-  id: 't1', ask: 'q', context: null, fromCard: null, at: 1, steps: [], answer: '', tally: null, cardIds: [], state: 'running', error: null, tookMs: 0, ...o,
+  id: 't1', ask: 'q', context: null, fromCard: null, at: 1, steps: [], answer: '', sources: [], tally: null, cardIds: [], state: 'running', error: null, tookMs: 0, ...o,
 });
 export const cmd = (o: Partial<CommandCard> = {}): CommandCard => ({
   id: 'c1', turnId: 't1', kind: 'command', state: 'waiting', at: 1, command: 'docker system prune', what: 'w', frees: null, undo: null, risk: 'low', admin: false,

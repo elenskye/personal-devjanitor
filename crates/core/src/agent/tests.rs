@@ -3,13 +3,15 @@
 use super::devworld::DevWorld;
 use super::key::MemoryStore;
 use super::mock::{MockModel, Reply};
-use super::provider::{Model, Provider};
+use super::provider::{Event, Model, Msg, Provider, Request, ToolCall};
 use super::run::{Agent, Brain, Options, Sink, MAX_ROUNDS};
 use super::types::*;
+use super::web::WebAccess;
 use crate::error::Error;
 use crate::settings::Settings;
 use crate::testutil::TempDir;
-use serde_json::json;
+use serde_json::{json, Value};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -169,24 +171,178 @@ fn how_much_then_trash_card_runs_and_model_is_told() {
     assert!(f.rec.turns.lock().unwrap().iter().any(|t| t.id == told.id && t.state == TurnState::Done));
 }
 
-#[test]
-fn what_is_this_looks_at_the_chip() {
-    let f = Fix::new(None);
-    let ctx = AgentContext {
-        label: ".WDM".into(),
-        path: Some(r"C:\Users\me\.wdm".into()),
+fn chip(name: &str) -> Option<AgentContext> {
+    Some(AgentContext {
+        label: name.to_uppercase(),
+        path: Some(format!(r"C:\Users\me\{name}")),
         drive_id: Some("C:".into()),
         node_id: None,
-    };
-    let t = f.agent.ask("这是什么", Some(ctx)).unwrap();
+    })
+}
+
+fn steps(t: &AgentTurn) -> Vec<(StepKind, &str, Option<&str>, &str, StepState)> {
+    t.steps.iter().map(|s| (s.kind, s.title.as_str(), s.code.as_deref(), s.detail.as_str(), s.state)).collect()
+}
+
+/// The folder ENV doesn't recognise: look, search, read, answer with its sources.
+#[test]
+fn what_is_this_looks_at_the_chip_then_the_web() {
+    let f = Fix::new(None);
+    let t = f.agent.ask("这是什么", chip(".wdm")).unwrap();
     f.wait();
     let t = f.turn(&t.id);
-    assert_eq!(t.steps.len(), 1);
+    assert_eq!((t.steps[0].kind, t.steps[0].code.as_deref()), (StepKind::Folder, Some(".wdm")));
     assert_eq!(
-        (t.steps[0].kind, t.steps[0].code.as_deref(), t.steps[0].state),
-        (StepKind::Folder, Some(".wdm"), StepState::Ok)
+        steps(&t)[1..],
+        [
+            (StepKind::Web, "搜了网页", Some(".wdm folder"), "2 条", StepState::Ok),
+            (StepKind::Web, "看了网页", Some("github.com"), "webdriver_manager · 38 字", StepState::Ok),
+        ]
     );
-    assert!(t.answer.contains("WebDriverManager") && t.answer.contains("712 MB"), "{}", t.answer);
+    assert!(t.answer.contains("webdriver_manager") && t.answer.contains("712 MB"), "{}", t.answer);
+    assert_eq!(t.sources.iter().map(|s| s.n).collect::<Vec<_>>(), [1, 2]);
+
+    // a click names the source; the address is ours
+    assert_eq!(f.agent.source_url(&t.id, 2).unwrap(), "https://pypi.org/project/webdriver-manager/");
+    for (turn, n) in [(t.id.as_str(), 3), (t.id.as_str(), 0), ("t99", 1)] {
+        assert!(matches!(f.agent.source_open(turn, n), Err(Error::Refused(_))), "{turn} {n}");
+    }
+
+    // a name it knows needs no search
+    let t = f.agent.ask("这是什么", chip("Downloads")).unwrap();
+    f.wait();
+    let t = f.turn(&t.id);
+    assert!(t.steps.len() == 1 && t.sources.is_empty(), "{t:?}");
+}
+
+#[test]
+fn a_question_that_names_a_privacy_folder_never_leaves() {
+    let m = script(vec![
+        tools(&[("web_search", json!({ "query": "Diary folder" })), ("web_search", json!({ "query": "me 的 .wdm" }))]),
+        Reply::Text("没查。".into()),
+    ]);
+    let s = Settings { privacy: vec![r"D:\Diary".into()], ..Settings::default() };
+    let f = Fix::with(Some(m.clone()), Brain::Mock, s);
+    let t = f.ask("x");
+    assert_eq!((t.state, t.sources.len()), (TurnState::Done, 0));
+    assert!(t
+        .steps
+        .iter()
+        .all(|s| s.state == StepState::Failed && s.detail.contains("不能搜") || s.detail.contains("用户名")));
+    assert_eq!(t.steps[0].code.as_deref(), Some("（隐私文件夹）"));
+    let seen = m.seen.lock().unwrap();
+    assert_eq!(seen.iter().filter(|m| m.role == "tool" && m.content.contains("refused")).count(), 2);
+}
+
+#[test]
+fn old_numbers_do_not_reach_the_next_turn() {
+    let m = script(vec![
+        tools(&[("web_search", json!({ "query": ".wdm" }))]),
+        Reply::Text("是驱动[1]，删了会重下[2]，别的不知道[7]。".into()),
+    ]);
+    let f = Fix::new(Some(m.clone()));
+    let t = f.ask("x");
+    assert_eq!(t.sources.len(), 2);
+    f.ask("y");
+    let seen = m.seen.lock().unwrap();
+    let old = seen.iter().find(|m| m.role == "assistant").unwrap();
+    assert_eq!(old.content, "是驱动，删了会重下，别的不知道[7]。");
+}
+
+/// A model that searches on its own side: round `i` plays `rounds[i]`; every request is kept.
+struct Served {
+    rounds: Vec<Vec<Event>>,
+    web: bool,
+    asked: Mutex<Vec<(Vec<Msg>, Vec<Value>)>>,
+}
+
+impl Model for Served {
+    fn name(&self) -> &str {
+        "served"
+    }
+    fn stream(&self, req: &Request, _: &AtomicBool, on: &mut dyn FnMut(Event)) -> Result<(), AgentError> {
+        let mut asked = self.asked.lock().unwrap();
+        self.rounds[asked.len()].iter().cloned().for_each(on);
+        asked.push((req.messages.to_vec(), req.tools.to_vec()));
+        Ok(())
+    }
+    fn web(&self) -> WebAccess<'_> {
+        if self.web {
+            WebAccess::Server
+        } else {
+            WebAccess::None
+        }
+    }
+}
+
+fn served(web: bool, rounds: Vec<Vec<Event>>) -> Arc<Served> {
+    Arc::new(Served { rounds, web, asked: Mutex::default() })
+}
+
+#[test]
+fn a_search_on_the_providers_side_spans_replies() {
+    let say = |s: &str| Event::Text(s.into());
+    let done = |s: &str| Event::Done(s.into());
+    let search = |id: &str| Event::Searching { id: id.into(), query: ".wdm folder".into() };
+    let block = |n: u32| Event::Blocks(vec![json!({ "n": n })]);
+    let page = |u: &str| ("页".to_owned(), format!("https://{u}.example/"));
+    let m = served(
+        true,
+        vec![
+            vec![say("我查一下。"), search("s1"), block(1), done("pause")],
+            vec![Event::Searched { id: "s1".into(), found: Ok(8) }, say("是浏览器"), block(2), done("pause")],
+            // paused in the middle of a sentence
+            vec![
+                say("驱动"),
+                Event::Cited(vec![page("b"), page("a")]),
+                say("。"),
+                search("s2"),
+                search("s3"),
+                block(3),
+                Event::ToolCalls(vec![ToolCall { id: "c1".into(), name: "env".into(), arguments: "{}".into() }]),
+                done("tool_calls"),
+            ],
+            vec![
+                Event::Searched { id: "s2".into(), found: Err("搜得太频繁".into()) },
+                say("删了会重下"),
+                Event::Cited(vec![page("a")]),
+                block(4),
+                done("stop"),
+            ],
+        ],
+    );
+    let f = Fix::new(Some(m.clone()));
+    let t = f.ask("这是什么");
+    assert_eq!(t.state, TurnState::Done, "{:?}", t.error);
+    assert_eq!(t.answer, "我查一下。\n\n是浏览器驱动[1][2]。\n\n删了会重下[2]");
+    assert_eq!(
+        t.sources.iter().map(|s| (s.n, s.url.as_str())).collect::<Vec<_>>(),
+        [(1, "https://b.example/"), (2, "https://a.example/")]
+    );
+    let s = steps(&t);
+    let q = Some(".wdm folder");
+    assert_eq!(s[0], (StepKind::Web, "搜了网页", q, "8 条", StepState::Ok));
+    assert_eq!(s[1], (StepKind::Web, "搜了网页", q, "搜得太频繁", StepState::Failed));
+    assert_eq!((s[2].2, s[2].4), (q, StepState::Failed), "never answered");
+    assert_eq!((s[3].0, s[3].4), (StepKind::Env, StepState::Ok));
+
+    let asked = m.asked.lock().unwrap();
+    for w in asked.windows(2) {
+        assert!(w[1].0.starts_with(&w[0].0) && w[1].1 == w[0].1, "a turn's requests only grow");
+    }
+    let roles: Vec<&str> = asked[3].0.iter().skip(1).map(|m| m.role.as_str()).collect();
+    assert_eq!(roles, ["user", "assistant", "assistant", "assistant", "tool"], "nothing said in a pause");
+    assert_eq!(asked[3].0[2].blocks, [json!({ "n": 1 })]);
+    let names = |t: &[Value]| t.iter().any(|t| t["function"]["name"] == "web_search");
+    assert!(!names(&asked[0].1) && asked[0].0[0].content.contains("## 联网搜索"));
+}
+
+#[test]
+fn a_model_without_the_web_is_not_told_about_it() {
+    let m = served(false, vec![vec![Event::Text("好".into()), Event::Done("stop".into())]]);
+    Fix::new(Some(m.clone())).ask("x");
+    let (msgs, tools) = &m.asked.lock().unwrap()[0];
+    assert!(!json!(tools).to_string().contains("web_") && !msgs[0].content.contains("联网"));
 }
 
 #[test]
@@ -574,7 +730,7 @@ fn skill_edits_and_fixed_part() {
     let f = Fix::new(None);
     let s = f.agent.skill_get().unwrap();
     assert!(s.is_default && s.text == s.default_text);
-    assert_eq!(s.fixed, ["工具和四种卡片", "受保护的地方", "隐私文件夹", "只读命令清单", "不读文件内容"]);
+    assert_eq!(s.fixed, ["工具和四种卡片", "受保护的地方", "隐私文件夹", "只读命令清单", "不读文件内容", "联网搜索"]);
     let s = f.agent.skill_set(Some("你只说英文")).unwrap();
     assert!(!s.is_default && s.text == "你只说英文");
     let m = script(vec![Reply::Text("ok".into())]);

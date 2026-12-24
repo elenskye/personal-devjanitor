@@ -1673,6 +1673,13 @@ async fn agent_rule_remove(state: State<'_, AppState>, id: String) -> CmdResult<
     blocking(move || Ok(a.rule_remove(&id)?)).await
 }
 
+/// Source `n` of a turn's answer in the default browser (the address is the stored turn's, http(s) only).
+#[tauri::command]
+async fn agent_source_open(state: State<'_, AppState>, turn_id: String, n: u32) -> CmdResult<()> {
+    let a = state.agent()?;
+    blocking(move || Ok(a.source_open(&turn_id, n)?)).await
+}
+
 /// The Recycle Bin in Explorer (sandbox: its own folder).
 #[tauri::command]
 async fn open_bin(state: State<'_, AppState>) -> CmdResult<()> {
@@ -1753,6 +1760,7 @@ pub fn run() {
             agent_skill_set,
             agent_rules,
             agent_rule_remove,
+            agent_source_open,
             open_bin,
             update::update_status,
             update::update_check,

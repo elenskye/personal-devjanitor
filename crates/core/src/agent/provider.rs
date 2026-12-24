@@ -15,6 +15,7 @@
 
 use super::key::Key;
 use super::types::{AgentError, AgentErrorCode};
+use super::web::WebAccess;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -123,11 +124,23 @@ pub enum Event {
     ToolCalls(Vec<ToolCall>),
     /// Claude: the reply's blocks, to send back with the next round ([`Msg::blocks`]).
     Blocks(Vec<Value>),
+    /// Claude searches the web on its side: what for, then (by `id`, maybe a reply later) how many results or
+    /// why none.
+    Searching {
+        id: String,
+        query: String,
+    },
+    Searched {
+        id: String,
+        found: Result<usize, String>,
+    },
+    /// Claude: the pages behind the text that just came, as (title, url).
+    Cited(Vec<(String, String)>),
     Usage {
         prompt: u64,
         completion: u64,
     },
-    /// stop | length | tool_calls | content_filter
+    /// stop | length | tool_calls | content_filter | pause (Claude: call again with the reply added, nothing else)
     Done(String),
 }
 
@@ -143,6 +156,10 @@ pub trait Model: Send + Sync {
     fn name(&self) -> &str;
     /// Streams one reply into `on`. `stop` set: return soon (Ok); the caller drops what follows.
     fn stream(&self, req: &Request, stop: &AtomicBool, on: &mut dyn FnMut(Event)) -> Result<(), AgentError>;
+    /// How it gets to the web. None: neither offered nor told about it.
+    fn web(&self) -> WebAccess<'_> {
+        WebAccess::None
+    }
 }
 
 /// The request body DeepSeek gets.
@@ -166,9 +183,9 @@ pub fn body(model: &str, req: &Request) -> Value {
 /// DeepSeek's chat API with the owner's Key. `Debug` shows no Key ([`Key`] is redacted).
 #[derive(Debug)]
 pub struct DeepSeek {
-    key: Key,
+    pub(super) key: Key,
     model: String,
-    base: String,
+    pub(super) base: String,
     /// Asked again after a rate limit, an outage or no connection, when nothing was shown yet.
     retries: usize,
 }
@@ -184,7 +201,7 @@ impl DeepSeek {
     }
 
     fn once(&self, body: &str, stop: &AtomicBool, on: &mut dyn FnMut(Event)) -> Result<(), AgentError> {
-        let resp = client(WHO, &self.base)?
+        let resp = client(WHO, &self.base, STREAM_TIMEOUT)?
             .post(format!("{}/chat/completions", self.base))
             .bearer_auth(self.key.expose())
             .header("Accept", "text/event-stream")
@@ -209,12 +226,14 @@ impl DeepSeek {
 
 const WHO: Provider = Provider::DeepSeek;
 
-pub(super) fn client(who: Provider, base: &str) -> Result<reqwest::blocking::Client, AgentError> {
+/// Per read: both keep the stream alive while the model thinks.
+pub(super) const STREAM_TIMEOUT: Duration = Duration::from_secs(180);
+
+pub(super) fn client(who: Provider, base: &str, timeout: Duration) -> Result<reqwest::blocking::Client, AgentError> {
     let local = base.starts_with("http://127.0.0.1") || base.starts_with("http://localhost");
     let mut b = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(20))
-        // per read: both keep the stream alive while the model thinks
-        .timeout(Duration::from_secs(180))
+        .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none());
     if local {
         b = b.no_proxy();
@@ -240,6 +259,10 @@ impl Model for DeepSeek {
         let body = body(&self.model, req).to_string();
         retrying(self.retries, stop, on, &mut |on| self.once(&body, stop, on))
     }
+
+    fn web(&self) -> WebAccess<'_> {
+        WebAccess::Client(self)
+    }
 }
 
 /// One call of a model, its events handed over.
@@ -257,7 +280,7 @@ pub(super) fn retrying(
     loop {
         let mut shown = false;
         let r = once(&mut |e| {
-            shown |= matches!(e, Event::Reasoning(_) | Event::Text(_) | Event::ToolCalls(_));
+            shown |= matches!(e, Event::Reasoning(_) | Event::Text(_) | Event::ToolCalls(_) | Event::Searching { .. });
             on(e)
         });
         match r {

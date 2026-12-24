@@ -110,6 +110,7 @@ const agent: AgentApi = {
   skillSet: (text) => ag().then((a) => a.skillSet(text)),
   rules: () => ag().then((a) => a.rules()),
   ruleRemove: (id) => ag().then((a) => a.ruleRemove(id)),
+  openSource: (id, n) => ag().then((a) => a.openSource(id, n)),
   openBin: async () => {},
   onEvent: (cb) => ag().then((a) => a.onEvent(cb)),
 };

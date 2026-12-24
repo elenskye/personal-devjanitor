@@ -99,6 +99,7 @@ export const tauriApi: Api = {
     skillSet: (text) => invoke<AgentSkill>('agent_skill_set', { text }),
     rules: () => invoke<AgentRule[]>('agent_rules'),
     ruleRemove: (id) => invoke<AgentRule[]>('agent_rule_remove', { id }),
+    openSource: (turnId, n) => invoke<void>('agent_source_open', { turnId, n }),
     openBin: () => invoke<void>('open_bin'),
     onEvent: async (cb) => {
       const offs = await Promise.all([

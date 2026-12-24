@@ -134,6 +134,7 @@ mod tests {
             at: 1,
             steps: vec![],
             answer: String::new(),
+            sources: Vec::new(),
             tally: None,
             card_ids: vec![],
             state,

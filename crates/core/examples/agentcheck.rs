@@ -17,6 +17,7 @@ use devjanitor_core::agent::devworld::DevWorld;
 use devjanitor_core::agent::key::{Key, KeyStore, MemoryStore};
 use devjanitor_core::agent::provider::{connect, Event, Model, Provider, Request};
 use devjanitor_core::agent::run::{Agent, Brain, Options, Sink};
+use devjanitor_core::agent::web::WebAccess;
 use devjanitor_core::agent::{
     size, AgentCard, AgentError, AgentTurn, CardAction, CardBody, CardState, StepState, TurnState,
 };
@@ -55,6 +56,10 @@ impl Model for Counting {
             }
             on(e)
         })
+    }
+
+    fn web(&self) -> WebAccess<'_> {
+        self.inner.web()
     }
 }
 
@@ -121,6 +126,9 @@ impl Sink for Print {
                 t.steps.len(),
                 t.took_ms as f64 / 1000.0
             ));
+            for w in &t.sources {
+                out(&format!("\n  [{}] {} · {}", w.n, w.title, w.url));
+            }
             if let Some(e) = &t.error {
                 out(&format!(" · error {:?} {} {}", e.code, e.message, e.detail.as_deref().unwrap_or("")));
             }

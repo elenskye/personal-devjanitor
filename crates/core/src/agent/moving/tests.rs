@@ -37,6 +37,7 @@ impl Fix {
             privacy: &privacy,
             stop: &stop,
             cards: &[],
+            web: None,
         };
         propose(&c, &a)
     }

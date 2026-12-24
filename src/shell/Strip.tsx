@@ -1,6 +1,5 @@
-// Bottom strip: the page's slot on the left, the Agent prompt at the right (shell.mjs strip() / prompt()). The prompt is real
-// since Phase 7: Enter or send asks the Agent with the page's context chip (removable); asking from any page but AGENT opens the
-// floating panel there, on AGENT it joins the conversation. Without a Key it is off (R1-Agent-NoKey) and a click goes to SET.
+// Bottom strip: the page's slot on the left, the Agent prompt at the right (shell.mjs strip() / prompt()). Enter or send asks the
+// Agent with the page's context chip (removable); asking from any page but AGENT opens the floating panel there, on AGENT it joins the conversation. Without a Key it is off (R1-Agent-NoKey) and a click goes to SET.
 import { useState, type KeyboardEvent } from 'react';
 import type { Page } from '../lib/nav';
 import { useAgent, type AgentStore } from '../pages/agent/store';

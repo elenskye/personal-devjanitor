@@ -1,4 +1,4 @@
-// SET · AGENT (designed here in Peck's style, consistent with CLEAN / PRIVACY; R1-Set notes the block as Phase 7):
+// SET · AGENT (designed here in Peck's style, consistent with CLEAN / PRIVACY):
 //   KEY      one per provider: masked input + SAVE (the Key goes to the Credential Manager and is dropped here at once), then 已配 + CLEAR
 //   MODEL    two DeepSeek, three Claude (lib/models.ts); the chosen model decides whose Key is used
 //   SKILL    the instructions sent to the model: EDIT opens the editor (SkillEditor.tsx)

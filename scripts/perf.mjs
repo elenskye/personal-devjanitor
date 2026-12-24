@@ -1,13 +1,13 @@
 // DISK performance on a big fake drive (?mock&nodes=N, default 1 M), in the built app (Chromium, 1440×900).
 //   pnpm build && pnpm perf [--nodes 1000000] [--json out.json]
-// Measures (budgets from the Phase 4 brief):
+// Measures, with the budgets:
 //   first map  — navigation → end of the first dj-map-draw (≤ 1.5 s; the mock's tree build is reported apart: the real
 //                backend has its tree in memory after a scan); split into fetch (scan.map) · layout · draw
 //   redraw     — layout + draw after a drill and after a window resize (≤ 50 ms)
 //   scroll     — the 100 k-file camera-roll folder open in the tree, scrolled for 3 s: frames/s, worst frame,
 //                long tasks over 50 ms (≥ 55 fps, none)
 //   search     — dj-search for the R1-Disk-Search query and for a name pattern over the whole drive
-// Numbers vary with the machine; this box is a CI-class Linux container without a GPU.
+// Numbers vary with the machine.
 import { writeFileSync } from 'node:fs';
 import { launch, serve } from './browser.mjs';
 

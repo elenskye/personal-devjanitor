@@ -1,6 +1,6 @@
 // The 30 px bar under the map (R1-Disk legendBar): TREE while the tree is shut, TYPE / CLEAN, then the map root's bytes as one row of blocks —
 // by category (TYPE), or by cleanability (CLEAN, R1-Disk-Clean: 一键能清 · 要你定 · 不用动 · 受保护). Clicking a category
-// opens its extensions above it (decided 2026-12-08); clicking an extension lights those files on the map.
+// opens its extensions above it; clicking an extension lights those files on the map.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CATS, type Cat, type TypeRow } from '../../api/types';
 import { formatCount, formatPct, formatSize } from '../../lib/size';

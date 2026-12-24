@@ -1,5 +1,5 @@
-/* SET. Ported from design/src/r1/set.mjs (R1-Set); r1t-* there → dj-set-* here. Only LOOK and ABOUT exist in Phase 2;
-   they keep their design columns (LOOK under AGENT in the first, ABOUT under PRIVACY in the third) so later modules slot in. */
+/* SET. Ported from design/src/r1/set.mjs (R1-Set); r1t-* there → dj-set-* here. Three columns:
+   AGENT over LOOK; CLEAN; PRIVACY, the Agent's rules and ABOUT. */
 .dj-set{position:absolute;inset:0;overflow:auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr);gap:16px;padding:16px;align-items:start}
 .dj-set-col{display:flex;flex-direction:column;gap:16px;min-width:0}
 /* three columns cut the Keys' buttons here: the third goes below, its cards side by side */
@@ -47,7 +47,7 @@
 .dj-set-add{margin-top:8px}
 .dj-set-path{flex:1;padding-right:4px}
 .dj-set-path input{font:11px/18px var(--font-code)}
-/* AGENT block (Phase 7): Key, model, SKILL; the rules the Agent added */
+/* AGENT block: Key, model, SKILL; the rules the Agent added */
 .dj-set-key .pk-field{flex:1;min-width:0}
 .dj-set-key input{font:11px/18px var(--font-code)}
 .dj-set-ok{display:flex;align-items:center;gap:6px;color:var(--color-ok);white-space:nowrap}
@@ -78,7 +78,7 @@
 .dj-sk-fix li:first-child{border-top:0}
 .dj-sk-fix li .pk-i{color:var(--color-text-3)}
 .dj-sk-fixhint{margin:10px 0 0;color:var(--color-text-3)}
-/* ABOUT update line (Phase 8) */
+/* ABOUT update line */
 .dj-set-upd{margin-top:12px}
 .dj-set-meter{flex:none}
 .dj-set-meter i{height:10px}

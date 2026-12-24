@@ -1,5 +1,5 @@
 // A button that asks once in place: the first click turns it into CONFIRM (red fill, Peck's「真要删的那一下」) for 3 s,
-// the second click does it (decided 2026-12-08 for RECYCLE and CLEAN). While the action runs it is disabled.
+// the second click does it (for RECYCLE and CLEAN). While the action runs it is disabled.
 import { useEffect, useRef, useState } from 'react';
 
 export const CONFIRM_MS = 3000;

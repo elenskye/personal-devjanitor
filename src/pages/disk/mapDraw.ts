@@ -116,7 +116,7 @@ export function drawMap(ctx: CanvasRenderingContext2D, L: MapLayout, M: MapModel
   for (const i of rings) if (L.w[i] >= 4 && L.h[i] >= 4) ctx.strokeRect(L.x[i] + 1, L.y[i] + 1, L.w[i] - 2, L.h[i] - 2);
 }
 
-/** The overlay: hover outline (1 px) and the selection (2 px cyan + glow in dark, like .dj-tm .is-sel). */
+/** The overlay: hover outline (1 px) and the selection (2 px cyan + glow in dark). */
 export function drawOverlay(ctx: CanvasRenderingContext2D, L: MapLayout, P: Palette, o: { dpr: number; w: number; h: number; sel: number; hover: number; marks?: readonly number[] }) {
   ctx.setTransform(o.dpr, 0, 0, o.dpr, 0, 0);
   ctx.clearRect(0, 0, o.w, o.h);

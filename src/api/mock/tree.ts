@@ -1,6 +1,6 @@
 // The mock's in-memory scan tree: typed arrays (1 M nodes stay cheap) in DFS pre-order, so a subtree is the id range
 // [id, end[id]) and a parent always comes before its children. Answers the same questions as the Rust tree:
-// children (sorted, paged), node, map (pruned), types, search, recycle. Phase 5: what is cleanable (auto / ask, set by
+// children (sorted, paged), node, map (pruned), types, search, recycle; what is cleanable (auto / ask, set by
 // classify()) and privacy folders (closed: no children, never searched or listed).
 import { CATS, MAP_ASK, MAP_AUTO, MAP_CUT, MAP_DIR, MAP_LOCK, MAP_PRIVATE, MAP_REST, type Cat, type MapData, type NodeInfo, type Page, type Row, type SearchQuery, type SearchResult, type SearchRow, type SortKey, type TypeRow } from '../types';
 

@@ -96,7 +96,7 @@ const apps: AppsApi = {
   onStep: (cb) => ap().then((a) => a.onStep(cb)),
 };
 
-// Phase 7: the scripted Agent (./mock/agent) over the same backend; loaded on first use like the backend itself.
+// The scripted Agent (./mock/agent) over the same backend; loaded on first use like the backend itself.
 const ag = () => Promise.all([import('./mock/agent'), be()]).then(([m, b]) => m.mockAgent(b));
 const agent: AgentApi = {
   state: () => ag().then((a) => a.state()),

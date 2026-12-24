@@ -35,7 +35,7 @@ function DriveChip({ d, on, onPick }: { d: Drive; on: boolean; onPick: () => voi
   );
 }
 
-/** CLEAN works on C: or on every other drive at once (decided 2026-12-13): the others are one chip. */
+/** CLEAN works on C: or on every other drive at once: the others are one chip. */
 function OthersChip({ ds, on, onPick }: { ds: Drive[]; on: boolean; onPick: () => void }) {
   const used = ds.reduce((a, d) => a + d.usedBytes, 0), total = ds.reduce((a, d) => a + d.totalBytes, 0);
   const names = ds.map((d) => d.letter).join(' ');

@@ -1,11 +1,10 @@
 // The command contract, shared with the Rust side (src-tauri commands, snake_case; JSON camelCase). Keep verbatim.
-// Phase 2: app / settings / drives / window. Phase 4: scan, map, tree, search, types, row actions. Phase 5: clean, lists, settings. Phase 6: env. Phase 7: agent. Phase 8: update.
 export type Mode = 'real' | 'sandbox' | 'mock';
 export interface AppInfo { version: string; mode: Mode; dataDir: string }
 export type ThemePref = 'system' | 'dark' | 'light';
 export interface Settings {
   theme: ThemePref;
-  // Phase 5 (CLEAN)
+  // CLEAN
   /** A project counts as idle after this many days without a change (outside its deps / build output). Default 30. */
   idleDays: number;
   /** Big-file list: at least this many bytes (default 500 MiB); files unchanged for `bigOldDays` (default 90) are marked. */
@@ -15,7 +14,7 @@ export interface Settings {
   skipRules: string[];
   /** Privacy folders, full paths (`D:\Diary`): never looked into, never cleaned or listed, names never sent to the model. */
   privacy: string[];
-  // Phase 7 (AGENT)
+  // AGENT
   /** The Agent's model: 'deepseek-flash' (default) | 'deepseek-v4-pro' | 'claude-sonnet-5-6' | 'claude-opus-5-6' | 'claude-haiku-5-5'. The Keys are never here (agent_key_*). */
   agentModel: string;
 }
@@ -34,7 +33,7 @@ export interface Drive {
 // settings_set(patch: Partial<Settings>) -> Settings      // returns the stored settings after the patch
 // drives_list() -> Drive[]
 
-// ---------------------------------------------------------------- Phase 4: scan
+// ---------------------------------------------------------------- scan
 
 /** A command failure: `invoke` rejects with this object. */
 export interface CmdError { code: ErrorCode | string; message: string }
@@ -132,9 +131,9 @@ export interface Row {
   lock: boolean;
   /** A further name of a hard-linked file: sizes 0 (counted at another name). */
   linkDup: boolean;
-  /** Phase 5. 'auto' = in one-click cleaning; 'ask' = listed for you to decide (big file, installer, system item); null = neither. */
+  /** 'auto' = in one-click cleaning; 'ask' = listed for you to decide (big file, installer, system item); null = neither. */
   clean: 'auto' | 'ask' | null;
-  /** Phase 5. A privacy folder (or inside one): shown as one closed block, kids 0, never listed or cleaned. */
+  /** A privacy folder (or inside one): shown as one closed block, kids 0, never listed or cleaned. */
   private: boolean;
 }
 
@@ -165,7 +164,7 @@ export interface MapData {
   names: string[];
   /** Bytes per category (index into CATS) below the root: the legend. */
   cats: number[];
-  /** Phase 5. Bytes below the root by cleanability: [auto, ask, none, lock] (the CLEAN legend). */
+  /** Bytes below the root by cleanability: [auto, ask, none, lock] (the CLEAN legend). */
   cleans: number[];
 }
 export const MAP_DIR = 1;   // a folder
@@ -173,10 +172,10 @@ export const MAP_CUT = 2;   // a folder whose children were left out (drawn as o
 export const MAP_LOCK = 4;  // protected
 /** The part of a folder too small to draw item by item: one block, id = the folder's id, name ''. */
 export const MAP_REST = 8;
-/** Phase 5: one-click cleanable / for you to decide (cut and rest blocks: the larger share of their bytes). */
+/** One-click cleanable / for you to decide (cut and rest blocks: the larger share of their bytes). */
 export const MAP_AUTO = 16;
 export const MAP_ASK = 32;
-/** Phase 5: a privacy folder, drawn closed. */
+/** A privacy folder, drawn closed. */
 export const MAP_PRIVATE = 64;
 
 export interface TypeRow { ext: string /* '.iso'; '' = no extension */; cat: Cat; bytes: number; files: number }
@@ -208,7 +207,7 @@ export interface SearchResult {
 
 export interface RecycleResult { removedBytes: number; summary: ScanSummary }
 
-// ---------------------------------------------------------------- Phase 5: clean
+// ---------------------------------------------------------------- clean
 
 /** 'agent': rules the Agent added (RULE cards), one group of their own. */
 export type CleanGroup = 'proj' | 'dl' | 'app' | 'sys' | 'agent';
@@ -339,7 +338,7 @@ export interface RecycleManyResult {
 // pick_folder() -> string | null                                // Windows folder picker (privacy folders)
 // events: clean://progress CleanProgress · slim://progress { percent } · dupes://progress DupeProgress · dupes://done DupeResult · dupes://error ScanFailure
 
-// ---------------------------------------------------------------- Phase 6: env
+// ---------------------------------------------------------------- env
 
 /** The ENV page's modules, in page order (UNKNOWN is EnvReport.unknown). */
 export type EnvGroup = 'lang' | 'pkg' | 'build' | 'vm' | 'ai' | 'db' | 'tools';
@@ -395,7 +394,7 @@ export interface EnvApi {
   report(): Promise<EnvReport>;
 }
 
-// ---------------------------------------------------------------- APPS (1.0.3)
+// ---------------------------------------------------------------- APPS
 
 /** component = drivers, runtimes, Windows' own Store apps (the folded group at the bottom). */
 export type AppKind = 'desktop' | 'game' | 'store' | 'component';
@@ -448,7 +447,7 @@ export interface AppsApi {
   onStep(cb: (s: AppStep) => void): Promise<() => void>;
 }
 
-// ---------------------------------------------------------------- Phase 7: agent
+// ---------------------------------------------------------------- agent
 
 /** What a question is about: the chip in the prompt (the page's selection), sent to the model with the question. */
 export interface AgentContext {
@@ -671,7 +670,7 @@ export interface AgentApi {
   onEvent(cb: (e: { kind: 'turn'; data: AgentTurn } | { kind: 'card'; data: AgentCard }) => void): Promise<() => void>;
 }
 
-// ---------------------------------------------------------------- Phase 8: update
+// ---------------------------------------------------------------- update
 
 /** Why this build never checks: a dev / sandbox build, or a build without the updater's public key (tauri.conf.json). */
 export type UpdateOff = 'sandbox' | 'noKey';

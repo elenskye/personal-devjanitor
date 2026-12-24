@@ -1,4 +1,4 @@
-// The window: top bar · stage · strip (direction A, see docs/architecture.md「视觉」). Pages fill the stage and the two slots.
+// The window: top bar · stage · strip. Pages fill the stage and the two slots.
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api as defaultApi } from './api';
 import type { Api, AppInfo, Settings, ThemePref, UpdateInfo } from './api/types';

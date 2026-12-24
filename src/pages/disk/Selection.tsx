@@ -1,7 +1,7 @@
 // The strip's left while something is selected (design shell.mjs selection()): icon, path (folder dim, name bright),
 // size, share of the drive, one tag (CLEAN one-click · ASK for you to decide · LOCK protected · PRIVATE), SHOW · COPY PATH · RECYCLE.
 // A privacy folder gets no actions at all.
-// RECYCLE turns into CONFIRM in place for 3 s; the second click moves it to the Recycle Bin (decided 2026-12-08).
+// RECYCLE turns into CONFIRM in place for 3 s; the second click moves it to the Recycle Bin.
 import type { NodeInfo, ScanSummary } from '../../api/types';
 import { formatPct, formatSize } from '../../lib/size';
 import { CONFIRM_MS, ConfirmButton } from '../../shell/ConfirmButton';

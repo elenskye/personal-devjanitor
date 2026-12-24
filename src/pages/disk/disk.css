@@ -8,10 +8,10 @@
 .dj-tm-c{outline:none;cursor:default}
 .dj-tm-c canvas{position:absolute;left:0;top:0;display:block}
 .dj-tm-c:focus-visible:after{content:"";position:absolute;inset:2px;border:1px dotted var(--color-focus);pointer-events:none}
-/* the previous scan while a new one runs or failed (R1-Disk-Error .r1e-old) */
+/* the previous scan while a new one runs or failed (R1-Disk-Error) */
 .dj-disk-map.is-old{filter:saturate(.25);opacity:.5}
 .dj-legend.is-faded .dj-legend-row{filter:saturate(.25);opacity:.5}
-/* scanning with nothing to show yet: one dotted 「未扫」 block where the map goes (decided 2026-12-08) */
+/* scanning with nothing to show yet: one dotted 「未扫」 block where the map goes */
 .dj-todo{background:transparent}
 .dj-todo:before{content:"";position:absolute;left:2px;top:18px;right:3px;bottom:3px;outline:1px dotted var(--color-line-strong);outline-offset:-1px}
 .dj-todo .dj-tm-l{left:7px;top:21px;color:var(--color-text-3)}
@@ -126,7 +126,7 @@
 .dj-scan-what .dj-name{color:var(--color-text)}
 .dj-scan-log{margin:0;padding:var(--space-5) var(--space-6);background:var(--color-panel-2);clip-path:var(--pk-clip2);font:11px/18px var(--font-code);color:var(--color-text-2);white-space:pre-wrap;word-break:break-all;max-height:160px;overflow:auto}
 
-/* top bar right end: an old scan says how old (R1-Disk-Error .r1e-age) */
+/* top bar right end: an old scan says how old (R1-Disk-Error) */
 .dj-meta.dj-old{display:flex;align-items:center;gap:var(--space-3);color:var(--color-text-2)}
 
 /* strip */

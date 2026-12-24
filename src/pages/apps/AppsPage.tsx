@@ -1,4 +1,4 @@
-// APPS (1.0.3): every installed app with its size and when it was last opened; check some, UNINSTALL runs their own uninstallers one
+// APPS: every installed app with its size and when it was last opened; check some, UNINSTALL runs their own uninstallers one
 // after another. The right column is there once something ran: the queue (NEXT / STOP), then the folders that were left behind.
 import { useEffect, useMemo } from 'react';
 import type { AppRow, Residue } from '../../api/types';

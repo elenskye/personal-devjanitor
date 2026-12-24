@@ -144,6 +144,7 @@ impl AppState {
     fn shutdown(&self) {
         let scan = &self.scan;
         scan.cancel.store(true, Ordering::SeqCst);
+        scan.clean_stop.store(true, Ordering::SeqCst);
         scan.dupes.cancel.store(true, Ordering::SeqCst);
         scan.slim.cancel.store(true, Ordering::SeqCst);
         scan.apps.stop();
@@ -341,6 +342,8 @@ struct ScanState {
     dupes: DupeState,
     /// Cleans, recycles and SLIM running now (see [`Cleaning`]).
     cleaning: AtomicUsize,
+    /// Stops one-click cleaning between two files (set on the way out, cleared when a clean starts).
+    clean_stop: AtomicBool,
     slim: SlimState,
     apps: apps::AppsState,
 }
@@ -1003,6 +1006,7 @@ async fn clean_run(
 ) -> CmdResult<CleanReport> {
     let (paths, scan) = (state.paths()?, state.scan.clone());
     let cleaning = Cleaning::start(&scan);
+    scan.clean_stop.store(false, Ordering::SeqCst);
     let owner = owner_window(&app);
     blocking(move || {
         let _cleaning = cleaning;
@@ -1064,7 +1068,7 @@ fn clean_drive(
                 }
             }
         } else {
-            run::execute(job, &place, &snap)
+            run::execute(job, &place, &snap, &mut || scan.clean_stop.load(Ordering::SeqCst))
         };
         let pruned = {
             let mut s = write(&d);
@@ -1105,8 +1109,9 @@ fn admin_clean(
     job: &run::Job,
 ) -> std::result::Result<run::Outcome, String> {
     let targets: Vec<String> = job.targets.iter().map(|(_, rel)| rel.clone()).collect();
+    let stop = &scan.clean_stop;
     let r = if helper::is_elevated() {
-        run::admin_here(letter, job.rule.id, &targets)
+        run::admin_here(letter, job.rule.id, &targets, &mut || stop.load(Ordering::SeqCst))
     } else {
         loop {
             match try_lock(&scan.helper) {
@@ -1114,7 +1119,8 @@ fn admin_clean(
                 None if scan.running.load(Ordering::SeqCst) => std::thread::sleep(Duration::from_millis(50)),
                 None => return Err("管理员助手正在跑别的，等它跑完再清".into()),
                 Some(mut slot) => {
-                    break HelperClient::ensure(&mut slot, owner).and_then(|h| h.clean(letter, job.rule.id, &targets))
+                    break HelperClient::ensure(&mut slot, owner)
+                        .and_then(|h| h.clean(letter, job.rule.id, &targets, stop))
                 }
             }
         }

@@ -16,6 +16,8 @@
 //! - Age rules (Temp, dumps, what an update left): what was touched since the scan stays ([`touched_since`]).
 //! - Admin items (a real drive): the elevated helper deletes them ([`admin_here`], its own copy of the rule
 //!   table says where); it answers with what is left, since this process may not look in there itself.
+//! - Stopping: `stop` is asked before each delete and, once true, has to stay true. What is gone stays gone; the
+//!   item is marked [`Outcome::stopped`].
 //! - Real Recycle Bin: emptied through the shell (`SHEmptyRecycleBinW`), drive by drive.
 
 use super::rules::{self, Age, Find, How, Rule};
@@ -95,6 +97,8 @@ pub struct Outcome {
     /// Targets left alone: touched since the scan, or a package Windows Installer has on record after all.
     pub kept: u64,
     pub first_error: Option<String>,
+    /// Stopped before it was through.
+    pub stopped: bool,
     /// Admin items, cleaned by the helper: what is still on disk (paths below the drive root, lower-case).
     pub left: Option<HashSet<String>>,
 }
@@ -162,9 +166,9 @@ pub fn plan(
 }
 
 /// Deletes one job's targets (after its in-use re-check). No tree needed.
-pub fn execute(job: &Job, place: &Place, snap: &Snapshot) -> Outcome {
+pub fn execute(job: &Job, place: &Place, snap: &Snapshot, stop: &mut dyn FnMut() -> bool) -> Outcome {
     let mut out = Outcome::default();
-    let delete: fn(&Path) -> std::io::Result<()> = if job.rule.admin { delete_pinned } else { delete_entry };
+    let delete: DeleteFn = if job.rule.admin { delete_pinned_unless } else { delete_entry_unless };
     if let Some(p) = snap.holder(job.rule, job.project.as_deref()) {
         out.in_use = Some(p);
         return out;
@@ -174,13 +178,25 @@ pub fn execute(job: &Job, place: &Place, snap: &Snapshot) -> Outcome {
         out.first_error.get_or_insert(msg);
     };
     if job.rule.id == "recycle-bin" && place.root().is_none() {
-        if let Err(e) = empty_recycle_bin(place.letter()) {
-            fail(&mut out, e.to_string());
+        // the shell empties it in one go
+        out.stopped = stop();
+        if !out.stopped {
+            if let Err(e) = empty_recycle_bin(place.letter()) {
+                fail(&mut out, e.to_string());
+            }
         }
         return out;
     }
+    let mut stopped = false;
+    let mut stop = || {
+        stopped = stopped || stop();
+        stopped
+    };
     let mut present = 0;
     for (_, rel) in &job.targets {
+        if stop() {
+            break;
+        }
         let path = match place.path_of(rel) {
             Ok(p) => p,
             Err(Error::Gone(_)) => continue,
@@ -230,7 +246,7 @@ pub fn execute(job: &Job, place: &Place, snap: &Snapshot) -> Outcome {
                 } else {
                     path
                 };
-                if let Err(e) = delete(&path) {
+                if let Err(e) = delete(&path, &mut stop) {
                     out.locked += u64::from(is_locked(&e));
                     fail(&mut out, format!("{}: {e}", path.display()));
                 }
@@ -271,7 +287,7 @@ pub fn execute(job: &Job, place: &Place, snap: &Snapshot) -> Outcome {
                             continue;
                         }
                     };
-                    if let Err(e) = delete(&p) {
+                    if let Err(e) = delete(&p, &mut stop) {
                         out.locked += u64::from(is_locked(&e));
                         fail(&mut out, format!("{}: {e}", p.display()));
                     }
@@ -279,23 +295,30 @@ pub fn execute(job: &Job, place: &Place, snap: &Snapshot) -> Outcome {
             }
         }
     }
-    out.gone = present == 0 && out.errors == 0;
+    out.stopped = stopped;
+    out.gone = !stopped && present == 0 && out.errors == 0;
     out
 }
 
 /// Cleans the places of admin rule `rule_id` in this process (the elevated helper, or an app already
 /// running as administrator). Nothing but that rule's own places on the Windows drive.
-pub fn admin_here(letter: char, rule_id: &str, targets: &[String]) -> Result<Outcome> {
+pub fn admin_here(letter: char, rule_id: &str, targets: &[String], stop: &mut dyn FnMut() -> bool) -> Result<Outcome> {
     let env = super::Env::for_mode(crate::mode::Mode::Real);
     if env.system != Some(letter) {
         return Err(Error::Refused(format!("{letter}: is not the Windows drive")));
     }
     let _rights = BackupRights::on();
-    admin_at(&Place::real(letter), &env, rule_id, targets)
+    admin_at(&Place::real(letter), &env, rule_id, targets, stop)
 }
 
 /// `env`: this moment and Windows Installer's records as this process reads them (not what the UI says).
-pub(super) fn admin_at(place: &Place, env: &super::Env, rule_id: &str, targets: &[String]) -> Result<Outcome> {
+pub(super) fn admin_at(
+    place: &Place,
+    env: &super::Env,
+    rule_id: &str,
+    targets: &[String],
+    stop: &mut dyn FnMut() -> bool,
+) -> Result<Outcome> {
     let rule = rules::rule(rule_id)
         .filter(|r| r.admin)
         .ok_or_else(|| Error::Refused(format!("not an admin rule: {rule_id}")))?;
@@ -318,7 +341,7 @@ pub(super) fn admin_at(place: &Place, env: &super::Env, rule_id: &str, targets: 
         path: String::new(),
         now_ms: env.now_ms,
     };
-    let mut out = execute(&job, place, &Snapshot::default());
+    let mut out = execute(&job, place, &Snapshot::default(), stop);
     out.kept += (targets.len() - mine.len()) as u64;
     out.gone &= out.kept == 0;
     let mut left = HashSet::new();
@@ -490,10 +513,21 @@ fn is_link(md: &std::fs::Metadata) -> bool {
     md.file_type().is_symlink()
 }
 
+/// [`delete_entry_unless`] or [`delete_pinned_unless`].
+type DeleteFn = fn(&Path, &mut dyn FnMut() -> bool) -> std::io::Result<()>;
+
 /// Deletes one entry for good: a link is unlinked (its target untouched), a folder with everything in it
 /// (links inside unlinked, not followed), a file (read-only ones too). A folder goes on past what it can't
 /// delete (a file another program holds open), so everything else in it goes; the first error is returned.
 pub fn delete_entry(path: &Path) -> std::io::Result<()> {
+    delete_entry_unless(path, &mut || false)
+}
+
+/// [`delete_entry`] until `stop` says so: the rest stays, which is no error.
+fn delete_entry_unless(path: &Path, stop: &mut dyn FnMut() -> bool) -> std::io::Result<()> {
+    if stop() {
+        return Ok(());
+    }
     let md = std::fs::symlink_metadata(path)?;
     if is_link(&md) {
         return unlink(path, &md);
@@ -501,12 +535,13 @@ pub fn delete_entry(path: &Path) -> std::io::Result<()> {
     if md.is_dir() {
         let mut first = None;
         for entry in std::fs::read_dir(path)? {
-            if let Err(e) = entry.and_then(|e| delete_entry(&e.path())) {
+            if let Err(e) = entry.and_then(|e| delete_entry_unless(&e.path(), stop)) {
                 first.get_or_insert(e);
             }
         }
         return match first {
             Some(e) => Err(e),
+            None if stop() => Ok(()),
             None => std::fs::remove_dir(path),
         };
     }
@@ -525,8 +560,13 @@ pub fn delete_entry(path: &Path) -> std::io::Result<()> {
 /// [`delete_entry`] for the elevated helper, whose places ordinary programs may write to: each item is opened
 /// without following a link, its real path compared with `path` (absolute, canonical), and deleted through
 /// that handle. A folder swapped for a junction on the way thus never leads outside.
-#[cfg(windows)]
 pub(crate) fn delete_pinned(path: &Path) -> std::io::Result<()> {
+    delete_pinned_unless(path, &mut || false)
+}
+
+/// [`delete_pinned`] until `stop` says so, as [`delete_entry_unless`].
+#[cfg(windows)]
+fn delete_pinned_unless(path: &Path, stop: &mut dyn FnMut() -> bool) -> std::io::Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
@@ -536,16 +576,22 @@ pub(crate) fn delete_pinned(path: &Path) -> std::io::Result<()> {
         FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS,
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES,
     };
+    if stop() {
+        return Ok(());
+    }
     let md = std::fs::symlink_metadata(path)?;
     if md.is_dir() && !is_link(&md) {
         let mut first = None;
         for entry in std::fs::read_dir(path)? {
-            if let Err(e) = entry.and_then(|e| delete_pinned(&e.path())) {
+            if let Err(e) = entry.and_then(|e| delete_pinned_unless(&e.path(), stop)) {
                 first.get_or_insert(e);
             }
         }
         if let Some(e) = first {
             return Err(e);
+        }
+        if stop() {
+            return Ok(());
         }
     }
     let f = std::fs::OpenOptions::new()
@@ -583,8 +629,8 @@ pub(crate) fn delete_pinned(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn delete_pinned(path: &Path) -> std::io::Result<()> {
-    delete_entry(path)
+fn delete_pinned_unless(path: &Path, stop: &mut dyn FnMut() -> bool) -> std::io::Result<()> {
+    delete_entry_unless(path, stop)
 }
 
 #[cfg(windows)]
@@ -643,7 +689,7 @@ pub fn prune(tree: &mut Tree, place: &Place, job: &Job, outcome: &Outcome) -> Pr
             drop(tree, *t, &mut out);
             continue;
         }
-        if job.how == How::Whole && (outcome.errors == 0 || !tree.node(*t).is_dir) {
+        if job.how == How::Whole && ((outcome.errors == 0 && !outcome.stopped) || !tree.node(*t).is_dir) {
             out.stayed += tree.node(*t).alloc;
             continue;
         }
@@ -701,6 +747,9 @@ pub fn report(job: &Job, outcome: &Outcome, pruned: &Pruned) -> (Option<DoneItem
     let done = (pruned.freed > 0 || (pruned.stayed == 0 && outcome.errors == 0))
         .then(|| DoneItem { id: job.id.clone(), bytes: pruned.freed });
     let failed = (pruned.stayed > 0 || outcome.errors > 0).then(|| {
+        if outcome.stopped {
+            return skip(&job.id, SkipReason::Failed, Some("停了，没清完".into()), pruned.stayed);
+        }
         if outcome.errors == 0 && outcome.kept > 0 {
             return skip(&job.id, SkipReason::InUse, Some(format!("{} 项刚动过，留着", outcome.kept)), pruned.stayed);
         }
@@ -741,7 +790,7 @@ pub fn clean(
     let total = jobs.len() as u64;
     for (i, job) in jobs.iter().enumerate() {
         progress(CleanProgress { done: i as u64, total, freed_bytes: out.freed_bytes, at: Some(job.path.clone()) });
-        let o = execute(job, place, snap);
+        let o = execute(job, place, snap, &mut || false);
         let p = prune(tree, place, job, &o);
         out.freed_bytes += p.freed;
         let (d, s) = report(job, &o, &p);

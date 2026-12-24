@@ -42,20 +42,33 @@ pub fn client_scan(
     }
 }
 
-/// UI side of one clean (errors as in [`client_scan`]).
+/// UI side of one clean (errors as in [`client_scan`]). Once `stop` is set the helper deletes no more and
+/// answers with what it did ([`Cleaned::stopped`]); set from the start, it is not asked at all.
 pub fn client_clean(
     r: &mut dyn Read,
     w: &mut dyn Write,
     letter: char,
     rule: &str,
     targets: &[String],
+    stop: &AtomicBool,
 ) -> Result<Result<Cleaned>> {
+    if stop.load(Ordering::Relaxed) {
+        return Ok(Ok(Cleaned { stopped: true, ..Cleaned::default() }));
+    }
     write_request(w, &Request::Clean { letter, rule: rule.to_owned(), targets: targets.to_vec() })?;
-    match read_response(r)? {
-        None => Err(proto("helper closed the pipe during a clean")),
-        Some(Response::Cleaned(c)) => Ok(Ok(c)),
-        Some(Response::Error { code, message }) => Ok(Err(remote_error(&code, message))),
-        Some(_) => Err(proto("not an answer to a clean")),
+    let mut asked = false;
+    loop {
+        if !asked && stop.load(Ordering::Relaxed) {
+            write_request(w, &Request::Cancel)?;
+            asked = true;
+        }
+        match read_response(r)? {
+            None => return Err(proto("helper closed the pipe during a clean")),
+            Some(Response::Output(b)) if b.is_empty() => {}
+            Some(Response::Cleaned(c)) => return Ok(Ok(c)),
+            Some(Response::Error { code, message }) => return Ok(Err(remote_error(&code, message))),
+            Some(_) => return Err(proto("not an answer to a clean")),
+        }
     }
 }
 
@@ -197,18 +210,18 @@ impl HelperClient {
     }
 
     /// Cleans the places of admin rule `rule` in the helper. Errors as for [`scan`](Self::scan).
-    pub fn clean(&mut self, letter: char, rule: &str, targets: &[String]) -> Result<Cleaned> {
+    pub fn clean(&mut self, letter: char, rule: &str, targets: &[String], stop: &AtomicBool) -> Result<Cleaned> {
         if self.broken {
             return Err(proto("the helper connection is closed"));
         }
         #[cfg(windows)]
         let res = {
             let (mut r, mut w) = (self.inner.pipe(), self.inner.pipe());
-            client_clean(&mut r, &mut w, letter, rule, targets)
+            client_clean(&mut r, &mut w, letter, rule, targets, stop)
         };
         #[cfg(not(windows))]
         let res: Result<Result<Cleaned>> = {
-            let _ = (letter, rule, targets);
+            let _ = (letter, rule, targets, stop);
             Err(proto("the scan helper runs on Windows only"))
         };
         self.settle(res)

@@ -53,6 +53,7 @@ fn responses_round_trip() {
         Response::Cleaned(Cleaned {
             errors: 3,
             locked: 2,
+            stopped: true,
             first_error: Some("拒绝访问".into()),
             left: Some(["windows\\temp".to_owned(), "windows\\temp\\名字".to_owned()].into()),
             ..Cleaned::default()
@@ -222,10 +223,17 @@ fn fake_scan(
     Ok(mft::Stats { records: n, in_use: n, bad: 0, used_bytes: None })
 }
 
-/// `clean`: knows one rule. `run`: says hello, then (script `wait`) ticks until stopped.
-fn fake_clean(letter: char, rule: &str, targets: &[String]) -> Result<Cleaned> {
+/// `clean`: knows one rule; the target `wait` deletes until stopped. `run`: says hello, then (script `wait`)
+/// ticks until stopped.
+fn fake_clean(letter: char, rule: &str, targets: &[String], stop: &mut dyn FnMut() -> bool) -> Result<Cleaned> {
     if rule != "windows-temp" {
         return Err(Error::Refused(format!("no rule {rule}")));
+    }
+    if targets.iter().any(|t| t == "wait") {
+        while !stop() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        return Ok(Cleaned { stopped: true, left: Some(Default::default()), ..Cleaned::default() });
     }
     let left = targets.iter().map(|t| format!("{letter}:{}", t.to_lowercase())).collect();
     Ok(Cleaned { errors: 2, locked: 1, first_error: Some("占用".into()), left: Some(left), ..Cleaned::default() })
@@ -349,6 +357,87 @@ fn cancel_keeps_the_helper() {
     server.join().unwrap().unwrap();
 }
 
+/// The request frames in `bytes`.
+fn requests(bytes: &[u8]) -> Vec<Request> {
+    let mut r = Cursor::new(bytes);
+    std::iter::from_fn(|| read_request(&mut r).unwrap()).collect()
+}
+
+fn response_frames(bytes: &[u8]) -> Vec<Response> {
+    let mut r = Cursor::new(bytes);
+    std::iter::from_fn(|| read_response(&mut r).unwrap()).collect()
+}
+
+fn clean_request(target: &str) -> Request {
+    Request::Clean { letter: 'C', rule: "windows-temp".into(), targets: vec![target.into()] }
+}
+
+/// The helper's side of a clean: a heartbeat while it deletes; `cancel`, `quit` and a UI that is gone stop it.
+#[test]
+fn a_clean_beats_and_stops() {
+    let serve_with = |after: Option<Request>, pending: &mut dyn FnMut() -> bool| {
+        let mut input = Vec::new();
+        write_request(&mut input, &clean_request("wait")).unwrap();
+        if let Some(req) = after {
+            write_request(&mut input, &req).unwrap();
+        }
+        let mut out = Vec::new();
+        serve(&mut Cursor::new(input), &mut out, &mut fake_work!(), pending).unwrap();
+        response_frames(&out)
+    };
+    let start = std::time::Instant::now();
+    let frames = serve_with(Some(Request::Cancel), &mut || start.elapsed() >= Duration::from_millis(500));
+    let (end, beats) = frames.split_last().unwrap();
+    assert!(!beats.is_empty() && beats.iter().all(|f| *f == Response::Output(Vec::new())), "{frames:?}");
+    assert!(matches!(end, Response::Cleaned(c) if c.stopped), "{end:?}");
+    for after in [Some(Request::Quit), None] {
+        let frames = serve_with(after, &mut || true);
+        assert!(matches!(&frames[..], [Response::Cleaned(c)] if c.stopped), "{frames:?}");
+    }
+    // the answers can't be written any more: stopped too
+    struct Gone;
+    impl std::io::Write for Gone {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut input = Vec::new();
+    write_request(&mut input, &clean_request("wait")).unwrap();
+    let r = serve(&mut Cursor::new(input), &mut Gone, &mut fake_work!(), &mut || false);
+    assert!(is_helper_err(r));
+}
+
+/// The UI's side: STOP sends `cancel` once and takes the helper's account; set from the start, nothing is asked.
+#[test]
+fn a_clean_client_cancels() {
+    /// STOP is pressed while the first answer is on its way.
+    struct Pressing<'a>(Cursor<Vec<u8>>, &'a AtomicBool);
+    impl std::io::Read for Pressing<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.1.store(true, Ordering::SeqCst);
+            self.0.read(buf)
+        }
+    }
+    let stopped = Cleaned { stopped: true, left: Some(Default::default()), ..Cleaned::default() };
+    let mut input = Vec::new();
+    for r in [Response::Output(Vec::new()), Response::Output(Vec::new()), Response::Cleaned(stopped.clone())] {
+        write_response(&mut input, &r).unwrap();
+    }
+    let stop = AtomicBool::new(false);
+    let mut sent = Vec::new();
+    let targets = ["wait".to_owned()];
+    let mut from = Pressing(Cursor::new(input), &stop);
+    let got = client_clean(&mut from, &mut sent, 'C', "windows-temp", &targets, &stop).unwrap().unwrap();
+    assert_eq!(got, stopped);
+    assert_eq!(requests(&sent), [clean_request("wait"), Request::Cancel]);
+    sent.clear();
+    let got = client_clean(&mut from, &mut sent, 'C', "windows-temp", &targets, &stop).unwrap().unwrap();
+    assert!(got.stopped && got.left.is_none() && sent.is_empty());
+}
+
 #[test]
 fn cancelable_reads_fail_once_cancelled() {
     let data = [7u8; 64];
@@ -393,9 +482,19 @@ fn client_and_helper_over_a_named_pipe() {
     assert!(!client.is_broken());
     assert_eq!(client.scan('D', &no, &mut |_| {}, &mut |_| {}).unwrap().records, 3);
     // clean: the helper's answer, or its refusal
-    let done = client.clean('C', "windows-temp", &["Windows\\Temp".into()]).unwrap();
+    let done = client.clean('C', "windows-temp", &["Windows\\Temp".into()], &no).unwrap();
     assert_eq!((done.errors, done.locked, done.left.unwrap().len()), (2, 1, 1));
-    assert!(matches!(client.clean('C', "other", &[]), Err(Error::Refused(_))));
+    assert!(matches!(client.clean('C', "other", &[], &no), Err(Error::Refused(_))));
+    // stopped on the way: the client hears the heartbeat, then says cancel
+    let later = std::sync::Arc::new(AtomicBool::new(false));
+    let set = later.clone();
+    let press = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        set.store(true, Ordering::SeqCst);
+    });
+    let part = client.clean('C', "windows-temp", &["wait".into()], &later).unwrap();
+    assert!(part.stopped, "{part:?}");
+    press.join().unwrap();
     // run: output and exit code; stopped while it is silent
     let mut out = Vec::new();
     let end = client.run("x", &no, &mut |b| out.extend_from_slice(b)).unwrap();

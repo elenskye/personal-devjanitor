@@ -9,7 +9,7 @@ use crate::scan::{mft, Entry, Progress};
 use std::io::{Read, Write};
 
 /// Bump on any change to the frames above: an old helper and a new UI then refuse each other.
-pub const PROTOCOL_VERSION: u16 = 6;
+pub const PROTOCOL_VERSION: u16 = 7;
 const MAGIC: [u8; 4] = *b"DJSH";
 /// Largest accepted frame payload.
 pub const MAX_FRAME: usize = 64 << 20;
@@ -315,6 +315,7 @@ impl Response {
             Response::Cleaned(c) => {
                 let mut enc = Enc::new(tag::CLEANED);
                 enc.u8(u8::from(c.gone));
+                enc.u8(u8::from(c.stopped));
                 enc.u64(c.errors);
                 enc.u64(c.locked);
                 enc.u64(c.kept);
@@ -399,6 +400,7 @@ impl Response {
             tag::CLEANED => Response::Cleaned(Cleaned {
                 in_use: None,
                 gone: dec.u8()? != 0,
+                stopped: dec.u8()? != 0,
                 errors: dec.u64()?,
                 locked: dec.u64()?,
                 kept: dec.u64()?,

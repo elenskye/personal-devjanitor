@@ -349,7 +349,7 @@ fn age_rules_leave_what_is_new() {
 
     // the helper looks for itself too
     age(&re, 1);
-    let out = run::admin_at(&place, &env, "update-leftovers", &["$WinREAgent".into()]).unwrap();
+    let out = run::admin_at(&place, &env, "update-leftovers", &["$WinREAgent".into()], &mut || false).unwrap();
     assert_eq!((out.kept, out.errors, out.gone), (1, 0, false));
     assert!(re.exists());
 }

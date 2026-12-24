@@ -166,6 +166,55 @@ fn clean_run_deletes_a_temp_tree() {
     clean_fixture(&TempDir::new("clean-fixture"), &|_, _| {});
 }
 
+/// Stopped between two files: what went stays gone and counts as freed, the rest stays and is reported.
+#[test]
+fn a_stopped_clean_keeps_the_rest_and_says_so() {
+    let t = TempDir::new("clean-stop");
+    let root = t.path().join("drive");
+    fixture(&root, &t.path().join("outside"));
+    for i in 0..20 {
+        std::fs::write(root.join(format!("Users/me/Projects/app/node_modules/m/{i}.js")), [7u8; 5000]).unwrap();
+    }
+    let place = Place::rooted('C', root.clone(), t.path().join("bin"));
+    let mut tree = walk_tree(&root);
+    let rel = r"Users\me\Projects\app\node_modules";
+    let node = tree.find(rel).unwrap();
+    let job = run::Job {
+        id: format!("node_modules:{node}"),
+        rule: rules::rule("node_modules").unwrap(),
+        bytes: tree.node(node).alloc,
+        how: How::Whole,
+        targets: vec![(node, rel.into())],
+        project: None,
+        path: format!(r"C:\{rel}"),
+        now_ms: 0,
+    };
+    let before = on_disk(&root);
+    let mut asked = 0;
+    let o = run::execute(&job, &place, &Snapshot::default(), &mut || {
+        asked += 1;
+        asked > 10
+    });
+    assert!(o.stopped && !o.gone, "{o:?}");
+    assert_eq!((o.errors, o.first_error.as_deref()), (0, None));
+    let went = before.difference(&on_disk(&root)).count();
+    assert!(went > 0 && went < 20, "{went}");
+
+    let all = tree.node(node).alloc;
+    let p = run::prune(&mut tree, &place, &job, &o);
+    assert!(p.freed > 0 && p.stayed > 0 && p.freed + p.stayed <= all, "{p:?}");
+    let (done, skipped) = run::report(&job, &o, &p);
+    assert_eq!(done.unwrap().bytes, p.freed);
+    let s = skipped.unwrap();
+    assert_eq!((s.reason, s.detail.as_deref(), s.bytes), (SkipReason::Failed, Some("停了，没清完"), p.stayed));
+
+    // stopped from the start: nothing is touched
+    let before = on_disk(&root);
+    let o = run::execute(&job, &place, &Snapshot::default(), &mut || true);
+    assert!(o.stopped && !o.gone && o.errors == 0, "{o:?}");
+    assert_eq!(on_disk(&root), before);
+}
+
 /// Links inside a target are unlinked, never followed.
 #[cfg(unix)]
 #[test]
@@ -224,7 +273,7 @@ fn a_target_that_is_a_link_is_refused() {
         path: r"C:\Users\me\AppData\Local\npm-cache".into(),
         now_ms: 0,
     };
-    let o = run::execute(&job, &place, &Snapshot::default());
+    let o = run::execute(&job, &place, &Snapshot::default(), &mut || false);
     assert_eq!(o.errors, 1, "{o:?}");
     assert!(outside.join("deep").join("precious.txt").exists());
     let found = find(&tree, &labels, &scope);

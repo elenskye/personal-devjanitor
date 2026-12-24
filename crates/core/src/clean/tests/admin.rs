@@ -31,7 +31,7 @@ fn admin_clean_only_takes_the_rules_own_places() {
         ("agent:x", DL, DL),
         ("nope", DL, DL),
     ] {
-        let r = run::admin_at(&place, &env, rule, &[good.to_owned(), bad.to_owned()]);
+        let r = run::admin_at(&place, &env, rule, &[good.to_owned(), bad.to_owned()], &mut || false);
         assert!(matches!(r, Err(crate::Error::Refused(_))), "{rule} {bad}");
     }
     assert!(
@@ -39,7 +39,7 @@ fn admin_clean_only_takes_the_rules_own_places() {
     );
 
     let mut tree = walk_tree(&root);
-    let out = run::admin_at(&place, &env, "windows-update", &[DL.to_owned()]).unwrap();
+    let out = run::admin_at(&place, &env, "windows-update", &[DL.to_owned()], &mut || false).unwrap();
     assert_eq!((out.errors, out.kept, out.gone), (0, 0, false));
     assert_eq!(out.left, Some([DL.to_lowercase()].into()));
     let dl = root.join("Windows/SoftwareDistribution/Download");
@@ -69,6 +69,32 @@ fn admin_clean_only_takes_the_rules_own_places() {
     let p = run::prune(&mut tree, &place, &job, &part);
     assert!(p.freed >= 5000 && p.stayed >= 6000, "{} {}", p.freed, p.stayed);
     assert!(tree.find(&format!(r"{DL}\Sub\b.cab")).is_some());
+}
+
+/// STOP reaches the elevated delete too: what is left is in the answer.
+#[test]
+fn a_stopped_admin_clean_says_what_is_left() {
+    let t = TempDir::new("clean-admin-stop");
+    let root = t.path().join("drive");
+    let dl = root.join("Windows/SoftwareDistribution/Download");
+    std::fs::create_dir_all(dl.join("Sub")).unwrap();
+    for i in 0..10 {
+        std::fs::write(dl.join(format!("Sub/{i}.cab")), [7u8; 100]).unwrap();
+    }
+    let place = Place::rooted('C', root.clone(), t.path().join("bin"));
+    let mut asked = 0;
+    let targets = [r"Windows\SoftwareDistribution\Download".to_owned()];
+    let out = run::admin_at(&place, &env_in(2), "windows-update", &targets, &mut || {
+        asked += 1;
+        asked > 6
+    })
+    .unwrap();
+    assert!(out.stopped && !out.gone, "{out:?}");
+    assert_eq!(out.errors, 0, "{out:?}");
+    let files = dl.join("Sub").read_dir().unwrap().count();
+    assert!(files > 0 && files < 10, "{files}");
+    // the folder itself, `Sub` and the files still in it
+    assert_eq!(out.left.unwrap().len(), files + 2);
 }
 
 /// Packages Windows Installer has no record of; the helper asks its own records again before deleting.
@@ -101,11 +127,11 @@ fn installer_orphans() {
     assert!(find(&tree, &labels, &Scope { env: &blind, ..scope }).is_empty());
 
     let place = Place::rooted('C', root.clone(), t.path().join("bin"));
-    let out = run::admin_at(&place, &blind, "installer-orphans", &paths).unwrap();
+    let out = run::admin_at(&place, &blind, "installer-orphans", &paths, &mut || false).unwrap();
     assert_eq!((out.kept, out.gone), (2, false));
     // registered since the scan
     let now = Env { msi: known(&["1a2b.msi", "dead.msp"]), ..env_in(0) };
-    let out = run::admin_at(&place, &now, "installer-orphans", &paths).unwrap();
+    let out = run::admin_at(&place, &now, "installer-orphans", &paths, &mut || false).unwrap();
     assert_eq!((out.kept, out.errors), (1, 0));
     assert_eq!(out.left, Some([r"windows\installer\dead.msp".to_owned()].into()));
     assert!(!dir.join("DEAD.msi").exists() && dir.join("1a2b.msi").exists() && dir.join("new.msi").exists());
@@ -141,7 +167,7 @@ fn admin_delete_never_leads_outside() {
 
     let place = Place::rooted('C', root.clone(), t.path().join("bin"));
     let targets = [r"Windows\Temp\link".to_owned(), r"Windows\Temp\Sub".to_owned()];
-    let out = run::admin_at(&place, &env_in(2), "windows-temp", &targets).unwrap();
+    let out = run::admin_at(&place, &env_in(2), "windows-temp", &targets, &mut || false).unwrap();
     assert_eq!((out.errors, out.kept, out.first_error), (0, 0, None));
     assert!(root.join("Windows/Temp").read_dir().unwrap().next().is_none());
     assert!(outside.join("keep.txt").exists());

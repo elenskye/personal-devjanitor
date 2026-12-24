@@ -18,7 +18,7 @@ use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// A silent run still says it is there this often (the UI can only ask it to stop between frames).
+/// A silent run, and a clean, say they are there this often (the UI can only ask them to stop between frames).
 const HEARTBEAT: Duration = Duration::from_millis(200);
 /// An admin command is stopped after this long without output (DISM can be silent for minutes).
 pub const RUN_IDLE: Duration = Duration::from_secs(15 * 60);
@@ -28,8 +28,9 @@ pub const RUN_IDLE: Duration = Duration::from_secs(15 * 60);
 pub type ScanFn<'a> =
     dyn FnMut(char, &AtomicBool, &mut dyn FnMut(Entry), &mut dyn FnMut(Progress)) -> Result<mft::Stats> + 'a;
 
-/// What the helper runs for one `clean` request: drive letter, rule id, paths below the drive root.
-pub type CleanFn<'a> = dyn FnMut(char, &str, &[String]) -> Result<Cleaned> + 'a;
+/// What the helper runs for one `clean` request: drive letter, rule id, paths below the drive root, and a
+/// question to ask before each delete (true = stop now).
+pub type CleanFn<'a> = dyn FnMut(char, &str, &[String], &mut dyn FnMut() -> bool) -> Result<Cleaned> + 'a;
 
 /// What the helper runs for one `run` request: the script, a stop flag, output chunks, and a tick that is
 /// called many times a second whether or not there is output.
@@ -63,7 +64,7 @@ impl<R: ReadAt> ReadAt for Cancelable<'_, R> {
 }
 
 /// Helper side after the hello: answers requests until `quit` or EOF. Errors = the connection is gone
-/// or broke the protocol. `pending`: a frame from the UI is waiting to be read (polled during a scan or run).
+/// or broke the protocol. `pending`: a frame from the UI is waiting to be read (polled during a job).
 pub fn serve(r: &mut dyn Read, w: &mut dyn Write, work: &mut Work, pending: &mut dyn FnMut() -> bool) -> Result<()> {
     loop {
         let letter = match read_request(r)? {
@@ -82,11 +83,9 @@ pub fn serve(r: &mut dyn Read, w: &mut dyn Write, work: &mut Work, pending: &mut
                 continue;
             }
             Some(Request::Clean { letter, rule, targets }) => {
-                let resp = match (work.clean)(letter, &rule, &targets) {
-                    Ok(c) => Response::Cleaned(c),
-                    Err(e) => error_response(&e),
-                };
-                write_response(w, &resp)?;
+                if serve_clean(r, w, (letter, &rule, &targets), work.clean, pending)? {
+                    return Ok(());
+                }
                 continue;
             }
             Some(Request::Scan { letter }) => letter,
@@ -142,6 +141,46 @@ pub fn serve(r: &mut dyn Read, w: &mut dyn Write, work: &mut Work, pending: &mut
             return Ok(());
         }
     }
+}
+
+/// One `clean`: a heartbeat while it deletes, stopped by `cancel`, `quit` or a UI that went away. True: the UI
+/// wants the helper gone.
+fn serve_clean(
+    r: &mut dyn Read,
+    w: &mut dyn Write,
+    (letter, rule, targets): (char, &str, &[String]),
+    clean: &mut CleanFn,
+    pending: &mut dyn FnMut() -> bool,
+) -> Result<bool> {
+    let (mut stop, mut quit) = (false, false);
+    let mut sent = Instant::now();
+    let mut out = Out { w: &mut *w, batch: Vec::new(), err: None };
+    let result = clean(letter, rule, targets, &mut || {
+        if sent.elapsed() >= HEARTBEAT {
+            out.send(&Response::Output(Vec::new()));
+            sent = Instant::now();
+        }
+        if !stop && out.err.is_none() && pending() {
+            match read_request(r) {
+                Ok(Some(Request::Cancel)) => {}
+                Ok(None | Some(Request::Quit)) => quit = true,
+                Ok(Some(_)) => out.err = Some(proto("another request during a clean")),
+                Err(e) => out.err = Some(e),
+            }
+            stop = true;
+        }
+        stop |= out.err.is_some();
+        stop
+    });
+    if let Some(e) = out.err {
+        return Err(e);
+    }
+    let end = match result {
+        Ok(c) => Response::Cleaned(c),
+        Err(e) => error_response(&e),
+    };
+    write_response(out.w, &end)?;
+    Ok(quit)
 }
 
 /// One `run`: output as it comes, a heartbeat while there is none, stopped by `cancel`, `quit` or a UI that
@@ -280,7 +319,7 @@ fn helper_main(pipe_name: &str) -> Result<()> {
                 let mut vol = Cancelable { inner: mft::volume::open(letter)?, cancel };
                 mft::read(&mut vol, sink, progress)
             },
-            clean: &mut |letter, rule, targets| crate::clean::run::admin_here(letter, rule, targets),
+            clean: &mut |letter, rule, targets, stop| crate::clean::run::admin_here(letter, rule, targets, stop),
             run: &mut |script, stop, on, tick| run_here(script, stop, on, tick),
             relocate: &mut |order, stop, on| crate::relocate::admin_here(order, stop, on),
         },

@@ -17,9 +17,10 @@
 //! hello    0x01  magic "DJSH" · version u16          both ways, first frame: helper → UI, then UI → helper
 //! scan     0x10  letter u8 (ASCII 'A'..='Z')           UI → helper
 //! quit     0x11                                        UI → helper (EOF means the same)
-//! cancel   0x12                                        UI → helper, during a scan or run: stop it (a scan
-//!                                                      or move ends with error `cancelled`, a run with `exit`);
-//!                                                      ignored between requests
+//! cancel   0x12                                        UI → helper, during a scan, clean, run or move: stop it
+//!                                                      (a scan or move ends with error `cancelled`, a clean
+//!                                                      with `cleaned`, a run with `exit`); ignored between
+//!                                                      requests
 //! clean    0x13  letter u8 · rule str16 · n u32 · str16 × n (paths below the drive root)
 //! run      0x14  script str32
 //! move     0x15  flags u8 (1 back, 2 link) · from str16 · to str16
@@ -27,9 +28,10 @@
 //! entries  0x21  count u32 · entry × count             helper → UI, up to BATCH per frame
 //! done     0x22  records · in_use · bad · used u64      helper → UI, ends a scan (used: u64::MAX = unknown)
 //! error    0x23  code str16 · message str32            helper → UI, ends a request (connection stays usable)
-//! cleaned  0x24  gone u8 · errors u64 · locked u64 · kept u64 · has u8 [str32 first error] · n u32 · str16 × n (what is
-//!                still on disk, lower-case)            helper → UI, ends a clean
-//! output   0x25  bytes                                 helper → UI, during a run; empty = still running
+//! cleaned  0x24  gone u8 · stopped u8 · errors u64 · locked u64 · kept u64 · has u8 [str32 first error] · n u32
+//!                · str16 × n (what is still on disk, lower-case)     helper → UI, ends a clean
+//! output   0x25  bytes                                 helper → UI, during a run; empty = still running (also
+//!                                                      during a clean)
 //! exit     0x26  kind u8 (0 code, 1 no code, 2 stopped, 3 idle, 4 timeout) · code i32   ends a run
 //! moving   0x27  phase u8 (0 copy, 1 check, 2 swap, 3 delete) · done u64 · total u64    during a move, also as a heartbeat
 //! moved    0x28  files u64 · bytes u64 · has u8 [str32 what is left of the old copy]      ends a move

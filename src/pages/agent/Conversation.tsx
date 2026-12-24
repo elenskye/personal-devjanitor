@@ -75,9 +75,11 @@ const Sw = ({ cls }: { cls: string }) => <i className={`dj-sw ${cls}`} aria-hidd
 export function Tally({ t, go }: { t: AgentTally; go: () => void }) {
   const rows = t.parts.filter((p) => p.how !== 'bin');
   const bins = t.parts.filter((p) => p.how === 'bin');
+  // the big number: what is freed at once; with none of that, what emptying the Recycle Bin frees; never 0 B
+  const big = t.direct > 0 ? { bytes: t.direct, label: '直接能腾出', after: '能腾出' } : { bytes: t.bin, label: '清空回收站后能腾出', after: '清空回收站后腾出' };
   return (
     <div className="dj-ag-tally">
-      <p className="dj-ag-big" aria-label="直接能腾出"><span className="dj-name">约</span><b>{formatSize(t.direct)}</b><span className="dj-name">能腾出</span></p>
+      {big.bytes > 0 && <p className="dj-ag-big" aria-label={big.label}><span className="dj-name">约</span><b>{formatSize(big.bytes)}</b><span className="dj-name">{big.after}</span></p>}
       <div className="dj-ag-parts">
         {rows.map((p, i) => (
           <Fragment key={i}>

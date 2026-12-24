@@ -13,7 +13,7 @@ export function useClear(agent: AgentStore) {
   }, [on]);
   const row = on ? (
     <span className="dj-ag-clear" role="group" aria-label="清空对话">
-      {away ? `清空？搬走的 ${away} 个以后要叫 Agent 才能搬回来` : '对话和卡片都删掉？'}
+      <span>{away ? `清空？搬走的 ${away} 个以后要叫 Agent 才能搬回来` : '对话和卡片都删掉？'}</span>
       <button type="button" className="pk-btn pk-btn--ghost pk-btn--sm" onClick={() => setOn(false)}>BACK</button>
       <button type="button" className="pk-btn pk-btn--danger pk-btn--sm" onClick={() => { setOn(false); void agent.clear(); }}><i className="pk-i pk-i--trash" />CONFIRM</button>
     </span>

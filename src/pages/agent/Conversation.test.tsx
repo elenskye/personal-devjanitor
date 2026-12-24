@@ -20,6 +20,17 @@ describe('Tally', () => {
     fireEvent.click(screen.getByRole('button', { name: /CLEAN/ }));
     expect(go).toHaveBeenCalled();
   });
+  it('with nothing freed at once the big number is what emptying the Recycle Bin frees', () => {
+    const mb = 1024 ** 2;
+    render(<Tally go={vi.fn()} t={{ direct: 0, bin: 293 * mb, parts: [{ label: '移到回收站', bytes: 293 * mb, how: 'bin', note: null }] }} />);
+    expect(screen.getByLabelText('清空回收站后能腾出').textContent).toBe('约293 MB清空回收站后腾出');
+    expect(screen.queryByLabelText('直接能腾出')).toBeNull();
+  });
+  it('with nothing to free there is no big number', () => {
+    const { container } = render(<Tally go={vi.fn()} t={{ direct: 0, bin: 0, parts: [{ label: '提一句', bytes: 0, how: 'note', note: null }] }} />);
+    expect(container.querySelector('.dj-ag-big')).toBeNull();
+    expect(screen.getByText('提一句')).toBeTruthy();
+  });
 });
 
 describe('TurnView', () => {
@@ -80,6 +91,34 @@ describe('markdown subset', () => {
     expect(document.querySelectorAll('ul li')).toHaveLength(2);
     expect(document.querySelectorAll('ol li')).toHaveLength(2);
     expect(document.querySelector('script')).toBeNull();
+  });
+  const cells = (row: Element) => [...row.children].map((c) => c.textContent);
+  it('a GFM table: head, rows, inline marks in cells, alignment; short columns stay on one line', () => {
+    const { container } = render(<Markdown text={'看看：\n| 游戏 | 大小 | 最后改动 |\n|:---|---:|:-:|\n| **Cyberpunk** 2077 的整个文件夹 | 70 GB | `昨天` |\n| a \\| b | 6 GB |\n\n就这些'} />);
+    expect(cells(container.querySelector('thead tr')!)).toEqual(['游戏', '大小', '最后改动']);
+    const rows = [...container.querySelectorAll('tbody tr')];
+    expect(rows.map(cells)).toEqual([['Cyberpunk 2077 的整个文件夹', '70 GB', '昨天'], ['a | b', '6 GB', '']]);
+    expect(rows[0].querySelector('b')?.textContent).toBe('Cyberpunk');
+    expect(rows[0].querySelector('code')?.textContent).toBe('昨天');
+    expect([...rows[0].children].map((c) => c.className)).toEqual(['', 'is-right is-tight', 'is-center is-tight']);
+    expect([...container.querySelectorAll('p')].map((p) => p.textContent)).toEqual(['看看：', '就这些']);
+  });
+  it('extra cells stay in the last one', () => {
+    const { container } = render(<Markdown text={'| a | b |\n|---|---|\n| 1 | 2 | 3 |'} />);
+    expect(cells(container.querySelector('tbody tr')!)).toEqual(['1', '2 | 3']);
+  });
+  it('a table still streaming stays readable: text until every column has its separator, then a table that grows', () => {
+    const full = '| 游戏 | 大小 |\n|---|---|\n| Steam | 210 GB |';
+    for (let n = 1; n <= full.length; n++) {
+      const { container, unmount } = render(<Markdown text={full.slice(0, n)} />);
+      for (const word of ['游戏', '大小', 'Steam', '210 GB']) if (full.slice(0, n).includes(word)) expect(container.textContent).toContain(word);
+      expect(!!container.querySelector('table')).toBe(n >= full.indexOf('|---|-') + '|---|-'.length); // a dash in every column
+      unmount();
+    }
+  });
+  it('a pipe or a rule of dashes alone makes no table', () => {
+    const { container } = render(<Markdown text={'a | b\nc\n\ntitle\n---\n| x | y |\n|---|'} />);
+    expect(container.querySelector('table')).toBeNull();
   });
 });
 

@@ -17,6 +17,8 @@ export class TreeCache {
   private dead = false;
   constructor(private fetch: (folder: number, offset: number, limit: number) => Promise<Page<Row>>, private changed: () => void) {}
 
+  /** Pages that land while disposed are dropped; `open` again when the panel's effects run again (StrictMode). */
+  open() { this.dead = false; }
   dispose() { this.dead = true; }
   get(folder: number): Folder {
     let f = this.folders.get(folder);

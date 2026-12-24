@@ -60,7 +60,7 @@ export function TreePanel({ store, driveId }: { store: DiskStore; driveId: strin
   const [tick, setTick] = useState(0);
   const cache = useMemo(() => new TreeCache((f, o, l) => api.scan.children(driveId, f, sort, desc, o, l), () => setTick((t) => t + 1)),
     [api, driveId, version, sort, desc]);
-  useEffect(() => () => cache.dispose(), [cache]);
+  useEffect(() => { cache.open(); return () => cache.dispose(); }, [cache]);
 
   const [rootInfo, setRootInfo] = useState<NodeInfo | null>(null);
   useEffect(() => {

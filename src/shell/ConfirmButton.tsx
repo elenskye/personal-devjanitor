@@ -23,7 +23,7 @@ export function ConfirmButton({ label, busyLabel, tone, sm, icon = 'trash', titl
   const [step, setStep] = useState<'idle' | 'confirm' | 'busy'>('idle');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const live = useRef(true);
-  useEffect(() => () => { live.current = false; clearTimeout(timer.current); }, []);
+  useEffect(() => { live.current = true; return () => { live.current = false; clearTimeout(timer.current); }; }, []);
   useEffect(() => { if (disabled && step === 'confirm') { clearTimeout(timer.current); setStep('idle'); } }, [disabled, step]);
   const busy = step === 'busy' || !!busyOut;
   const off = busy || !!disabled;

@@ -7,6 +7,7 @@
 
 use super::rules::{Base, Find, Group, RULES};
 use super::{expand, find_below, Scope, DAY_MS};
+use crate::env::sys::within;
 use crate::mode::Mode;
 use crate::scan::engine::full_path;
 use crate::scan::labels::Labels;
@@ -25,6 +26,9 @@ pub const IDLE_DAYS: u32 = 30;
 pub struct Installed {
     /// Lower-case folders something installed lives in or runs from (`c:\program files\foo`).
     pub paths: Vec<String>,
+    /// Lower-case folders running programs stand in: each is in use, and so is what it is inside of; unlike
+    /// `paths` it says nothing about what lies below.
+    pub cwds: Vec<String>,
     /// Normalized names ([`norm`]) of programs, publishers and packages.
     pub names: Vec<String>,
 }
@@ -196,7 +200,12 @@ impl Installed {
         n.retain(|x| x.chars().count() >= 3);
         n.sort_unstable();
         n.dedup();
-        Installed { paths: p, names: n }
+        Installed { paths: p, cwds: Vec::new(), names: n }
+    }
+
+    /// Something installed or running is in `dir` (lower-case) or is `dir`.
+    pub fn inside(&self, dir: &str) -> bool {
+        self.paths.iter().chain(&self.cwds).any(|p| within(p, dir))
     }
 
     /// The machine (registry, running processes, PATH) or the sandbox's table.
@@ -206,9 +215,11 @@ impl Installed {
             Mode::Real => {
                 let (mut paths, names) = crate::env::sys::Sys::installed_programs();
                 let snap = super::inuse::Snapshot::take(Mode::Real);
-                paths.extend(snap.procs.into_iter().map(|p| p.image));
+                paths.extend(snap.procs.iter().map(|p| p.image.clone()));
                 paths.extend(crate::env::sys::Sys::real().path().iter().cloned());
-                Installed::from_raw(&paths, &names)
+                let mut installed = Installed::from_raw(&paths, &names);
+                installed.cwds = snap.procs.into_iter().map(|p| p.cmd.cwd).filter(|d| !d.is_empty()).collect();
+                installed
             }
         }
     }
@@ -266,7 +277,7 @@ impl Installed {
     /// Whether something installed claims the folder `full` (lower-case full path) named `name`.
     pub fn claims(&self, full: &str, name: &str) -> bool {
         let full = full.trim_end_matches('\\');
-        if self.paths.iter().any(|p| p == full || p.strip_prefix(full).is_some_and(|r| r.starts_with('\\'))) {
+        if self.inside(full) {
             return true;
         }
         let n = norm(name);
@@ -494,5 +505,14 @@ mod tests {
         assert!(!i.claims(r"c:\users\me\appdata\roaming\slack", "Slack"));
         assert_eq!(i.paths, [r"c:\users\me\appdata\local\wand"], "system paths are not install paths");
         assert!(!i.claims(r"c:\programdata\cache", "Cache"), "stop words claim nothing");
+    }
+
+    #[test]
+    fn a_folder_someone_stands_in_is_claimed_with_those_above() {
+        let i = Installed { cwds: vec![r"c:\users\me\appdata\local\foo\logs".into()], ..Installed::default() };
+        assert!(i.claims(r"c:\users\me\appdata\local\foo", "Foo"));
+        assert!(i.inside(r"c:\users\me\appdata\local\foo\logs"));
+        assert!(!i.claims(r"c:\users\me\appdata\local\foo\logs\old", "old"));
+        assert!(!i.claims(r"c:\users\me\appdata\local\fo", "Fo"));
     }
 }

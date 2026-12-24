@@ -195,7 +195,7 @@ fn allowed(c: &Cand, around: &Around) -> bool {
         return false;
     }
     // something installed or running is in it
-    if around.others.paths.iter().any(|o| within(o, &low)) {
+    if around.others.inside(&low) {
         return false;
     }
     // DevJanitor's own places stay protected whatever the app says its folder is

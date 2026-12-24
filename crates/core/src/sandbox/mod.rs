@@ -328,19 +328,21 @@ pub fn content(key: &str, len: usize) -> Vec<u8> {
 }
 
 /// The sandbox's process list (`clean::inuse`): what "runs" while you develop, so the design's IN USE rows
-/// appear. (exe name, image path, command line); paths are the fake drives' (`C:\…`).
-pub const PROCESSES: &[(&str, &str, &str)] = &[
+/// appear. (exe name, image path, command line, current directory); paths are the fake drives' (`C:\…`).
+pub const PROCESSES: &[(&str, &str, &str, &str)] = &[
     (
         "node.exe",
         r"C:\Program Files\nodejs\node.exe",
         r#""C:\Program Files\nodejs\node.exe" C:\Users\me\Projects\weather-cli\node_modules\vite\bin\vite.js --port 5173"#,
+        r"C:\Users\me\Projects\weather-cli",
     ),
     (
         "chrome.exe",
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r#""C:\Program Files\Google\Chrome\Application\chrome.exe" --restore-last-session"#,
+        r"C:\Program Files\Google\Chrome\Application",
     ),
-    ("explorer.exe", r"C:\Windows\explorer.exe", r"C:\Windows\Explorer.EXE"),
+    ("explorer.exe", r"C:\Windows\explorer.exe", r"C:\Windows\Explorer.EXE", r"C:\Windows\System32"),
 ];
 
 /// The sandbox's "today" (the spec's dates count back from it) as Unix ms, noon UTC: clean and list

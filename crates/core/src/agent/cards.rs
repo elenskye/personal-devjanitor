@@ -319,7 +319,9 @@ pub fn called_off(card: &AgentCard) -> bool {
     match &card.body {
         _ if card.state == CardState::Skipped => true,
         CardBody::Command(c) => card.state == CardState::Failed && c.output.trim_end().ends_with(STOPPED),
-        CardBody::Move(m) => card.state == CardState::Failed && matches!(m.detail.as_deref(), Some(MOVE_STOPPED | MOVE_STOPPED_HALF_WAY)),
+        CardBody::Move(m) => {
+            card.state == CardState::Failed && matches!(m.detail.as_deref(), Some(MOVE_STOPPED | MOVE_STOPPED_HALF_WAY))
+        }
         _ => false,
     }
 }

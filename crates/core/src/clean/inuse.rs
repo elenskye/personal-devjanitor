@@ -11,6 +11,7 @@
 
 use super::rules::{Group, Rule};
 use crate::mode::Mode;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Proc {
@@ -57,6 +58,30 @@ impl Proc {
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub procs: Vec<Proc>,
+}
+
+/// The snapshot for a run over many items: an earlier one may take minutes, and a program started meanwhile
+/// counts too.
+pub struct Watch {
+    mode: Mode,
+    at: Instant,
+    snap: Snapshot,
+}
+
+impl Watch {
+    /// Reading every process takes a while: not for each of a hundred small items.
+    const FRESH: Duration = Duration::from_secs(1);
+
+    pub fn new(mode: Mode) -> Watch {
+        Watch { snap: Snapshot::take(mode), at: Instant::now(), mode }
+    }
+
+    pub fn now(&mut self) -> &Snapshot {
+        if self.at.elapsed() > Self::FRESH {
+            *self = Watch::new(self.mode);
+        }
+        &self.snap
+    }
 }
 
 impl Snapshot {

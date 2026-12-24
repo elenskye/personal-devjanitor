@@ -207,6 +207,11 @@ impl Sys {
         Some(p)
     }
 
+    /// This machine, not the sandbox.
+    pub(crate) fn is_real(&self) -> bool {
+        self.roots.is_none()
+    }
+
     /// The target of a symlink or junction at `win` (absolute Windows path), if it is one.
     pub fn link(&self, win: &str) -> Option<String> {
         let win = norm(win);
@@ -368,11 +373,12 @@ pub(crate) mod reg {
     use crate::win::from_wide;
     use windows::core::HSTRING;
     use windows::Win32::Foundation::{
-        ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND, WIN32_ERROR,
+        ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND, FILETIME, WIN32_ERROR,
     };
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
-        HKEY_LOCAL_MACHINE, KEY_READ, REG_BINARY, RRF_NOEXPAND, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+        RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW, HKEY,
+        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_BINARY, RRF_NOEXPAND, RRF_RT_REG_DWORD,
+        RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
     };
 
     const USER_ENV: &str = "Environment";
@@ -513,6 +519,19 @@ pub(crate) mod reg {
             let _ = RegCloseKey(key);
         }
         out
+    }
+
+    /// When `key` was last written (FILETIME).
+    pub fn written(root: HKEY, key: &str) -> Option<u64> {
+        let (mut k, mut at) = (HKEY::default(), FILETIME::default());
+        // SAFETY: the key is closed below; the out-pointer is to a live local.
+        unsafe {
+            RegOpenKeyExW(root, &HSTRING::from(key), None, KEY_READ, &mut k).ok().ok()?;
+            let r = RegQueryInfoKeyW(k, None, None, None, None, None, None, None, None, None, None, Some(&raw mut at));
+            let _ = RegCloseKey(k);
+            r.ok().ok()?;
+        }
+        Some(u64::from(at.dwHighDateTime) << 32 | u64::from(at.dwLowDateTime))
     }
 
     /// The names of `key`'s subkeys (at most [`MAX_KEYS`]), as far as they can be read.

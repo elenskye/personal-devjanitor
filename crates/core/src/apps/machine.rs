@@ -113,7 +113,7 @@ pub fn missing(uninstall: &str, there: &dyn Fn(&str) -> Option<bool>) -> bool {
 }
 
 #[cfg(windows)]
-pub use win::{forget_user, launch, package_there, procs, registered, remove_package};
+pub use win::{forget_user, launch, package_there, procs, registered, remove_package, written};
 
 #[cfg(not(windows))]
 mod other {
@@ -138,6 +138,9 @@ mod other {
     }
     pub fn registered(_: Root, _: &str) -> bool {
         false
+    }
+    pub fn written(_: Root, _: &str) -> Option<u64> {
+        None
     }
     pub fn package_there(_: &str) -> bool {
         false
@@ -267,6 +270,12 @@ mod win {
         let (hive, base) = base(root);
         let path = format!(r"{base}\{key}");
         reg::string(hive, &path, "DisplayName").is_some() || reg::string(hive, &path, "UninstallString").is_some()
+    }
+
+    /// When the entry was last written (FILETIME).
+    pub fn written(root: Root, key: &str) -> Option<u64> {
+        let (hive, base) = base(root);
+        reg::written(hive, &format!(r"{base}\{key}"))
     }
 
     /// Microsoft's publisher ids: what comes with Windows.

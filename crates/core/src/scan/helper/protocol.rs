@@ -406,6 +406,7 @@ impl Response {
                 kept: dec.u64()?,
                 first_error: if dec.u8()? != 0 { Some(dec.str32()?) } else { None },
                 left: Some(get_list(&mut dec)?.into_iter().collect()),
+                binned: None,
             }),
             tag::OUTPUT => {
                 let n = dec.buf.len();

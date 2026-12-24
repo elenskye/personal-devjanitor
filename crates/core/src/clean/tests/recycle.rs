@@ -30,7 +30,11 @@ fn recycle_bin_keeps_desktop_ini_without_failing() {
     tree.add_binned(&crate::scan::tree::Sums { len: 5000, alloc: 5000, files: 1, dirs: 0 });
     let failed = run::Outcome { errors: 1, ..run::Outcome::default() };
     assert!(run::prune(&mut tree.clone(), &place, &job, &failed).stayed >= 5000);
+    // emptied in Explorer before: nothing of that was freed here
+    let was_empty = run::Outcome { binned: Some(0), ..run::Outcome::default() };
+    let none = run::prune(&mut tree.clone(), &place, &job, &was_empty);
     let pruned = run::prune(&mut tree, &place, &job, &run::Outcome::default());
+    assert_eq!((none.stayed, none.freed + 5000), (0, pruned.freed));
     assert_eq!((pruned.stayed, tree.binned().alloc), (0, 0));
     assert!(pruned.freed >= 9000 + 5000);
     let (done, skipped) = run::report(&job, &run::Outcome::default(), &pruned);

@@ -101,6 +101,8 @@ pub struct Outcome {
     pub stopped: bool,
     /// Admin items, cleaned by the helper: what is still on disk (paths below the drive root, lower-case).
     pub left: Option<HashSet<String>>,
+    /// The real Recycle Bin: the bytes in it just before it was emptied.
+    pub binned: Option<u64>,
 }
 
 /// Another process has the file open (ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION).
@@ -181,6 +183,7 @@ pub fn execute(job: &Job, place: &Place, snap: &Snapshot, stop: &mut dyn FnMut()
         // the shell empties it in one go
         out.stopped = stop();
         if !out.stopped {
+            out.binned = bin_bytes(place.letter());
             if let Err(e) = empty_recycle_bin(place.letter()) {
                 fail(&mut out, e.to_string());
             }
@@ -718,7 +721,8 @@ pub fn prune(tree: &mut Tree, place: &Place, job: &Job, outcome: &Outcome) -> Pr
         } else if job.rule.id == "recycle-bin" {
             // what went there since the scan has no nodes to look for: it went with an emptying that worked
             let binned = if outcome.errors == 0 && !outcome.stopped && outcome.in_use.is_none() {
-                out.freed += tree.empty_binned().alloc;
+                // unless Explorer emptied it before
+                out.freed += tree.empty_binned().alloc.min(outcome.binned.unwrap_or(u64::MAX));
                 0
             } else {
                 tree.binned().alloc
@@ -847,6 +851,23 @@ fn space(letter: char) -> Option<(u64, u64)> {
         let _ = letter;
         None
     }
+}
+
+/// What is in this user's Recycle Bin of the drive.
+#[cfg(windows)]
+fn bin_bytes(letter: char) -> Option<u64> {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::{SHQueryRecycleBinW, SHQUERYRBINFO};
+    let root = crate::win::to_wide(format!("{letter}:\\"));
+    let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+    // SAFETY: `root` is NUL-terminated; `info` is sized.
+    unsafe { SHQueryRecycleBinW(PCWSTR(root.as_ptr()), &raw mut info) }.ok()?;
+    u64::try_from(info.i64Size).ok()
+}
+
+#[cfg(not(windows))]
+fn bin_bytes(_: char) -> Option<u64> {
+    None
 }
 
 #[cfg(windows)]

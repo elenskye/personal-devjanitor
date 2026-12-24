@@ -242,8 +242,10 @@ fn a_move_that_did_not_happen_leaves_no_empty_moved() {
     let o = Order { from: r"C:\data\app".into(), to: r"D:\Moved\app".into(), back: false, link: false };
     assert!(run(&o, (&k.c, &k.d), None, &|| Some(1), false, &NO, &mut |_| {}).is_err());
     assert!(!there(&k.p(r"D\Moved")));
-    // what else is in it stays, and so does the folder
+    // one that was there before stays, empty or not
     fs::create_dir(k.p(r"D\Moved")).unwrap();
+    assert!(run(&o, (&k.c, &k.d), None, &|| Some(1), false, &NO, &mut |_| {}).is_err());
+    assert!(there(&k.p(r"D\Moved")));
     fs::write(k.p(r"D\Moved\mine.txt"), b"mine").unwrap();
     assert!(run(&o, (&k.c, &k.d), None, &|| Some(1), false, &NO, &mut |_| {}).is_err());
     assert_eq!(fs::read(k.p(r"D\Moved\mine.txt")).unwrap(), b"mine");

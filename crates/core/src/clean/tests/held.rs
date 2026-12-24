@@ -102,7 +102,15 @@ fn held_folders() {
     };
     let mut children =
         [start(Path::new(r"C:\Windows\System32\PING.EXE"), &cwd.join("sub")), start(&ping, Path::new(r"C:\"))];
-    let got = [&cwd, &exe, &free].map(|d| run::held(d));
+    // a new process takes hold of its directory a moment after it was started
+    let t0 = std::time::Instant::now();
+    let got = loop {
+        let got = [&cwd, &exe, &free].map(|d| run::held(d));
+        if got == [true, true, false] || t0.elapsed().as_secs() >= 10 {
+            break got;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
     for c in &mut children {
         c.kill().unwrap();
         c.wait().unwrap();

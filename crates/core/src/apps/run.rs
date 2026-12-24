@@ -102,11 +102,35 @@ pub fn installer_said(app: &App, code: u32, sys: &Sys) -> String {
     }
 }
 
-/// `failed`: apps whose msiexec failed this session, with its code. Those nothing will uninstall any more (not
+/// A failure of msiexec, and the entry it was about: installed again, the app has the same id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MsiFailure {
+    code: u32,
+    written: Option<u64>,
+}
+
+impl MsiFailure {
+    pub fn new(app: &App, code: u32, sys: &Sys) -> MsiFailure {
+        MsiFailure { code, written: written(app, sys) }
+    }
+}
+
+/// When the app's entry was last written.
+fn written(app: &App, sys: &Sys) -> Option<u64> {
+    match &app.how {
+        How::Entry { root, key, .. } if sys.is_real() => machine::written(*root, key),
+        _ => None,
+    }
+}
+
+/// `failed`: apps whose msiexec failed this session. Those nothing will uninstall any more (not
 /// installed for Windows Installer, or their folder is gone) become broken entries: CLEAR is what is left.
-pub fn mark_hopeless(apps: &mut [App], failed: &HashMap<String, u32>, sys: &Sys) {
+pub fn mark_hopeless(apps: &mut [App], failed: &HashMap<String, MsiFailure>, sys: &Sys) {
     for a in apps {
-        let Some(&code) = failed.get(&a.id) else { continue };
+        let Some(&MsiFailure { code, written: then }) = failed.get(&a.id) else { continue };
+        if written(a, sys) != then {
+            continue;
+        }
         if code == MSI_UNKNOWN || (!MSI_LATER.contains(&code) && folder_gone(a, sys)) {
             a.broken = true;
             a.msi_error = Some(code);

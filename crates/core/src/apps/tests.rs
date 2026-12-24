@@ -1,5 +1,5 @@
 use super::residue::{find, recycle, Around, Residue};
-use super::run::{folder_gone, forget, installer_said, mark_hopeless, uninstall, Ctl, End};
+use super::run::{folder_gone, forget, installer_said, mark_hopeless, uninstall, Ctl, End, MsiFailure};
 use super::*;
 use crate::clean::leftovers::Installed;
 use crate::mode::Mode;
@@ -400,7 +400,7 @@ fn a_failed_msi_without_its_folder_can_only_be_cleared() {
 
     let marked = |name: &str, code: u32| {
         let mut apps = vec![w.app(name)];
-        let failed = [(apps[0].id.clone(), code)].into();
+        let failed = [(apps[0].id.clone(), MsiFailure::new(&apps[0], code, &w.sys))].into();
         mark_hopeless(&mut apps, &failed, &w.sys);
         apps.remove(0)
     };

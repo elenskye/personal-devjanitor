@@ -289,9 +289,11 @@ pub fn run(
     stop: &AtomicBool,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Moved, Fail> {
+    let had_home = places.1.path_of(HOME).is_ok_and(|p| engine::there(&p));
     let moved = carry_out(order, places, known, free, owners, stop, on);
-    // after a move back, and after a move there that was stopped or failed
-    if moved.is_ok() == order.back {
+    // after a move back, and after a move there that made it, then stopped or failed
+    let empty = if order.back { moved.is_ok() } else { moved.is_err() && !had_home };
+    if empty {
         drop_home(places.1, &order.to);
     }
     moved

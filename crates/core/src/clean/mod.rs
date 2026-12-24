@@ -498,6 +498,8 @@ pub struct CleanItem {
     pub default_on: bool,
     pub in_use: Option<String>,
     pub admin: bool,
+    /// Why it is this big and what stops it ([`rules::note`]).
+    pub note: Option<&'static str>,
 }
 
 /// The project's full path (what a process mentioning it holds).
@@ -549,6 +551,7 @@ pub fn items(tree: &Tree, scope: &Scope, drive_id: &str, found: &[Found], snap: 
                 default_on,
                 in_use: holder(tree, scope.letter, f, snap),
                 admin: f.rule.admin,
+                note: rules::note(f.rule.id, f.bytes),
             }
         })
         .collect();

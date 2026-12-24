@@ -1,7 +1,7 @@
 // Screenshots of the built app in ?mock, every page × dark/light, to compare with design/.shots/.
 //   pnpm build && pnpm shot [page …] [--size 1440x900] [--out .shots/app] [--states done,drill]
 // DISK is shot once per mock state (src/api/mock/backend.ts: first scan done error slow drill search disk-clean) → disk-<state>-<theme>.png;
-// CLEAN once per view (one done dupes big packs sys: R1-Clean, -Done, -Lists) → clean-<view>-<theme>.png;
+// CLEAN once per view (one done nvidia dupes big packs sys: R1-Clean, -Done, the shader cache note, -Lists) → clean-<view>-<theme>.png;
 // ENV once per view (done more none ask: R1-Env, -More, -None, R1-Env-Ask) → env-<view>-<theme>.png;
 // AGENT once per view (conv cards nokey error: R1-Agent, -Cards, -NoKey, the failed turn) → agent-<view>-<theme>.png;
 // SET twice (the page with its AGENT block, and the SKILL editor R1-Set-Skill) → set-<view>-<theme>.png.
@@ -31,6 +31,7 @@ const DRAWN = new Set(['done', 'drill', 'search', 'error', 'disk-clean']); // st
 const CLEAN = {
   one: { state: 'done', hash: 'clean', ready: '.dj-cl-band .dj-cl-b.is-on' },
   done: { state: 'clean-done', hash: 'clean', ready: '.dj-cl-res .dj-cl-skip' },
+  nvidia: { state: 'clean-nvidia', hash: 'clean', ready: '.dj-cl-note' },
   dupes: { state: 'clean-dupes', hash: 'clean/dupes', ready: '.dj-cl-dg .dj-cl-copy' },
   big: { state: 'done', hash: 'clean/big', ready: '.dj-cl-frow' },
   packs: { state: 'done', hash: 'clean/packs', ready: '.dj-cl-frow' },

@@ -74,6 +74,7 @@ fn rules_find_the_design_items() {
         "item",
         "name",
         "nodeId",
+        "note",
         "path",
         "rule",
     ];
@@ -371,4 +372,38 @@ fn env_from_windows_variables() {
     assert_eq!(Env::from_vars(|_| None, 0), Env { profile: None, system: None, now_ms: 0, msi: None });
     let sb = Env::for_mode(Mode::Sandbox);
     assert_eq!(sb.profile, Some(('C', r"Users\me".into())));
+}
+
+/// NVIDIA's cache past any normal size says why.
+#[test]
+fn a_huge_nvidia_cache_says_why() {
+    let note = |bytes: u64| {
+        let mut e: Vec<crate::scan::Entry> = Vec::new();
+        for (id, name) in ["", "Users", "me", "AppData", "Local", "NVIDIA", "DXCache", "a.nvph"].iter().enumerate() {
+            let alloc = if id == 7 { bytes } else { 0 };
+            e.push(crate::scan::Entry {
+                id: id as u64,
+                parent: id.saturating_sub(1) as u64,
+                name: (*name).to_owned(),
+                is_dir: id < 7,
+                len: alloc,
+                alloc,
+                modified: 0,
+                attrs: 0,
+                file_key: None,
+            });
+        }
+        let tree = Tree::build(Source::Walk, 0, e, None);
+        let mut labels = Labels::compute(&tree, &Protect::base());
+        let (env, s) = (env_in(0), Settings::default());
+        let scope = Scope { letter: 'C', env: &env, settings: &s, agent: &[] };
+        let found = mark(&tree, &mut labels, &scope);
+        let list = items(&tree, &scope, "C:", &found, &Snapshot::default());
+        assert_eq!((list.len(), list[0].bytes, list[0].default_on), (1, bytes, true));
+        list[0].note
+    };
+    assert_eq!(rules::NVIDIA_HUGE, 10 << 30);
+    assert_eq!(note((10 << 30) - 1), None);
+    assert!(note(10 << 30).unwrap().contains("管理 3D 设置"));
+    assert!(rules::note("gpu-amd", u64::MAX).is_none());
 }

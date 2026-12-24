@@ -391,7 +391,7 @@ pub const RULES: &[Rule] = &[
         id: "squirrel-old", group: App, name: "旧版本", admin: false, in_protected: false, default_on: true,
         find: Find::Squirrel, age: Age::Any, holders: NONE,
     },
-    // GPU shader caches: rebuilt by the driver (first game start after cleaning recompiles). Files a running
+    // GPU shader caches (gpu-nvidia: see also [`note`]): rebuilt by the driver (first game start after cleaning recompiles). Files a running
     // game holds just stay (reported as partly failed).
     Rule { default_on: true, ..at("gpu-nvidia", App, "NVIDIA 着色器缓存", Profile, &[
         r"AppData\Local\NVIDIA\DXCache",
@@ -596,6 +596,17 @@ pub fn list_with(agent: &[&'static Rule]) -> Vec<CleanRule> {
         .collect();
     out.sort_by_key(|r| Group::ALL.iter().position(|&g| g == r.group));
     out
+}
+
+/// NVIDIA's shader cache from here on isn't a normal one: the driver's own limit is a few GB, unless its owner
+/// set 着色器缓存大小 to 无限制.
+pub const NVIDIA_HUGE: u64 = 10 << 30;
+
+/// What to say about an item of `bytes`: why it is that much and what stops it.
+pub fn note(rule: &str, bytes: u64) -> Option<&'static str> {
+    (rule == "gpu-nvidia" && bytes >= NVIDIA_HUGE).then_some(
+        "「着色器缓存大小」多半是无限制，清了还会涨回来。到 NVIDIA 控制面板 → 管理 3D 设置 → 着色器缓存大小，改成 10 GB",
+    )
 }
 
 #[cfg(test)]

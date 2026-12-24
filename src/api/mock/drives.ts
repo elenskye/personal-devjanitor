@@ -42,7 +42,10 @@ const MB = (n: number) => n / 1024;
 const ENV_USER = 4.2 + 2.6 + 0.9 + 1.5 + 6.3 + 2.8 + MB(752 + 374 + 214 + 306 + 712);
 const ENV_PF = MB(338 + 301 + 276 + 236 + 418 + 262 + 358 + 47 + 34);
 
-const C_SPEC = (flatCount: number): Spec => d('C:', [
+/** NVIDIA's shader cache without a limit (?mock&state=clean-nvidia): on top of the design's C:. */
+export const NVIDIA_GB = 23.4;
+
+const C_SPEC = (flatCount: number, nvidia: boolean): Spec => d('C:', [
   d('Users', [
     d('me', [
       d('AppData', [
@@ -64,6 +67,7 @@ const C_SPEC = (flatCount: number): Spec => d('C:', [
           d('pip', [g('cache', 1.4, 12, A)], { cat: 'cache' }),
           d('Android', [d('Sdk', [d('platforms', [g('android-36', 1.2, 8)]), g('system-images', 3.0, 6)])], { cat: 'dev' }),
           g('DevJanitor', 0.05, 2, { cat: 'app', lock: 'tree' }),
+          ...(nvidia ? [d('NVIDIA', [g('DXCache', NVIDIA_GB, 24, A)], { cat: 'cache' })] : []),
         ], { lock: 'self' }),
         d('Roaming', [
           g('Code', 2.2, 12), g('Slack', 1.3, 8), g('discord', 1.1, 8), g('npm', 0.6, 6),
@@ -325,6 +329,6 @@ function build(spec: Spec, budget: number): FakeTree {
 export const DEFAULT_NODES = 200_000;
 
 /** C: with about `nodes` nodes (at least the skeleton); the camera roll is 100 k files once the budget allows. */
-export const buildC = (nodes = DEFAULT_NODES) => build(C_SPEC(nodes >= 150_000 ? 100_000 : Math.max(50, Math.floor(nodes * 0.3))), nodes);
+export const buildC = (nodes = DEFAULT_NODES, nvidia = false) => build(C_SPEC(nodes >= 150_000 ? 100_000 : Math.max(50, Math.floor(nodes * 0.3)), nvidia), nodes);
 export const buildD = (nodes = DEFAULT_NODES) => build(D_SPEC(), Math.max(3000, Math.min(60_000, Math.floor(nodes / 4))));
 export const buildE = () => build(E_SPEC(), 3000);

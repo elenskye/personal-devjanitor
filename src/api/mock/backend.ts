@@ -8,16 +8,17 @@
 //   disk-clean      = done, the map in its CLEAN look (R1-Disk-Clean)
 //   clean-done      = done; CLEAN runs the board's selection at once (R1-Clean-Done, see pages/clean/demo.ts)
 //   clean-dupes     = done + a finished duplicate search (R1-Clean-Lists)
+//   clean-nvidia    = done + NVIDIA's shader cache grown huge on C: (the item's note)
 import type { CmdError, Drive, ItemApi, Page, RecycleResult, Row, ScanApi, ScanEvent, ScanPlace, ScanProgress, ScanSummary, SearchQuery, Settings, SortKey } from '../types';
 import { MOCK_DRIVES, mockSettings } from '../mock';
 import { MockClean } from './clean';
-import { buildC, buildD, buildE, DEFAULT_NODES } from './drives';
+import { buildC, buildD, buildE, DEFAULT_NODES, NVIDIA_GB } from './drives';
 import type { FakeTree } from './tree';
 
-export type MockState = 'first' | 'scan' | 'done' | 'error' | 'slow' | 'drill' | 'search' | 'disk-clean' | 'clean-done' | 'clean-dupes';
+export type MockState = 'first' | 'scan' | 'done' | 'error' | 'slow' | 'drill' | 'search' | 'disk-clean' | 'clean-done' | 'clean-dupes' | 'clean-nvidia';
 export interface MockConfig { state: MockState; nodes: number; /** scan speed factor: 2 = twice as fast */ speed: number }
-const STATES: readonly MockState[] = ['first', 'scan', 'done', 'error', 'slow', 'drill', 'search', 'disk-clean', 'clean-done', 'clean-dupes'];
-const SCANNED: readonly MockState[] = ['done', 'drill', 'search', 'disk-clean', 'clean-done', 'clean-dupes'];
+const STATES: readonly MockState[] = ['first', 'scan', 'done', 'error', 'slow', 'drill', 'search', 'disk-clean', 'clean-done', 'clean-dupes', 'clean-nvidia'];
+const SCANNED: readonly MockState[] = ['done', 'drill', 'search', 'disk-clean', 'clean-done', 'clean-dupes', 'clean-nvidia'];
 
 export function configFrom(search: string): MockConfig {
   const p = new URLSearchParams(search);
@@ -54,6 +55,7 @@ export class MockBackend implements ScanApi, ItemApi {
       freeOf: (id) => this.drive(id).totalBytes - this.usedOf(id), changed: (id, deleted) => this.changed(id, deleted),
     });
     const s = cfg.state;
+    if (s === 'clean-nvidia') this.used.set('C:', this.usedOf('C:') + NVIDIA_GB * 1024 * MiB);
     if (SCANNED.includes(s)) this.store('C:', 2400, Date.now() - 12 * 60_000);
     if (s === 'error') this.store('C:', 2600, Date.now() - 3 * 864e5 - 2 * 3600e3);
     if (s === 'clean-dupes') this.clean.presetDupes(['C:']);
@@ -87,7 +89,7 @@ export class MockBackend implements ScanApi, ItemApi {
     let t = this.trees.get(id);
     if (!t) {
       const n = this.cfg.nodes;
-      t = id === 'C:' ? buildC(n) : id === 'D:' ? buildD(n) : buildE();
+      t = id === 'C:' ? buildC(n, this.cfg.state === 'clean-nvidia') : id === 'D:' ? buildD(n) : buildE();
       this.trees.set(id, t);
     }
     return t;

@@ -35,6 +35,9 @@ const ON = new Set([
   'windows-temp', 'windows-update', 'delivery-optimization', 'system-wer', 'system-logs', 'system-dumps', 'installer-orphans', 'update-leftovers',
 ]);
 const RULE = new Map(RULES.map((x) => [x.id, x]));
+/** Rust: clean::rules::note. */
+const NVIDIA_HUGE = 10 * 1024 ** 3;
+const NVIDIA_NOTE = '「着色器缓存大小」多半是无限制，清了还会涨回来。到 NVIDIA 控制面板 → 管理 3D 设置 → 着色器缓存大小，改成 10 GB';
 
 const ME = 'C:\\Users\\me', PJ = `${ME}\\Projects`, LOC = `${ME}\\AppData\\Local`;
 interface Spec {
@@ -65,6 +68,7 @@ const SPECS: readonly Spec[] = [
   { rule: 'chrome', path: `${LOC}\\Google\\Chrome\\User Data`, use: 'chrome.exe' },
   { rule: 'jetbrains', path: `${LOC}\\JetBrains` },
   { rule: 'edge', path: `${LOC}\\Microsoft\\Edge` },
+  { rule: 'gpu-nvidia', path: `${LOC}\\NVIDIA` }, // only with ?mock&state=clean-nvidia
   { rule: 'dell-snapshots', path: 'C:\\ProgramData\\Dell\\SARemediation\\SystemRepair\\Snapshots' },
   { rule: 'user-temp', path: `${LOC}\\Temp`, keep: { reason: 'protected', detail: 'Temp\\DevJanitor', bytes: 38 * MiB } },
   { rule: 'recycle-bin', path: 'C:\\$Recycle.Bin' },
@@ -171,10 +175,12 @@ export class MockClean {
       const rule = RULE.get(spec.rule)!, proj = rule.group === 'proj';
       const path = t.path(id), parts = path.split('\\');
       const use = this.inUse.get(spec.path) ?? null;
+      const bytes = targets.reduce((a, x) => a + t.alloc[x], 0);
       return {
         id: `${rule.id}:${id}`, rule: rule.id, group: rule.group, name: proj ? parts[parts.length - 2] : rule.name, item: proj ? parts[parts.length - 1] : null,
-        driveId, nodeId: id, path, bytes: targets.reduce((a, x) => a + t.alloc[x], 0), idleDays: proj ? spec.idle ?? null : null,
+        driveId, nodeId: id, path, bytes, idleDays: proj ? spec.idle ?? null : null,
         defaultOn: rule.group === 'dl' || ON.has(rule.id) || (proj && (spec.idle ?? 0) >= s.idleDays), inUse: use, admin: rule.admin,
+        note: rule.id === 'gpu-nvidia' && bytes >= NVIDIA_HUGE ? NVIDIA_NOTE : null,
       };
     }).filter((i) => i.bytes > 0);
     return items.sort((a, b) => CLEAN_GROUPS.indexOf(a.group) - CLEAN_GROUPS.indexOf(b.group));

@@ -55,6 +55,9 @@
 .dj-cl-l1 .dj-name{color:var(--color-text);font-weight:400}
 .dj-cl-item{color:var(--color-text-2)}
 .dj-cl-where{color:var(--color-text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* under its row, from the name's left edge (check 16 + gap 12 + padding 8) */
+.dj-cl-note{display:flex;gap:var(--space-3);margin:0;padding:0 var(--space-4) var(--space-4) 36px;color:var(--color-text-2)}
+.dj-cl-note .pk-i{flex:none;margin-top:3px}
 .dj-cl-idle{display:flex;align-items:center;gap:var(--space-3);justify-content:flex-end;color:var(--color-text-3);white-space:nowrap}
 .dj-cl-idle.is-old{color:var(--color-text)}
 .dj-cl-idle .pk-tag,.dj-cl .dj-tag-sm{height:17px;padding:0 5px;gap:3px;font-size:12px;flex:none}

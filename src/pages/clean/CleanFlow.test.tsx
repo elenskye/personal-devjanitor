@@ -36,6 +36,17 @@ beforeEach(() => { resetMockBackend({ state: 'done', nodes: 4000, speed: 50 }); 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('ONE-CLICK', () => {
+  it("a huge NVIDIA shader cache says how big, why and where to limit it; it is cleaned as ever", async () => {
+    resetMockBackend({ state: 'clean-nvidia', nodes: 4000, speed: 50 });
+    const { clean, drive } = await setup();
+    clean.loadItems(C);
+    await vi.waitFor(() => expect(clean.get().one[C]?.items).toBeTruthy());
+    expect(clean.get().one[C]!.items!.filter((i) => i.note).map((i) => i.rule)).toEqual(['gpu-nvidia']);
+    render(<Shell><OneClick store={clean} drives={[drive]} idleDays={30} /></Shell>);
+    const row = screen.getAllByRole('checkbox').find((b) => b.textContent?.includes('NVIDIA'))!;
+    expect(row.getAttribute('aria-checked')).toBe('true');
+    expect(row.nextElementSibling!.textContent).toMatch(/^占了 23\.4 GB：.*无限制.*NVIDIA 控制面板 → 管理 3D 设置 → 着色器缓存大小/);
+  });
   it('in-use rows cannot be checked, admin rows are by default where the rule says so; CLEAN asks once, then runs and shows the result', async () => {
     const { clean, drive } = await setup();
     clean.loadItems(C);

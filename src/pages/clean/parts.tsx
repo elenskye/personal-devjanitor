@@ -49,7 +49,7 @@ function Idle({ i, idleDays }: { i: CleanItem; idleDays: number }) {
 /** One cleanable item: check · name / where · idle, in use or admin · size; `drive`: its drive as a tag (several drives in one list). */
 export function ItemRow({ i, on, idleDays, toggle, drive }: { i: CleanItem; on: boolean; idleDays: number; toggle: () => void; drive?: boolean }) {
   const off = !!i.inUse;
-  return (
+  const row = (
     <button type="button" className={`dj-cl-row${off ? ' is-off' : ''}`} role="checkbox" aria-checked={on && !off} aria-disabled={off} onClick={off ? undefined : toggle}>
       <Check state={on && !off ? 'on' : 'off'} />
       <span className="dj-cl-what">
@@ -60,6 +60,7 @@ export function ItemRow({ i, on, idleDays, toggle, drive }: { i: CleanItem; on: 
       <span className="dj-code dj-cl-sz">{formatSize(i.bytes)}</span>
     </button>
   );
+  return i.note ? <>{row}<p className="dj-cl-note t-small"><i className="pk-i pk-i--bang pk-i--12" /><span>占了 {formatSize(i.bytes)}：{i.note}</span></p></> : row;
 }
 
 export interface GroupHeadProps {

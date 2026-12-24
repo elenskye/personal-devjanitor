@@ -245,6 +245,8 @@ export interface CleanItem {
   /** Who holds it now (`node.exe`, `chrome.exe`); null = free. Checked again right before deleting. */
   inUse: string | null;
   admin: boolean;
+  /** Why it is this big and what stops it (NVIDIA's shader cache from 10 GB on); else null. */
+  note: string | null;
 }
 
 export type SkipReason = 'inUse' | 'protected' | 'private' | 'gone' | 'failed';

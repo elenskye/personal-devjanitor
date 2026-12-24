@@ -8,8 +8,8 @@ use crate::agent::{date, full, resolve, size, with_view, ScanView};
 use crate::clean;
 use crate::mode::Mode;
 use crate::scan::labels::{Cat, CleanMark};
-use crate::scan::query::{self, filetime_ms, SearchQuery};
-use crate::scan::tree::{NodeId, Tree};
+use crate::scan::query::{self, filetime_ms, newest_below, SearchQuery};
+use crate::scan::tree::NodeId;
 use serde_json::{json, Value};
 
 fn scanned_ids(c: &Ctx) -> Vec<String> {
@@ -107,31 +107,6 @@ fn mark_word(m: Option<CleanMark>) -> Option<&'static str> {
         Some(CleanMark::Ask) => Some("ask"),
         None => None,
     }
-}
-
-/// The newest file time (Unix ms) below `id`, looking at most `cap` nodes.
-fn newest_below(tree: &Tree, id: NodeId, cap: usize) -> i64 {
-    let mut best = 0u64;
-    let mut stack = vec![id];
-    let mut seen = 0;
-    while let Some(x) = stack.pop() {
-        for &k in tree.children(x) {
-            seen += 1;
-            if seen > cap {
-                return filetime_ms(best);
-            }
-            let n = tree.node(k);
-            if n.is_dir {
-                stack.push(k);
-            } else {
-                best = best.max(n.modified);
-            }
-        }
-    }
-    if best == 0 {
-        best = tree.node(id).modified;
-    }
-    filetime_ms(best)
 }
 
 /// Installers and archives below `id` (files, by extension; privacy folders left out): their bytes and the

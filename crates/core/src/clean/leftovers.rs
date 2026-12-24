@@ -11,7 +11,7 @@ use crate::env::sys::within;
 use crate::mode::Mode;
 use crate::scan::engine::full_path;
 use crate::scan::labels::Labels;
-use crate::scan::query::filetime_ms;
+use crate::scan::query::newest_below;
 use crate::scan::tree::{NodeId, Tree};
 use serde::Serialize;
 use std::collections::HashSet;
@@ -324,23 +324,6 @@ pub fn expand_vars(s: &str) -> String {
     out
 }
 
-/// Unix ms of the newest file below `id` (the folder's own time if it holds none).
-fn newest(tree: &Tree, id: NodeId) -> i64 {
-    let mut best = 0;
-    let mut stack = vec![id];
-    while let Some(x) = stack.pop() {
-        for &k in tree.children(x) {
-            let n = tree.node(k);
-            if n.is_dir {
-                stack.push(k);
-            } else {
-                best = best.max(n.modified);
-            }
-        }
-    }
-    filetime_ms(if best > 0 { best } else { tree.node(id).modified })
-}
-
 /// Names below the Start menus (shortcuts without `.lnk`, their folders), normalized.
 fn start_menu(tree: &Tree, scope: &Scope) -> Vec<String> {
     let mut roots = Vec::new();
@@ -445,7 +428,7 @@ pub fn leftovers(tree: &Tree, labels: &Labels, scope: &Scope, installed: &Instal
         if known.claims(&path.to_lowercase(), name) {
             continue;
         }
-        let modified = newest(tree, k);
+        let modified = newest_below(tree, k, usize::MAX);
         let idle = ((scope.env.now_ms - modified).max(0) / DAY_MS) as u32;
         if modified > 0 && idle < IDLE_DAYS {
             continue;

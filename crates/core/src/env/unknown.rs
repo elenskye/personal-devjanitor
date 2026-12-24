@@ -8,7 +8,7 @@ use super::ctx::Ctx;
 use super::{EnvRef, EnvUnknown, UNKNOWN_MIN};
 use crate::clean::rules::{Base, Find, RULES};
 use crate::clean::{self, expand, find_below, Scope};
-use crate::scan::query::filetime_ms;
+use crate::scan::query::newest_below;
 use crate::scan::tree::NodeId;
 use crate::settings::Settings;
 use std::collections::HashSet;
@@ -165,28 +165,11 @@ pub(crate) fn find(c: &Ctx, claims: &[String], clean_env: &clean::Env, settings:
                 name: tree.name(k).to_owned(),
                 path: crate::scan::engine::full_path(d.letter, &tree.path(k)),
                 bytes,
-                modified: newest(tree, k),
+                modified: newest_below(tree, k, usize::MAX),
                 node: EnvRef { drive_id: d.drive_id.to_owned(), node_id: k },
             });
         }
     }
     out.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
     out
-}
-
-/// Unix ms of the newest file below `id` (the folder's own time if it holds none).
-fn newest(tree: &crate::scan::tree::Tree, id: NodeId) -> i64 {
-    let mut best = 0;
-    let mut stack = vec![id];
-    while let Some(x) = stack.pop() {
-        for &k in tree.children(x) {
-            let n = tree.node(k);
-            if n.is_dir {
-                stack.push(k);
-            } else {
-                best = best.max(n.modified);
-            }
-        }
-    }
-    filetime_ms(if best > 0 { best } else { tree.node(id).modified })
 }

@@ -117,6 +117,32 @@ pub fn filetime_ms(ft: u64) -> i64 {
     ((ft / 10_000) as i64 - 11_644_473_600_000).max(0)
 }
 
+/// Unix ms of the newest file below `id` (the folder's own time if it holds none), looking at most `cap`
+/// nodes.
+pub(crate) fn newest_below(tree: &Tree, id: NodeId, cap: usize) -> i64 {
+    let mut best = 0u64;
+    let mut stack = vec![id];
+    let mut seen = 0;
+    while let Some(x) = stack.pop() {
+        for &k in tree.children(x) {
+            seen += 1;
+            if seen > cap {
+                return filetime_ms(best);
+            }
+            let n = tree.node(k);
+            if n.is_dir {
+                stack.push(k);
+            } else {
+                best = best.max(n.modified);
+            }
+        }
+    }
+    if best == 0 {
+        best = tree.node(id).modified;
+    }
+    filetime_ms(best)
+}
+
 /// `C` + `Users\me` → `C:\Users\me`; the root → `C:\`.
 fn full_path(letter: char, tree: &Tree, id: NodeId) -> String {
     super::engine::full_path(letter, &tree.path(id))

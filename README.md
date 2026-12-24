@@ -16,8 +16,8 @@ Windows 10 / 11（64 位）。从 [Releases](https://github.com/elenskye/persona
 | 文档 | 内容 |
 |---|---|
 | [交接](HANDOFF.md) | 现在到哪、没做完的、等你做的 |
-| [开发路线](docs/roadmap.md) | 各版本的计划、以后做什么 |
+| [开发路线](docs/roadmap.md) | 计划和做完的版本 |
 | [需求](docs/requirements.md) | 功能做什么、定过的决定 |
-| [做法](docs/architecture.md) | 技术上怎么做、怎么验证、正式版怎么出 |
-| [验收](docs/testing.md) | 在 Windows 电脑上验什么、怎么出正式版 |
+| [做法](docs/architecture.md) | 为什么这么做、怎么验证、正式版怎么出 |
+| [验收](docs/testing.md) | 在 Windows 电脑上验什么 |
 | [CLAUDE.md](CLAUDE.md) | 给 Agent 的规则 |

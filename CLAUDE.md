@@ -5,7 +5,7 @@ DevJanitor（仓库 personal-devjanitor）：只给我一个人用的 Windows �
 ## 开工前
 
 1. **每次开发前先问我这次属于哪种程度**（见「版本」），定了版本号再动手。
-2. 读 `HANDOFF.md`（现在到哪、没做完的、等我做的）、`docs/roadmap.md`（Phase 计划）和 `docs/requirements.md` 里要动的那几节；按需读 `docs/architecture.md`（做法和为什么）。
+2. 读 `HANDOFF.md` 和 `docs/requirements.md` 里要动的那几节；有 Phase 计划时读 `docs/roadmap.md`；动手前读 `docs/architecture.md` 对应的那节。
 
 ## 版本
 
@@ -34,15 +34,15 @@ DevJanitor（仓库 personal-devjanitor）：只给我一个人用的 Windows �
 
 ## 文档规则
 
-- 给我看的（`README.md`、`CLAUDE.md`、`AGENTS.md`、`HANDOFF.md`、`docs/`）：全中文、越短越好，只写现状、规则和决定，不写变更历史。代码、注释、脚本、提交信息按 Agent 效率最高的方式写。
+- 给我看的（`README.md`、`CLAUDE.md`、`AGENTS.md`、`HANDOFF.md`、`docs/`）：全中文、越短越好，只写现状、规则和决定，不写变更历史，也不写 Agent 看代码就知道的。代码、注释、脚本、提交信息按 Agent 效率最高的方式写。
 - **一件事只写在一处**，别处要提只写「见某文档某节」：
 
 | 文件 | 管什么 |
 |---|---|
 | `README.md` | 是什么、怎么装、怎么用 |
 | `CLAUDE.md` | 给 Agent 的规则（本文件） |
-| `HANDOFF.md` | 现状、没做完的、等我做的、要留意的（每轮更新） |
+| `HANDOFF.md` | 现在到哪、没做完的、等我做的、干活时要留意的（每轮更新） |
 | `docs/roadmap.md` | Phase 计划、以后做什么、做完的版本 |
 | `docs/requirements.md` | 功能做什么、我的决定 |
-| `docs/architecture.md` | 做法和为什么、怎么验证、正式版怎么出 |
-| `docs/testing.md` | Windows 本机验收清单、出正式版的步骤 |
+| `docs/architecture.md` | 为什么这么做、踩过的坑、怎么验证、正式版怎么出 |
+| `docs/testing.md` | Windows 本机验收清单 |

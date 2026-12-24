@@ -11,20 +11,20 @@ import type { DiskStore } from '../disk/store';
 import { applyCheck, carried, copyKey, editsOf, type Edits, fixPicks, merge, mergedId, picked, splitId, toggleCopy, toggleGroup, toggleItem } from './select';
 
 export type View = 'one' | 'big' | 'dupes' | 'packs' | 'left' | 'sys';
-export type PickList = 'big' | 'packs' | 'left';
-export const LIST_LIMIT = 500;
+type PickList = 'big' | 'packs' | 'left';
+const LIST_LIMIT = 500;
 
 export interface OneClick { key: string; items: CleanItem[] | null; error: string | null; picks: ReadonlySet<string>; checking: boolean; /** The owner's changes to the checks of the lists before this one. */ edits: Edits; /** The scan the items come from. */ scannedAt: number }
 export interface Loaded<T> { key: string; data: T | null; error: string | null }
 /** One run: a part per drive cleaned; `items` (merged ids) as they were before. */
 export interface Report { parts: { driveId: string; report: CleanReport }[]; items: CleanItem[]; at: number; tookMs: number }
-export interface Dupes { phase: 'idle' | 'run' | 'done' | 'error'; progress: DupeProgress | null; result: DupeResult | null; picks: ReadonlySet<string>; error: string | null; drives: string[] }
+interface Dupes { phase: 'idle' | 'run' | 'done' | 'error'; progress: DupeProgress | null; result: DupeResult | null; picks: ReadonlySet<string>; error: string | null; drives: string[] }
 
 /** What a SLIM came to. It is judged by WinSxS's own size (the drive's free space moves with whatever else writes to it):
  *  `before` from the scan it started on, `after` from the first scan newer than `scannedAt` (null until that one is in). */
 export interface Slimmed extends SlimReport { driveId: string; before: number; after: number | null; scannedAt: number }
 /** SLIM on WinSxS: the run (percent: null until DISM says one), what the last one of this session came to. */
-export interface Slim { run: { percent: number | null; stopping: boolean } | null; last: Slimmed | null; error: string | null }
+interface Slim { run: { percent: number | null; stopping: boolean } | null; last: Slimmed | null; error: string | null }
 
 export interface CleanState {
   rules: CleanRule[] | null;

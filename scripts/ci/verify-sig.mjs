@@ -14,7 +14,7 @@ const b64lines = (text) =>
     .split(/\r?\n/)
     .filter((l) => l.length);
 
-export function verifySig({ data, sig, pubkey }) {
+function verifySig({ data, sig, pubkey }) {
   const pk = Buffer.from(b64lines(pubkey).find((l) => !l.startsWith('untrusted comment:')) ?? '', 'base64');
   if (pk.length !== 42 || pk.subarray(0, 2).toString() !== 'Ed') throw new Error('not a minisign public key');
   const keyId = pk.subarray(2, 10);

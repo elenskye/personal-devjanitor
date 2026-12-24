@@ -3,7 +3,7 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-export type SlotName = 'topRight' | 'stripLeft';
+type SlotName = 'topRight' | 'stripLeft';
 export type SlotTargets = Partial<Record<SlotName, HTMLElement | null>>;
 
 export const SlotContext = createContext<SlotTargets>({});

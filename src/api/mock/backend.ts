@@ -17,12 +17,12 @@ import { MockClean } from './clean';
 import { buildC, buildD, buildE, DEFAULT_NODES, NVIDIA_GB } from './drives';
 import type { FakeTree } from './tree';
 
-export type MockState = 'first' | 'scan' | 'done' | 'error' | 'slow' | 'drill' | 'search' | 'disk-clean' | 'clean-done' | 'clean-dupes' | 'clean-nvidia';
-export interface MockConfig { state: MockState; nodes: number; /** scan speed factor: 2 = twice as fast */ speed: number }
+type MockState = 'first' | 'scan' | 'done' | 'error' | 'slow' | 'drill' | 'search' | 'disk-clean' | 'clean-done' | 'clean-dupes' | 'clean-nvidia';
+interface MockConfig { state: MockState; nodes: number; /** scan speed factor: 2 = twice as fast */ speed: number }
 const STATES: readonly MockState[] = ['first', 'scan', 'done', 'error', 'slow', 'drill', 'search', 'disk-clean', 'clean-done', 'clean-dupes', 'clean-nvidia'];
 const SCANNED: readonly MockState[] = ['done', 'drill', 'search', 'disk-clean', 'clean-done', 'clean-dupes', 'clean-nvidia'];
 
-export function configFrom(search: string): MockConfig {
+function configFrom(search: string): MockConfig {
   const p = new URLSearchParams(search);
   const s = p.get('state') as MockState;
   const nodes = Number(p.get('nodes'));
@@ -30,8 +30,8 @@ export function configFrom(search: string): MockConfig {
   return { state: STATES.includes(s) ? s : 'done', nodes: nodes >= 1000 ? Math.min(nodes, 5_000_000) : DEFAULT_NODES, speed: speed > 0 ? speed : 1 };
 }
 
-export const HELPER_LOG = 'devjanitor.exe --scan-helper C:\nexit 0xC0000005 · 00:01.5\npipe closed · C:\\Windows\\WinSxS';
-export const SLOW_DENIED = ['C:\\System Volume Information', 'C:\\Windows\\CSC'];
+const HELPER_LOG = 'devjanitor.exe --scan-helper C:\nexit 0xC0000005 · 00:01.5\npipe closed · C:\\Windows\\WinSxS';
+const SLOW_DENIED = ['C:\\System Volume Information', 'C:\\Windows\\CSC'];
 
 interface Running { driveId: string; timer: ReturnType<typeof setInterval> | null; source: 'mft' | 'walk' }
 

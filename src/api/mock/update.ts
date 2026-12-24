@@ -3,9 +3,9 @@
 import { MiB } from '../../lib/size';
 import type { UpdateApi, UpdateInfo, UpdateStatus } from '../types';
 
-export const MOCK_UPDATE_NOTES = '清理页：重复文件按修改时间排序\n修了扫描取消后进度条不归零\nAgent 的提议卡片更紧凑';
+const MOCK_UPDATE_NOTES = '清理页：重复文件按修改时间排序\n修了扫描取消后进度条不归零\nAgent 的提议卡片更紧凑';
 
-export function mockUpdateStart(param: string | null, now = Date.now()): UpdateStatus | null {
+function mockUpdateStart(param: string | null, now = Date.now()): UpdateStatus | null {
   const checkedAt = now - 60_000;
   switch (param) {
     case 'latest': return { state: 'latest', checkedAt };

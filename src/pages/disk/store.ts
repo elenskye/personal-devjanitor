@@ -10,8 +10,8 @@ import type { Look } from './mapDraw';
 export type Sel = { kind: 'node'; id: number } | { kind: 'gap' };
 export interface Run { driveId: string; progress: ScanProgress | null; startedAt: number; restart?: boolean }
 export interface Fail { driveId: string; code: string; message: string; frac: number | null; source: 'mft' | 'walk' }
-export interface SearchState { text: string; result: SearchResult | null; busy: boolean }
-export interface TypeLit { cat: Cat; ext: string; lit: ReadonlySet<number> }
+interface SearchState { text: string; result: SearchResult | null; busy: boolean }
+interface TypeLit { cat: Cat; ext: string; lit: ReadonlySet<number> }
 export interface View {
   root: number;
   sel: Sel | null;
@@ -23,8 +23,8 @@ export interface View {
   /** Bumped to ask the tree to scroll the selection into view (map click, search hit). */
   locate: number;
 }
-export interface Toast { id: number; text: string; tone: 'ok' | 'bad' }
-export interface DiskState {
+interface Toast { id: number; text: string; tone: 'ok' | 'bad' }
+interface DiskState {
   loaded: boolean;
   mode: Mode | null;
   drives: Drive[];
@@ -48,7 +48,7 @@ export interface DiskState {
   toast: Toast | null;
 }
 
-export const freshView = (): View => ({ root: 0, sel: null, selInfo: null, expanded: new Set(), search: null, types: null, locate: 0 });
+const freshView = (): View => ({ root: 0, sel: null, selInfo: null, expanded: new Set(), search: null, types: null, locate: 0 });
 
 /** Scan progress 0…1: bytes / the volume's used bytes, else done / total. */
 export function progressFrac(p: ScanProgress | null, used: number | null | undefined): number {

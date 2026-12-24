@@ -3,7 +3,7 @@ import { CATS, MAP_ASK, MAP_AUTO, MAP_CUT, MAP_DIR, MAP_LOCK, MAP_PRIVATE, MAP_R
 
 /** Local flag (above the MAP_* bits): the 「差额」 block (used bytes the tree can't account for), drawn hatched at the drive root only. */
 export const MAP_GAP = 1 << 12;
-export const GAP_ID = -1;
+const GAP_ID = -1;
 
 export interface MapModel {
   data: MapData;

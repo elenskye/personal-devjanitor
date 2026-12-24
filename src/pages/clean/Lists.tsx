@@ -38,7 +38,7 @@ export function age(ms: number, now = Date.now()) {
   return m < 24 ? `${m} 个月` : `${Math.floor(m / 12)} 年`;
 }
 
-export const SYS_NOTE: Record<SystemItem['kind'], string> = {
+const SYS_NOTE: Record<SystemItem['kind'], string> = {
   pagefile: '虚拟内存：在系统设置里调小或换到别的盘',
   hiberfil: '休眠文件：关休眠可去掉',
   swapfile: '跟着虚拟内存走',

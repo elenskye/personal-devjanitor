@@ -10,9 +10,9 @@ import { Px } from './icons';
 import { useDisk, type DiskStore } from './store';
 import { entryAt, flatIndexOf, flatten, PAGE, TreeCache } from './treeData';
 
-export const ROW = 23;
+const ROW = 23;
 
-export function useWinH() {
+function useWinH() {
   const [h, setH] = useState(() => (typeof window === 'undefined' ? 900 : window.innerHeight));
   useEffect(() => {
     const on = () => setH(window.innerHeight);
@@ -23,7 +23,7 @@ export function useWinH() {
 }
 
 /** Path → crumb segments with their ids (chain from the drive root). */
-export function Crumb({ info, onGo, onUp }: { info: NodeInfo; onGo: (id: number, from: number) => void; onUp: () => void }) {
+function Crumb({ info, onGo, onUp }: { info: NodeInfo; onGo: (id: number, from: number) => void; onUp: () => void }) {
   const segs = info.path.replace(/\\$/, '').split('\\');
   const last = segs.length - 1;
   // The head also holds the size chip and three buttons, so deep paths show `… › here` (the drive is lit in the top bar);

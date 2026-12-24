@@ -6,9 +6,9 @@ import type { AgentCard, AgentContext, AgentKeys, AgentState, AgentTurn, Api, Ca
 import { errOf } from '../../lib/errors';
 import { providerOf } from '../../lib/models';
 
-export type PanelMode = 'none' | 'open' | 'tab';
+type PanelMode = 'none' | 'open' | 'tab';
 
-export interface AgentUi {
+interface AgentUi {
   loaded: boolean;
   /** The chosen model's Key is there. */
   keySet: boolean;

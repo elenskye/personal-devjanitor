@@ -63,7 +63,7 @@ export function ItemRow({ i, on, idleDays, toggle, drive }: { i: CleanItem; on: 
   return i.note ? <>{row}<p className="dj-cl-note t-small"><i className="pk-i pk-i--bang pk-i--12" /><span>占了 {formatSize(i.bytes)}：{i.note}</span></p></> : row;
 }
 
-export interface GroupHeadProps {
+interface GroupHeadProps {
   g: CleanGroup; state: Tri; on: number; total: number; can: boolean; toggle: () => void;
   note?: ReactNode;
   /** Done view: the group can be shut; absent = always open. */

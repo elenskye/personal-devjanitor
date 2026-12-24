@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 
 export const CONFIRM_MS = 3000;
 
-export interface ConfirmButtonProps {
+interface ConfirmButtonProps {
   label: string;
   busyLabel: string;
   /** Peck look while idle: primary (CLEAN) or danger (RECYCLE). */

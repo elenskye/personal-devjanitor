@@ -94,7 +94,7 @@ function WinControls() {
   );
 }
 
-export interface TopBarProps {
+interface TopBarProps {
   page: Page;
   go: (p: Page) => void;
   drives: Drive[];

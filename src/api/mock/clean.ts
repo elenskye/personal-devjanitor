@@ -94,7 +94,7 @@ const PACK_EXT = new Set(['.exe', '.msi', '.msix', '.appx', '.zip', '.7z', '.rar
 const DUPE_MIN = MiB;
 
 /** What the clean side needs of the scan backend. */
-export interface CleanHost {
+interface CleanHost {
   scanned(driveId: string): FakeTree;
   isScanned(driveId: string): boolean;
   settings(): Settings;

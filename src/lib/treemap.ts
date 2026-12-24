@@ -64,7 +64,7 @@ export function childLists(parent: ArrayLike<number>): { kidStart: Int32Array; k
   return { kidStart, kids };
 }
 
-export const HEAD = 16;
+const HEAD = 16;
 
 /** Lays out a pruned tree (index 0 = root) into w × h. */
 export function layoutMap(parent: ArrayLike<number>, value: ArrayLike<number>, W: number, H: number, o: LayoutOpts = {}): MapLayout {

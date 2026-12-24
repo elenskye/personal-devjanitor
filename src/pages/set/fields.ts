@@ -2,7 +2,7 @@
 import type { CleanGroup, CleanRule } from '../../api/types';
 
 
-export type Parsed = { ok: true; value: number } | { ok: false; error: string };
+type Parsed = { ok: true; value: number } | { ok: false; error: string };
 
 /** A whole number in [min, max] typed into a field ("30", " 30 "). */
 export function parseWhole(text: string, min: number, max: number): Parsed {

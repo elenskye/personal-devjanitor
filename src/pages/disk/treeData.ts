@@ -5,10 +5,10 @@ import type { Page, Row } from '../../api/types';
 
 export const PAGE = 500;
 
-export interface Folder { total: number | null; rows: (Row | undefined)[]; asked: Set<number> }
-export interface Segment { folder: number; depth: number; from: number; to: number; /** flat index of `from` */ start: number }
+interface Folder { total: number | null; rows: (Row | undefined)[]; asked: Set<number> }
+interface Segment { folder: number; depth: number; from: number; to: number; /** flat index of `from` */ start: number }
 export interface Flat { segs: Segment[]; count: number }
-export interface Entry { folder: number; depth: number; index: number }
+interface Entry { folder: number; depth: number; index: number }
 
 export class TreeCache {
   readonly folders = new Map<number, Folder>();

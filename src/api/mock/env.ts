@@ -153,7 +153,7 @@ const GROUPS: { id: EnvGroup; tools: T[] }[] = [
 
 const UNKNOWN = { name: '.wdm', path: 'C:\\Users\\me\\.wdm', modified: Date.UTC(2026, 2, 11) };
 /** Where the scans are: the drives that have one, and their trees. */
-export interface EnvSource { scanned: ReadonlySet<string>; tree(driveId: string): FakeTree }
+interface EnvSource { scanned: ReadonlySet<string>; tree(driveId: string): FakeTree }
 
 const bareVersion = (label: string) => /\d[\d.]*$/.exec(label)?.[0] ?? null;
 

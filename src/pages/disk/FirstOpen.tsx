@@ -28,7 +28,7 @@ function DriveRow({ d, on, toggle }: { d: Drive; on: boolean; toggle: () => void
   );
 }
 
-export interface FirstOpenProps {
+interface FirstOpenProps {
   drives: Drive[];
   picked: ReadonlySet<string>;
   toggle: (id: string) => void;

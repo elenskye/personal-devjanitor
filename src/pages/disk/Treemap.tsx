@@ -6,7 +6,7 @@ import { hitTest, layoutMap, type LayoutOpts, type MapLayout } from '../../lib/t
 import { drawMap, drawOverlay, readPalette, type Look, type Palette } from './mapDraw';
 import type { MapModel } from './mapModel';
 
-export interface TreemapProps {
+interface TreemapProps {
   model: MapModel;
   /** Index of the selected block once laid out (it may sit in a REST block or an undrawn folder); -1 none. */
   sel: (L: MapLayout) => number;

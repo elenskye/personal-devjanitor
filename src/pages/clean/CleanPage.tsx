@@ -15,7 +15,7 @@ import { useClean, type CleanState, type CleanStore, type View } from './store';
 import './clean.css';
 
 const VIEWS: readonly View[] = ['one', 'big', 'dupes', 'packs', 'left', 'sys'];
-export const viewFromHash = (hash: string): View => {
+const viewFromHash = (hash: string): View => {
   const v = hash.replace(/^#\/?/, '').split('/')[1] as View;
   return VIEWS.includes(v) ? v : 'one';
 };

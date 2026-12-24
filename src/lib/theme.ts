@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react';
 import type { ThemePref } from '../api/types';
 
-export type Theme = 'dark' | 'light';
-export const THEME_CACHE_KEY = 'dj.theme';
+type Theme = 'dark' | 'light';
+const THEME_CACHE_KEY = 'dj.theme';
 const QUERY = '(prefers-color-scheme: light)';
 
 export function resolveTheme(pref: ThemePref, systemLight: boolean): Theme {

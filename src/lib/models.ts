@@ -8,7 +8,7 @@ export const PROVIDERS: Record<Provider, { name: string; keyName: string; keyHin
 
 export const providerOf = (model: string): Provider => (model.startsWith('claude') ? 'anthropic' : 'deepseek');
 
-export interface ModelOption { id: string; name: string; note: string; /** Its provider's default. */ isDefault: boolean }
+interface ModelOption { id: string; name: string; note: string; /** Its provider's default. */ isDefault: boolean }
 export const MODELS: readonly ModelOption[] = [
   { id: 'deepseek-flash', name: 'deepseek-flash', note: '快、便宜', isDefault: true },
   { id: 'deepseek-v4-pro', name: 'deepseek-v4-pro', note: '更强，更贵', isDefault: false },

@@ -44,7 +44,7 @@ function Look({ pref, setPref }: { pref: ThemePref; setPref: (p: ThemePref) => v
   );
 }
 
-export interface SetPageProps {
+interface SetPageProps {
   /** The self-update state (App subscribes to update://status). */
   update?: UpdateInfo | null;
   pref: ThemePref;

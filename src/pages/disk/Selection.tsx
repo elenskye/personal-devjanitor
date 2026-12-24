@@ -14,7 +14,7 @@ export function RecycleButton({ onRecycle }: { onRecycle: () => Promise<void> })
 }
 
 /** The strip's tag for a row (design selection()): one-click beats ask beats protected; privacy folders say so. */
-export function RowTag({ row }: { row: Pick<NodeInfo['row'], 'clean' | 'lock' | 'private'> }) {
+function RowTag({ row }: { row: Pick<NodeInfo['row'], 'clean' | 'lock' | 'private'> }) {
   if (row.private) return <em className="pk-tag" title="隐私文件夹：不进去看、不清理"><i className="pk-i pk-i--lock pk-i--12" />PRIVATE</em>;
   if (row.clean === 'auto') return <em className="pk-tag pk-tag--ok" title="一键清理能清">CLEAN</em>;
   if (row.clean === 'ask') return <em className="pk-tag pk-tag--wait" title="列在清理页，由你定">ASK</em>;

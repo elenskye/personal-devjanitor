@@ -13,7 +13,7 @@ export type Filter = 'all' | Exclude<AppKind, 'component'>;
 /** One app of the queue, or an entry that was cleared (`cleared`: where its backup is). */
 export interface Step { id: string; name: string; at: AppAt | 'wait' | 'cleared'; detail: string | null }
 
-export interface AppsState {
+interface AppsState {
   report: AppsReport | null;
   loading: boolean;
   error: string | null;

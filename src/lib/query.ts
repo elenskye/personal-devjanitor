@@ -5,7 +5,7 @@
 //   anything else   → name text (`*` `?` wildcards); several words stay one text, in order
 import type { SearchQuery } from '../api/types';
 
-export type TokenKind = 'ext' | 'min' | 'max' | 'older' | 'newer' | 'text';
+type TokenKind = 'ext' | 'min' | 'max' | 'older' | 'newer' | 'text';
 export interface Token { kind: TokenKind; /** dim prefix the chip shows: '>' '<' or '' */ op: string; /** the chip's value: ".iso" "1 GB" "180 天" */ value: string }
 
 const UNIT: Record<string, number> = { B: 1, K: 1024, M: 1024 ** 2, G: 1024 ** 3, T: 1024 ** 4 };

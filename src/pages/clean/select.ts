@@ -64,7 +64,7 @@ export function toggleItem(items: readonly CleanItem[], picks: ReadonlySet<strin
   return next;
 }
 
-export interface Totals { on: number; count: number; all: number }
+interface Totals { on: number; count: number; all: number }
 export function totals(items: readonly CleanItem[], picks: ReadonlySet<string>, g?: CleanGroup): Totals {
   const its = g ? items.filter((i) => i.group === g) : items;
   const on = picked(its, picks);

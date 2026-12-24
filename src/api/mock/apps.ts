@@ -34,7 +34,7 @@ const APPS: readonly Fake[] = [
 ];
 
 
-export class MockApps implements AppsApi {
+class MockApps implements AppsApi {
   private gone = new Set<string>();
   /** Apps msiexec failed on, with its code. */
   private failed = new Map<string, number>();

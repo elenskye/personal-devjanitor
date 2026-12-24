@@ -3,14 +3,14 @@ import { useCallback, useEffect, useState } from 'react';
 
 export const PAGES = ['disk', 'clean', 'apps', 'env', 'agent', 'set'] as const;
 export type Page = (typeof PAGES)[number];
-export const DEFAULT_PAGE: Page = 'disk';
+const DEFAULT_PAGE: Page = 'disk';
 
 export function pageFromHash(hash: string): Page {
   const id = hash.replace(/^#\/?/, '').split(/[/?]/)[0].toLowerCase();
   return (PAGES as readonly string[]).includes(id) ? (id as Page) : DEFAULT_PAGE;
 }
 
-export const hashOf = (p: Page) => `#/${p}`;
+const hashOf = (p: Page) => `#/${p}`;
 
 /** Ctrl+1…6 → page, else null. Ignores Alt / Meta / Shift combos so system and IME shortcuts pass. */
 export function pageForKey(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey'>): Page | null {

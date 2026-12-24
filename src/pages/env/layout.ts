@@ -50,7 +50,7 @@ export function layoutEnv(groups: readonly Group[], hasUnknown: boolean): Layout
 
 // ---- sizes: null = the drive isn't scanned
 export const sum = (xs: readonly (number | null)[]) => xs.reduce<number>((s, x) => s + (x ?? 0), 0);
-export const allNull = (xs: readonly (number | null)[]) => xs.every((x) => x === null);
+const allNull = (xs: readonly (number | null)[]) => xs.every((x) => x === null);
 export const bodyOf = (t: EnvTool) => sum(t.versions.map((v) => v.bytes));
 export const cacheOf = (t: EnvTool) => sum(t.data.map((d) => d.bytes));
 export const hasSize = (t: EnvTool) => !allNull([...t.versions.map((v) => v.bytes), ...t.data.map((d) => d.bytes)]);

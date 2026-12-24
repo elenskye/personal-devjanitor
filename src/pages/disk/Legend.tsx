@@ -10,7 +10,7 @@ import type { DiskStore } from './store';
 export const SHORT: Record<Cat, string> = { sys: '系统', app: '程序', dev: '开发', cache: '缓存', media: '影音', doc: '文档', pack: '安装包', other: '其他' };
 const NAME: Record<Cat, string> = { sys: '系统', app: '程序', dev: '开发', cache: '缓存', media: '影音图片', doc: '文档', pack: '安装包和压缩包', other: '其他' };
 
-export interface LegendProps {
+interface LegendProps {
   /** Bytes per category (MapData.cats); null while there is no map. */
   cats: number[] | null;
   /** 差额 (drive root only) and 未扫 (scanning without a map) segments. */

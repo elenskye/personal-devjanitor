@@ -58,7 +58,7 @@ function padlock(ctx: CanvasRenderingContext2D, x: number, y: number) {
   ctx.fillRect(x, y + 4, 7, 4);
 }
 
-export interface DrawOpts { lit: ReadonlySet<number> | null; dpr: number; w: number; h: number; look?: Look }
+interface DrawOpts { lit: ReadonlySet<number> | null; dpr: number; w: number; h: number; look?: Look }
 
 export function drawMap(ctx: CanvasRenderingContext2D, L: MapLayout, M: MapModel, P: Palette, o: DrawOpts) {
   ctx.setTransform(o.dpr, 0, 0, o.dpr, 0, 0);

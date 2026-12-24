@@ -123,7 +123,7 @@ function Sources({ turn, open }: { turn: AgentTurn; open: ViewProps['source'] })
 
 // ---------------------------------------------------------------- one turn
 
-export interface ViewProps {
+interface ViewProps {
   turns: readonly AgentTurn[];
   cards: readonly AgentCard[];
   act: Act;

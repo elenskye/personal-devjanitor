@@ -6,7 +6,7 @@ import { errText } from '../../lib/errors';
 import { chipLabel } from '../agent/store';
 
 /** What the strip shows for the selected row (looked up in the report by path, so a reload refreshes it). */
-export interface EnvSel { path: string; bytes: number | null; old: boolean; ref: EnvRef | null }
+interface EnvSel { path: string; bytes: number | null; old: boolean; ref: EnvRef | null }
 
 export function findSel(report: EnvReport | null, path: string | null): EnvSel | null {
   if (!report || !path) return null;
@@ -37,7 +37,7 @@ export function envContext(report: EnvReport | null, path: string | null): Agent
   return u ? ctx(u.name, u.ref) : null;
 }
 
-export interface EnvState {
+interface EnvState {
   report: EnvReport | null;
   loading: boolean;
   error: string | null;

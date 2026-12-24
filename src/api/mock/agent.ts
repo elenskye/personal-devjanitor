@@ -44,7 +44,7 @@ description: 帮我看清 C 盘被什么占了，提议能清的。
 # 说话
 中文，短句。大小写成 6.1 GB 这样。
 `;
-export const SKILL_FIXED = ['工具和四种卡片', '受保护的地方', '隐私文件夹', '只读命令清单', '不读文件内容', '联网搜索'];
+const SKILL_FIXED = ['工具和四种卡片', '受保护的地方', '隐私文件夹', '只读命令清单', '不读文件内容', '联网搜索'];
 
 const ME = 'C:\\Users\\me';
 const ISO_PATH = `${ME}\\Downloads\\ubuntu-26.04-desktop-amd64.iso`;
@@ -55,13 +55,13 @@ const VHDX_PATH = `${ME}\\AppData\\Local\\Docker\\wsl\\data\\ext4.vhdx`;
 const OUT_LINES = ['Deleted Images:', 'untagged: node:20-bookworm', 'deleted: sha256:7d1e0c4a9b62f1…', 'untagged: python:3.12-slim', 'deleted: sha256:a03f88e2c51d97…',
   'deleted: sha256:5be14c09d7a3e8…', 'Deleted build cache objects: 214', 'Total reclaimed space: 12.31GB'];
 
-export interface MockAgentOpts { /** Timer speed factor: 50 = fifty times faster (tests). */ speed?: number; flag?: string }
+interface MockAgentOpts { /** Timer speed factor: 50 = fifty times faster (tests). */ speed?: number; flag?: string }
 
 type Ev = { kind: 'turn'; data: AgentTurn } | { kind: 'card'; data: AgentCard };
 
 interface Looked { driveId: string; nodeId: number; path: string; bytes: number; modified: number; files: number }
 
-export class MockAgent implements AgentApi {
+class MockAgent implements AgentApi {
   private keys: AgentKeys;
   private failNext: boolean;
   private turns: AgentTurn[] = [];

@@ -70,7 +70,7 @@ export function ScanRun({ store, run, drive }: { store: DiskStore; run: Run; dri
 }
 
 /** One sentence per error code (technical details go to the log box). */
-export const SCAN_ERR: Record<string, string> = {
+const SCAN_ERR: Record<string, string> = {
   helper: '扫描助手中途退出了',
   uacDenied: '没给管理员权限，读不了 MFT',
   refused: '扫描助手没连上',
@@ -84,7 +84,7 @@ export const SCAN_ERR: Record<string, string> = {
 };
 
 /** RETRY asks Windows for admin again when the helper is gone (or was refused) on an MFT drive. */
-export const retryAsksUac = (f: Fail, drive: Drive, mode: Mode | null) => drive.fast && mode !== 'sandbox' && (f.code === 'helper' || f.code === 'uacDenied' || f.code === 'refused');
+const retryAsksUac = (f: Fail, drive: Drive, mode: Mode | null) => drive.fast && mode !== 'sandbox' && (f.code === 'helper' || f.code === 'uacDenied' || f.code === 'refused');
 
 export function ScanError({ store, fail, drive, mode }: { store: DiskStore; fail: Fail; drive: Drive; mode: Mode | null }) {
   const log = `${fail.message}`;

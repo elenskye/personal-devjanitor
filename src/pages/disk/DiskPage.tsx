@@ -21,7 +21,7 @@ import { chipLabel, useAgentContext, type AgentStore } from '../agent/store';
 import './disk.css';
 
 /** Blocks asked of scan_map: enough texture for a full-screen map, still < 50 ms to draw. */
-export const MAX_BLOCKS = 16_000;
+const MAX_BLOCKS = 16_000;
 
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 

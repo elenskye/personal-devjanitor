@@ -136,7 +136,7 @@ describe('a rescan in the background', () => {
 });
 
 describe('SYSTEM → SLIM', () => {
-  it('only WinSxS has a button; it asks once, shows progress with STOP, says what it freed, and the drive is read again', async () => {
+  it('only WinSxS has a button; it asks once, shows progress with STOP, reads the drive again and says how much smaller WinSxS got', async () => {
     resetMockBackend({ state: 'done', nodes: 4000, speed: 10 });
     const { clean, disk } = await setup();
     clean.start();
@@ -151,9 +151,35 @@ describe('SYSTEM → SLIM', () => {
     fireEvent.click(btn);
     expect(slim).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole('button', { name: /STOP/ })).toBeTruthy();
-    expect(await screen.findByText(/^腾出 [\d.]+ GB/, undefined, { timeout: 5000 })).toBeTruthy();
-    await vi.waitFor(() => expect(scan).toHaveBeenCalledWith(C));
+    expect(await screen.findByText('瘦好了，正在重新扫描…', undefined, { timeout: 5000 })).toBeTruthy();
+    expect(scan).toHaveBeenCalledWith(C);
     await vi.waitFor(() => expect(disk.get().version[C]).toBeGreaterThan(0), { timeout: 5000 });
+    act(() => { clean.loadList('sys', C); }); // the page reloads its lists on a new scan
+    expect(await screen.findByText(/^[\d.]+ GB → [\d.]+ GB · /)).toBeTruthy();
+  });
+  it('WinSxS no smaller after the rescan: says so, stopped or not', async () => {
+    const { clean, disk } = await setup();
+    clean.loadList('sys', C);
+    await vi.waitFor(() => expect(clean.get().sys[C]?.data).toBeTruthy());
+    render(<Shell><SystemView store={clean} driveIds={[C]} /></Shell>);
+    for (const [stopped, said] of [[true, '停了，还没腾出空间'], [false, '没有能清的旧版本了']] as const) {
+      vi.spyOn(mockApi.clean, 'slim').mockResolvedValue({ stopped, tookMs: 1000 });
+      const seen = disk.get().version[C] ?? 0;
+      await act(async () => { await clean.slim(C); });
+      await vi.waitFor(() => expect(disk.get().version[C] ?? 0).toBeGreaterThan(seen), { timeout: 5000 });
+      act(() => { clean.loadList('sys', C); });
+      expect(await screen.findByText(said)).toBeTruthy();
+    }
+  });
+  it('no rescan without a question from Windows: says to RESCAN', async () => {
+    const { clean } = await setup();
+    clean.loadList('sys', C);
+    await vi.waitFor(() => expect(clean.get().sys[C]?.data).toBeTruthy());
+    vi.spyOn(mockApi.clean, 'slim').mockResolvedValue({ stopped: true, tookMs: 1000 });
+    vi.spyOn(mockApi.scan, 'quiet').mockResolvedValue(false);
+    render(<Shell><SystemView store={clean} driveIds={[C]} /></Shell>);
+    await act(async () => { await clean.slim(C); });
+    expect(screen.getByText('停了，点 RESCAN 看腾出多少')).toBeTruthy();
   });
   it('a failure says why and SLIM is there again', async () => {
     const { clean } = await setup();

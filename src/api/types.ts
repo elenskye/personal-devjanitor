@@ -272,8 +272,8 @@ export interface SystemItem {
   nodeId: number | null;
 }
 
-/** SLIM: DISM took the replaced versions out of WinSxS. `freedBytes`: what the drive has more free than before. */
-export interface SlimReport { /** STOP was pressed; what was done stays done. */ stopped: boolean; freedBytes: number; tookMs: number }
+/** SLIM: DISM took the replaced versions out of WinSxS. What that freed shows in WinSxS's size at the next scan. */
+export interface SlimReport { /** STOP was pressed; what was done stays done. */ stopped: boolean; tookMs: number }
 
 /** LEFTOVERS: an app folder nothing installed refers to (≥ 20 MB, unchanged ≥ 30 days). */
 export interface Leftover {

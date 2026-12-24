@@ -124,8 +124,7 @@ describe('mock clean: lists', () => {
     const r = await going;
     expect(r.stopped).toBe(false);
     expect(seen[seen.length - 1]).toBe(100);
-    expect(await size()).toBe(before - r.freedBytes);
-    expect(r.freedBytes / before).toBeGreaterThan(0.25);
+    expect((before - (await size())) / before).toBeGreaterThan(0.25);
     const stop = b.clean.slim();
     await b.clean.slimStop();
     expect((await stop).stopped).toBe(true);

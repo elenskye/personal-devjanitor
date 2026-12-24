@@ -1136,8 +1136,6 @@ fn admin_clean(
 struct SlimReport {
     /// STOP was pressed: what it had done by then stays done.
     stopped: bool,
-    /// What the Windows drive has more free than before.
-    freed_bytes: u64,
     took_ms: u64,
 }
 
@@ -1186,8 +1184,7 @@ fn slim_store(
     let ctx = scan.ctx();
     let letter = ctx.env.system.ok_or_else(|| cmd_err("unsupported", "找不到 Windows 在哪块盘"))?;
     let drive_id = format!("{letter}:");
-    let free = || free_now(ctx.mode, paths, &drive_id, letter);
-    let (start, before) = (Instant::now(), free());
+    let start = Instant::now();
     let stopped = if ctx.mode == Mode::Real {
         let mut out = slim::Output::default();
         let r = scan.run_admin(owner, slim::SCRIPT, &scan.slim.cancel, &mut |b| {
@@ -1204,11 +1201,7 @@ fn slim_store(
     } else {
         slim_sandbox(scan, paths, &drive_id, progress)?
     };
-    let freed_bytes = match (before, free()) {
-        (Some(a), Some(b)) => b.saturating_sub(a),
-        _ => 0,
-    };
-    Ok(SlimReport { stopped, freed_bytes, took_ms: start.elapsed().as_millis() as u64 })
+    Ok(SlimReport { stopped, took_ms: start.elapsed().as_millis() as u64 })
 }
 
 /// The fake drive's SLIM: every third entry of its WinSxS goes, over a few seconds. Returns whether it was stopped.
@@ -1985,7 +1978,7 @@ mod tests {
         let state = with_drives(&paths, &["C:"]);
         let mut seen = Vec::new();
         let r = slim_store(&state, &paths, None, &mut |p| seen.push(p)).unwrap();
-        assert!(!r.stopped && r.freed_bytes > 1 << 30, "{r:?}");
+        assert!(!r.stopped, "{r:?}");
         assert!(seen.windows(2).all(|w| w[0] < w[1]) && seen.last() == Some(&100.0));
         // a scan afterwards sees it
         let size = |d: &Shared| {
@@ -1993,7 +1986,7 @@ mod tests {
             s.tree.node(s.tree.find(r"Windows\WinSxS").unwrap()).alloc
         };
         let before = size(&state.need(&paths, "C:").unwrap());
-        assert!(before - size(&scan(&paths, "C:")) >= r.freed_bytes / 2);
+        assert!(before - size(&scan(&paths, "C:")) > 1 << 30);
         state.slim.cancel.store(true, Ordering::SeqCst);
         assert!(slim_store(&state, &paths, None, &mut |_| {}).unwrap().stopped);
         assert!(!state.helper_up() || helper::is_elevated());

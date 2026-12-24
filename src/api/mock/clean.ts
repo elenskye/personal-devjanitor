@@ -248,9 +248,8 @@ export class MockClean {
         this.slimCbs.forEach((f) => f({ percent: ((k + 1) / N) * 100 }));
       }
       const t = this.host.scanned('C:'), id = t.lookup('C:\\Windows\\WinSxS');
-      const freedBytes = id >= 0 && k ? prune(t, id, t.alloc[id] * (1 - k / N / 3)) : 0;
-      this.host.changed('C:', freedBytes);
-      return { stopped: run.stop, freedBytes, tookMs: Math.round(performance.now() - t0) };
+      this.host.changed('C:', id >= 0 && k ? prune(t, id, t.alloc[id] * (1 - k / N / 3)) : 0);
+      return { stopped: run.stop, tookMs: Math.round(performance.now() - t0) };
     } finally {
       this.slimming = null;
     }

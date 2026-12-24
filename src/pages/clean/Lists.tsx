@@ -6,9 +6,10 @@ import type { DupeGroup, Leftover, ListResult, ListRow, SystemItem } from '../..
 import { formatDate, formatSize, formatTook } from '../../lib/size';
 import { ConfirmButton } from '../../shell/ConfirmButton';
 import { Slot } from '../../shell/Slots';
+import { useDisk } from '../disk/store';
 import { Blocks, Check, folderOf, tilde } from './parts';
 import { canCheck, copyKey, dupeTotals, keepOf } from './select';
-import { useClean, type CleanStore, type Loaded, type View } from './store';
+import { useClean, type CleanStore, type Loaded, type Slimmed, type View } from './store';
 
 /** One list kind over the shown drives: what has loaded, as one; null until something has. */
 function useMerged<T>(store: CleanStore, kind: 'big' | 'packs' | 'left' | 'sys', driveIds: readonly string[], join: (xs: T[]) => T) {
@@ -286,9 +287,19 @@ export function LeftoversView({ store, driveIds }: { store: CleanStore; driveIds
 
 // ---------------------------------------------------------------- SYSTEM (full)
 
-/** WinSxS' row: SLIM (asks once in place), its progress with STOP, what the last one freed. */
+/** What the last SLIM did to WinSxS; `scanning`: the scan that will tell is on its way. */
+function slimmed(last: Slimmed, scanning: boolean) {
+  if (last.after === null) return `${last.stopped ? '停了' : '瘦好了'}，${scanning ? '正在重新扫描…' : '点 RESCAN 看腾出多少'}`;
+  const a = formatSize(last.before), b = formatSize(last.after);
+  if (last.after >= last.before || a === b) return last.stopped ? '停了，还没腾出空间' : '没有能清的旧版本了';
+  return last.stopped ? `停了，${a} → ${b}` : `${a} → ${b} · ${formatTook(last.tookMs)}`;
+}
+
+/** WinSxS' row: SLIM (asks once in place), its progress with STOP, what the last one did. */
 function SlimCell({ store, driveId }: { store: CleanStore; driveId: string }) {
   const { run, last, error } = useClean(store, (s) => s.slim);
+  // a scan is queued or running, or it is done and its list is still loading
+  const scanning = useDisk(store.disk, (s) => s.run?.driveId === driveId || s.queue.includes(driveId) || s.summaries[driveId]?.finishedAt !== last?.scannedAt);
   if (run) {
     return (
       <span className="dj-cl-note dj-cl-slim" role="status" aria-label="正在瘦身">
@@ -298,8 +309,7 @@ function SlimCell({ store, driveId }: { store: CleanStore; driveId: string }) {
           <i className="pk-i pk-i--stop pk-i--12" />{run.stopping ? 'STOPPING…' : 'STOP'}</button>
       </span>);
   }
-  const said = error ? `没瘦成：${error}` : !last ? SYS_NOTE.winsxs
-    : `${last.stopped ? '停了，' : ''}${last.freedBytes > 0 ? `腾出 ${formatSize(last.freedBytes)}` : '没有能清的旧版本了'} · ${formatTook(last.tookMs)}`;
+  const said = error ? `没瘦成：${error}` : !last ? SYS_NOTE.winsxs : slimmed(last, scanning);
   return (
     <span className="dj-cl-note dj-cl-slim">
       <span className={error ? 'is-bad' : undefined}>{said}</span>

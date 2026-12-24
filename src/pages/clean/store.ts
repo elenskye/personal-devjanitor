@@ -19,8 +19,11 @@ export interface Loaded<T> { key: string; data: T | null; error: string | null }
 export interface Report { parts: { driveId: string; report: CleanReport }[]; items: CleanItem[]; at: number; tookMs: number }
 export interface Dupes { phase: 'idle' | 'run' | 'done' | 'error'; progress: DupeProgress | null; result: DupeResult | null; picks: ReadonlySet<string>; error: string | null; drives: string[] }
 
+/** What a SLIM came to. It is judged by WinSxS's own size (the drive's free space moves with whatever else writes to it):
+ *  `before` from the scan it started on, `after` from the first scan newer than `scannedAt` (null until that one is in). */
+export interface Slimmed extends SlimReport { driveId: string; before: number; after: number | null; scannedAt: number }
 /** SLIM on WinSxS: the run (percent: null until DISM says one), what the last one of this session came to. */
-export interface Slim { run: { percent: number | null; stopping: boolean } | null; last: SlimReport | null; error: string | null }
+export interface Slim { run: { percent: number | null; stopping: boolean } | null; last: Slimmed | null; error: string | null }
 
 export interface CleanState {
   rules: CleanRule[] | null;
@@ -39,6 +42,8 @@ export interface CleanState {
   dupes: Dupes;
   slim: Slim;
 }
+
+const winsxsSize = (items: readonly SystemItem[] | null | undefined) => items?.find((s) => s.kind === 'winsxs')?.bytes;
 
 const errText = (e: unknown) => (e && typeof e === 'object' && 'message' in e ? String((e as CmdError).message) : String(e));
 const NONE: ReadonlySet<string> = new Set();
@@ -167,7 +172,8 @@ export class CleanStore {
     p.then((data) => {
       if (this.keyOf(driveId) !== key) return;
       put({ key, data, error: null });
-      if (kind !== 'sys') this.set((s) => ({ listPicks: { ...s.listPicks, [`${kind}:${driveId}`]: new Set(rows(data).filter((x) => was.has(x.path)).map(copyKey)) } }));
+      if (kind === 'sys') this.slimSeen(driveId, data as SystemItem[]);
+      else this.set((s) => ({ listPicks: { ...s.listPicks, [`${kind}:${driveId}`]: new Set(rows(data).filter((x) => was.has(x.path)).map(copyKey)) } }));
     }, (e) => put({ key, data: null, error: errText(e) }));
   }
   listPicks(kind: PickList, driveId: string) { return this.state.listPicks[`${kind}:${driveId}`] ?? NONE; }
@@ -182,16 +188,26 @@ export class CleanStore {
   /** SLIM on a drive's WinSxS; the drive is scanned again afterwards, also after a stop or a failure half-way. */
   async slim(driveId: string) {
     if (this.state.slim.run) return;
+    const before = winsxsSize(this.state.sys[driveId]?.data) ?? 0;
     this.set({ slim: { run: { percent: null, stopping: false }, last: null, error: null } });
     try {
       const r = await this.api.clean.slim();
-      this.set({ slim: { run: null, last: r, error: null } });
-      this.disk.notify(r.stopped ? `停了 · 腾出 ${formatSize(r.freedBytes)}` : `WinSxS 瘦完了 · 腾出 ${formatSize(r.freedBytes)} · ${formatTook(r.tookMs)}`, 'ok');
+      const scannedAt = this.disk.get().summaries[driveId]?.finishedAt ?? 0;
+      await this.disk.refresh([driveId], false); // the rescan is queued before the result shows
+      this.set({ slim: { run: null, last: { ...r, driveId, before, after: null, scannedAt }, error: null } });
+      this.disk.notify(r.stopped ? '停了' : `WinSxS 瘦完了 · ${formatTook(r.tookMs)}`, 'ok');
     } catch (e) {
       this.set({ slim: { run: null, last: null, error: errText(e) } });
       this.disk.notify(`没瘦成：${errText(e)}`, 'bad');
+      void this.disk.refresh([driveId], false);
     }
-    void this.disk.refresh([driveId], false);
+  }
+  /** A drive's system items are in: the last SLIM's `after`, if they are from a scan made since it ended. */
+  private slimSeen(driveId: string, items: SystemItem[]) {
+    const last = this.state.slim.last, d = this.disk.get();
+    if (last?.driveId !== driveId || last.after !== null || d.run?.driveId === driveId || d.queue.includes(driveId)) return;
+    if (d.summaries[driveId]?.finishedAt === last.scannedAt) return;
+    this.set({ slim: { ...this.state.slim, last: { ...last, after: winsxsSize(items) ?? 0 } } });
   }
   slimStop() {
     this.set((s) => (s.slim.run ? { slim: { ...s.slim, run: { ...s.slim.run, stopping: true } } } : {}));

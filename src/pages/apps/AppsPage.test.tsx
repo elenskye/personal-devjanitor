@@ -17,7 +17,7 @@ const twice = (name: RegExp) => { fireEvent.click(screen.getByRole('button', { n
 
 describe('rowsOf', () => {
   const a = (name: string, bytes: number | null, opened: number | null, kind: AppRow['kind'] = 'desktop'): AppRow =>
-    ({ id: name, name, publisher: 'Pub', version: null, kind, bytes, claimed: false, opened, path: null, ref: null, broken: false });
+    ({ id: name, name, publisher: 'Pub', version: null, kind, bytes, claimed: false, opened, path: null, ref: null, broken: false, msiError: null });
   const all = [a('b', 5, 300), a('a', null, null), a('c', 9, 100), a('rt', 99, null, 'component'), a('g', 7, null, 'game')];
   const names = (o: Partial<Parameters<typeof rowsOf>[1]>) => rowsOf(all, { query: '', filter: 'all', sort: 'size', parts: false, ...o }).map((x) => x.name);
   it('sorts; unknown sizes and dates go last; components are apart', () => {
@@ -66,6 +66,22 @@ describe('APPS', () => {
     const left = await screen.findByRole('region', { name: '剩下的文件夹' }, { timeout: 5000 });
     expect(within(left).getByRole('checkbox', { name: /DBeaverData/ }).getAttribute('aria-checked')).toBe('false');
     expect(within(left).getByRole('button', { name: 'RECYCLE' }).getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('an app Windows Installer fails on says so, and can then be cleared', async () => {
+    render(<App />);
+    fireEvent.click(await row(/^纸飞机大战/));
+    twice(/^UNINSTALL/);
+    const queue = await screen.findByRole('region', { name: '卸载' });
+    await waitFor(() => expect(queue.textContent).toContain('没卸掉：Windows Installer 报错 1603，它的文件夹已经不在了'), { timeout: 5000 });
+    expect(queue.textContent).not.toContain('KEPT');
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: /^纸飞机大战/ })).toBeNull());
+    expect(screen.getByText('Windows Installer 卸不掉（1603），只能去掉这条记录')).toBeTruthy();
+    const clear = screen.getByText(/卸不掉（1603）/).parentElement!;
+    fireEvent.click(within(clear).getByRole('button', { name: 'CLEAR' }));
+    fireEvent.click(within(clear).getByRole('button', { name: 'CONFIRM' }));
+    await waitFor(() => expect(queue.textContent).toContain('CLEARED'));
+    expect(screen.queryByText(/卸不掉（1603）/)).toBeNull();
   });
 
   it('a broken entry can only be cleared', async () => {

@@ -39,6 +39,7 @@ const ENTRIES: &[Fake] = &[
     Fake { root: Machine, key: "{6E9AC4D2-0D50-4C2A-8A30-0F52D9A6A1C7}", name: "GitHub CLI", publisher: "GitHub, Inc.", version: "2.83.2", dir: r"C:\Program Files\GitHub CLI", uninstall: "MsiExec.exe /X{6E9AC4D2-0D50-4C2A-8A30-0F52D9A6A1C7}", opened: -1 },
     Fake { root: Machine, key: "{A9C0B2C3-7C1F-4B57-9F0E-0B1D7B6E4F21}", name: "Go Programming Language amd64 go1.27.3", publisher: "https://go.dev", version: "1.27.3", dir: r"C:\Program Files\Go", uninstall: "MsiExec.exe /I{A9C0B2C3-7C1F-4B57-9F0E-0B1D7B6E4F21}", opened: -1 },
     Fake { root: Machine, key: "Steam App 990001", name: "星港物语", publisher: "Pomelo Games", version: "", dir: r"D:\Games\SteamLibrary", uninstall: r#""C:\Program Files (x86)\Steam\steam.exe" steam://uninstall/990001"#, opened: 187 },
+    Fake { root: Machine32, key: "{C4E1F7A2-5B38-4D9C-9E21-7A0B6D3F8C15}", name: "纸飞机大战", publisher: "Pomelo Games", version: "1.2.0", dir: r"D:\Games\Paper Planes", uninstall: "MsiExec.exe /X{C4E1F7A2-5B38-4D9C-9E21-7A0B6D3F8C15}", opened: 512 },
     Fake { root: User, key: "slack", name: "Slack", publisher: "Slack Technologies Inc.", version: "4.47.65", dir: "", uninstall: r#""C:\Users\me\AppData\Local\slack\Update.exe" --uninstall"#, opened: 260 },
     Fake { root: Machine32, key: "{3adf39a6-d5fc-4685-86b5-94f1f3cfec5c}", name: "Microsoft Visual C++ v14 Redistributable (x64) - 14.52.37025", publisher: "Microsoft Corporation", version: "14.52.37025", dir: "", uninstall: r#""C:\ProgramData\Package Cache\{3adf39a6-d5fc-4685-86b5-94f1f3cfec5c}\VC_redist.x64.exe" /uninstall"#, opened: -1 },
     Fake { root: Machine32, key: "{bd40e761-3e88-4202-9b53-26c6bed3d467}", name: "Microsoft Windows Desktop Runtime - 10.0.0 (x64)", publisher: "Microsoft Corporation", version: "10.0.0", dir: "", uninstall: r#""C:\ProgramData\Package Cache\{bd40e761-3e88-4202-9b53-26c6bed3d467}\windowsdesktop-runtime-10.0.0-win-x64.exe" /uninstall"#, opened: -1 },
@@ -47,6 +48,8 @@ const ENTRIES: &[Fake] = &[
 
 /// Its uninstaller is gone.
 const BROKEN: &str = "slack";
+/// Windows Installer fails on it (1603): its folder is gone.
+const NO_WAY_OUT: &str = "纸飞机大战";
 
 /// (package name, shown name, publisher, comes with Windows, opened days ago)
 #[rustfmt::skip]
@@ -122,7 +125,7 @@ impl Raw {
 }
 
 /// A moment's work, then the app's folder is gone from the fake drive. PyCharm's "window" is closed without
-/// uninstalling; PostgreSQL leaves its folder behind.
+/// uninstalling; PostgreSQL leaves its folder behind; the paper planes' msiexec fails.
 pub fn uninstall(paths: &Paths, app: &App, ctl: &Ctl) -> End {
     for _ in 0..8 {
         std::thread::sleep(Duration::from_millis(if cfg!(test) { 1 } else { 150 }));
@@ -132,6 +135,9 @@ pub fn uninstall(paths: &Paths, app: &App, ctl: &Ctl) -> End {
     }
     if app.name.starts_with("PyCharm") {
         return End::Kept;
+    }
+    if app.name == NO_WAY_OUT {
+        return End::Installer(1603);
     }
     let done = (|| -> Result<()> {
         if let (How::Entry { .. }, Some(dir)) = (&app.how, &app.path) {

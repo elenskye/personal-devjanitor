@@ -6,16 +6,19 @@
 //! watch      the process tree it started, and the uninstall entry, every POLL
 //! done       the entry is gone and the tree ended (or CLOSING passed: a "thanks" page, a browser it opened)
 //! kept       the tree ended, the entry stayed for GRACE: the owner said no in its window
+//! msiexec    says how it ended (its exit code): cancelled is kept, a failure is named; after one that nothing
+//!            can repair (its folder gone) only clearing the entry is left ([`mark_hopeless`])
 //! handed     it was over in no time, or it only passes the request on (steam://…): another program does the
 //!            work; we wait for the entry until the owner says NEXT
 //! ```
 
 use super::{machine, sandbox, App, How, Root};
+use crate::env::sys::{file_name, norm, Sys};
 use crate::error::{Error, Result};
 use crate::mode::Mode;
 use crate::paths::Paths;
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -65,11 +68,57 @@ pub enum End {
     /// No to Windows' administrator prompt.
     Denied,
     Failed(String),
+    /// Windows Installer gave up with this code.
+    Installer(u32),
+}
+
+/// msiexec's exit codes: done (a restart may be due) · the owner said no · the product isn't installed as
+/// Windows Installer sees it · trouble of the moment (its service, another install running).
+const MSI_DONE: [u32; 3] = [0, 1641, 3010];
+const MSI_CANCELLED: [u32; 2] = [1223, 1602];
+const MSI_UNKNOWN: u32 = 1605;
+const MSI_LATER: [u32; 2] = [1601, 1618];
+
+/// The entry says where the app is installed, that drive is there and the folder isn't.
+pub fn folder_gone(app: &App, sys: &Sys) -> bool {
+    let Some(dir) = app.location.as_deref().map(norm).filter(|d| d.len() > 3 && d.as_bytes()[1] == b':') else {
+        return false;
+    };
+    let not_found = |e: std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    dir.get(..2).and_then(|d| sys.local(d)).is_some_and(|d| d.is_dir())
+        && sys.local(&dir).is_some_and(|p| std::fs::symlink_metadata(p).err().is_some_and(not_found))
+}
+
+/// Why msiexec's failure left the app there, for the page.
+pub fn installer_said(app: &App, code: u32, sys: &Sys) -> String {
+    let what = match code {
+        MSI_UNKNOWN => "Windows Installer 说它已经没装着了（1605）".to_owned(),
+        _ => format!("Windows Installer 报错 {code}"),
+    };
+    if folder_gone(app, sys) {
+        format!("{what}，它的文件夹已经不在了")
+    } else {
+        what
+    }
+}
+
+/// `failed`: apps whose msiexec failed this session, with its code. Those nothing will uninstall any more (not
+/// installed for Windows Installer, or their folder is gone) become broken entries: CLEAR is what is left.
+pub fn mark_hopeless(apps: &mut [App], failed: &HashMap<String, u32>, sys: &Sys) {
+    for a in apps {
+        let Some(&code) = failed.get(&a.id) else { continue };
+        if code == MSI_UNKNOWN || (!MSI_LATER.contains(&code) && folder_gone(a, sys)) {
+            a.broken = true;
+            a.msi_error = Some(code);
+        }
+    }
 }
 
 /// What the wait needs of the machine (tests play it).
 trait Host {
     fn start(&mut self) -> Result<Option<u32>>;
+    /// What the process started here ended with, when it is msiexec (others' codes say nothing).
+    fn exit_code(&mut self) -> Option<u32>;
     fn registered(&mut self) -> bool;
     fn procs(&mut self) -> Vec<machine::Proc>;
     fn now(&mut self) -> Duration;
@@ -83,11 +132,16 @@ struct Real<'a> {
     args: &'a str,
     owner: Option<isize>,
     since: Instant,
+    child: Option<machine::Child>,
 }
 
 impl Host for Real<'_> {
     fn start(&mut self) -> Result<Option<u32>> {
-        machine::launch(self.exe, self.args, self.owner)
+        self.child = machine::launch(self.exe, self.args, self.owner)?;
+        Ok(self.child.as_ref().map(|c| c.pid))
+    }
+    fn exit_code(&mut self) -> Option<u32> {
+        self.child.as_ref().filter(|_| is_msiexec(self.exe))?.exit_code()
     }
     fn registered(&mut self) -> bool {
         machine::registered(self.root, self.key)
@@ -131,10 +185,15 @@ pub fn uninstall(paths: &Paths, app: &App, owner: Option<isize>, ctl: &Ctl, on: 
             }
         }
         How::Entry { root, key, exe, args } => {
-            let mut host = Real { root: *root, key, exe, args, owner, since: Instant::now() };
+            let mut host = Real { root: *root, key, exe, args, owner, since: Instant::now(), child: None };
             wait(&mut host, passes_on(exe, args), ctl, on)
         }
     }
+}
+
+fn is_msiexec(exe: &str) -> bool {
+    let name = file_name(exe).to_lowercase();
+    name.strip_suffix(".exe").unwrap_or(&name) == "msiexec"
 }
 
 /// The uninstaller only tells another program, which goes on running by itself.
@@ -194,6 +253,10 @@ fn wait(host: &mut dyn Host, passes_on: bool, ctl: &Ctl, on: &mut dyn FnMut(At))
                 return End::Left;
             }
             if let Some(e) = ended.filter(|_| !passes_on) {
+                let code = host.exit_code();
+                if let Some(c) = code.filter(|c| !MSI_DONE.contains(c)) {
+                    return if MSI_CANCELLED.contains(&c) { End::Kept } else { End::Installer(c) };
+                }
                 if e.saturating_sub(start) < BLINK {
                     if at != At::Handed {
                         at = At::Handed;
@@ -315,12 +378,29 @@ mod tests {
         assert!(export(&format!("{key}\\none"), &t.path().join("b.reg")).is_err());
     }
 
+    /// Windows: the handle on what we start gives its exit code (a `cmd` that only exits).
+    #[cfg(windows)]
+    #[test]
+    fn the_started_process_says_how_it_ended() {
+        let child = machine::launch(r"%SystemRoot%\System32\cmd.exe", "/d /c exit 1603", None).unwrap().unwrap();
+        for _ in 0..200 {
+            if child.exit_code().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(child.pid != 0);
+        assert_eq!(child.exit_code(), Some(1603));
+    }
+
     /// A machine played from a list.
     struct Fake {
         t: u64,
         steps: Vec<Step>,
         next_at: Option<u64>,
         ctl: Rc<Ctl>,
+        /// msiexec's, once its processes ended.
+        code: Option<u32>,
     }
 
     impl Fake {
@@ -332,6 +412,9 @@ mod tests {
     impl Host for Fake {
         fn start(&mut self) -> Result<Option<u32>> {
             Ok(Some(100))
+        }
+        fn exit_code(&mut self) -> Option<u32> {
+            self.code
         }
         fn registered(&mut self) -> bool {
             self.step().1
@@ -356,8 +439,12 @@ mod tests {
     }
 
     fn play(steps: Vec<Step>, steam: bool, next_at: Option<u64>) -> (End, Vec<At>, u64) {
+        play_msi(steps, steam, next_at, None)
+    }
+
+    fn play_msi(steps: Vec<Step>, steam: bool, next_at: Option<u64>, code: Option<u32>) -> (End, Vec<At>, u64) {
         let ctl = Rc::new(Ctl::default());
-        let mut f = Fake { t: 0, steps, next_at, ctl: ctl.clone() };
+        let mut f = Fake { t: 0, steps, next_at, ctl: ctl.clone(), code };
         let mut seen = Vec::new();
         let end = wait(&mut f, steam, &ctl, &mut |a| seen.push(a));
         (end, seen, f.t)
@@ -393,6 +480,25 @@ mod tests {
         let (end, seen, t) = play(vec![(0, true, vec![p(100, 1, "u.exe")]), (5_000, true, vec![])], false, None);
         assert_eq!((end, seen), (End::Kept, vec![At::Open]));
         assert!((11_000..12_500).contains(&t), "{t}");
+    }
+
+    #[test]
+    fn msiexec_says_how_it_ended() {
+        // (a failure in the blink of an eye is no hand-over)
+        let steps = |last: u64| vec![(0, true, vec![p(100, 1, "msiexec.exe")]), (last, true, vec![])];
+        for last in [300, 5_000] {
+            let (end, _, t) = play_msi(steps(last), false, None, Some(1603));
+            assert_eq!(end, End::Installer(1603));
+            assert!(t < last + 500, "{t}");
+            assert_eq!(play_msi(steps(last), false, None, Some(1602)).0, End::Kept);
+        }
+        assert_eq!(play_msi(steps(300), false, None, Some(1605)).0, End::Installer(1605));
+        // success is still proved by the entry going
+        assert_eq!(play_msi(steps(5_000), false, None, Some(3010)).0, End::Kept);
+        let gone = vec![(0, true, vec![p(100, 1, "msiexec.exe")]), (5_000, false, vec![])];
+        assert_eq!(play_msi(gone, false, None, Some(1641)).0, End::Done);
+        assert!(is_msiexec(r"%SystemRoot%\System32\msiexec.exe") && is_msiexec("MsiExec.exe"));
+        assert!(!is_msiexec(r"C:\x\notmsiexec.exe") && !is_msiexec(r"C:\msiexec\uninst.exe"));
     }
 
     #[test]

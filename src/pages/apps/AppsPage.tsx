@@ -137,7 +137,7 @@ function Row({ a, on, busy, store }: { a: AppRow; on: boolean; busy: boolean; st
     return (
       <div className="dj-cl-row dj-apps-row is-broken" title={a.path ?? undefined}>
         <i className="pk-i pk-i--bang pk-i--12" />{what}
-        <span className="dj-apps-why"><em className="pk-tag dj-tag-sm">BROKEN</em><span className="t-small">卸载程序不在了，只能去掉这条记录</span>
+        <span className="dj-apps-why"><em className="pk-tag dj-tag-sm">BROKEN</em><span className="t-small">{a.msiError === null ? '卸载程序不在了' : `Windows Installer 卸不掉（${a.msiError}）`}，只能去掉这条记录</span>
           <ConfirmButton label="CLEAR" busyLabel="…" tone="danger" sm disabled={busy} title="从 Windows 的已装列表里去掉，先备份成 .reg" onConfirm={() => store.forget(a)} /></span>
       </div>);
   }
@@ -162,6 +162,7 @@ const SAYS: Record<Step['at'], { tag: string; zh: string }> = {
   left: { tag: 'LEFT', zh: '没等它：卸没卸完看它自己的窗口' },
   denied: { tag: 'DENIED', zh: '没给管理员权限' },
   failed: { tag: 'FAIL', zh: '没打开它的卸载程序' },
+  unremoved: { tag: 'FAIL', zh: '没卸掉' },
   skipped: { tag: 'SKIP', zh: '停了，没轮到' },
   cleared: { tag: 'CLEARED', zh: '记录去掉了' },
 };
@@ -176,7 +177,7 @@ function Queue({ store, steps, running, stopping, nexting, left }: { store: Apps
       <div className="pk-tree">
         {steps.map((s) => (
           <div key={s.id} className={`dj-apps-step is-${s.at}${isLive(s) ? ' is-live' : ''}`}>
-            <em className={`pk-tag dj-tag-sm${s.at === 'failed' ? ' dj-cl-fail' : ''}`}>{SAYS[s.at].tag}</em>
+            <em className={`pk-tag dj-tag-sm${s.at === 'failed' || s.at === 'unremoved' ? ' dj-cl-fail' : ''}`}>{SAYS[s.at].tag}</em>
             <span className="dj-cl-what"><span className="dj-name dj-apps-name">{s.name}</span>
               <span className="t-small" title={s.detail ?? undefined}>{SAYS[s.at].zh}{s.detail ? `${s.at === 'cleared' ? '，备份在 ' : '：'}${tilde(s.detail)}` : ''}</span></span>
           </div>))}

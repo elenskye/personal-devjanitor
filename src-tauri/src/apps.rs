@@ -27,6 +27,8 @@ pub struct AppsState {
     gone: Mutex<Vec<App>>,
     /// The leftovers the page was given, by id: whether each was sure.
     shown: Mutex<HashMap<String, bool>>,
+    /// Apps msiexec failed on in this session, with its exit code (`run::mark_hopeless`).
+    failed: Mutex<HashMap<String, u32>>,
 }
 
 impl AppsState {
@@ -42,7 +44,7 @@ impl AppsState {
 pub struct Step {
     id: String,
     at: StepAt,
-    /// `failed`: why.
+    /// `failed`, `unremoved`: why.
     detail: Option<String>,
 }
 
@@ -57,6 +59,8 @@ enum StepAt {
     Left,
     Denied,
     Failed,
+    /// Its uninstaller ran and gave up (msiexec's exit code).
+    Unremoved,
     /// STOP came first.
     Skipped,
 }
@@ -95,7 +99,8 @@ struct SkippedResidue {
 fn now(scan: &ScanState, paths: &Paths) -> CmdResult<(AppsReport, Sys)> {
     let sys = Sys::for_mode(paths.mode(), paths);
     let raw = Raw::read(paths, &sys);
-    let report = with_trees(scan, paths, |drives| apps::report(&raw, &sys, drives))?;
+    let mut report = with_trees(scan, paths, |drives| apps::report(&raw, &sys, drives))?;
+    run::mark_hopeless(&mut report.apps, &lock(&scan.apps.failed), &sys);
     Ok((report, sys))
 }
 
@@ -139,7 +144,8 @@ pub async fn apps_uninstall(
     let cleaning = Cleaning::start(&scan);
     blocking(move || {
         let _running = (queue, cleaning);
-        let listed = now(&scan, &paths)?.0.apps;
+        let (report, sys) = now(&scan, &paths)?;
+        let listed = report.apps;
         let mut steps = Vec::new();
         let mut gone = Vec::new();
         for id in ids {
@@ -157,7 +163,7 @@ pub async fn apps_uninstall(
                 continue;
             };
             if a.broken {
-                steps.push(tell(StepAt::Failed, Some("它的卸载程序不在了".into())));
+                steps.push(tell(StepAt::Failed, Some("只能去掉这条记录了".into())));
                 continue;
             }
             {
@@ -184,6 +190,10 @@ pub async fn apps_uninstall(
                 End::Left => tell(StepAt::Left, None),
                 End::Denied => tell(StepAt::Denied, None),
                 End::Failed(why) => tell(StepAt::Failed, Some(why)),
+                End::Installer(code) => {
+                    lock(&scan.apps.failed).insert(a.id.clone(), code);
+                    tell(StepAt::Unremoved, Some(run::installer_said(a, code, &sys)))
+                }
             });
         }
         // done after all while the others ran (NEXT, or an entry that went late)
@@ -339,6 +349,7 @@ pub async fn apps_forget(app: AppHandle, state: State<'_, AppState>, id: String)
             let said = devjanitor_core::agent::proc::text(&said);
             Err(Error::Helper(format!("the entry was not removed: {}", said.trim())))
         })?;
+        lock(&scan.apps.failed).remove(&a.id);
         let residues = after(&scan, &paths, vec![a]);
         Ok(ForgetReport { backup: file.display().to_string(), residues })
     })

@@ -1,13 +1,13 @@
 // The mock's APPS: the same fake machine as crates/core/src/apps/sandbox.rs, over the mock's trees (a drive's sizes are there once it
 // is scanned). "Uninstalling" takes the app's folder out of the tree; PyCharm's window is closed without uninstalling, PostgreSQL and
-// Ollama leave things behind, Slack's uninstaller is gone.
+// Ollama leave things behind, Slack's uninstaller is gone, and Windows Installer fails on the paper planes (their folder is gone).
 import type { AppKind, AppRow, AppsApi, AppsReport, AppStep, CmdError, Residue, ResidueReport } from '../types';
 import type { MockBackend } from './backend';
 
 const DAY = 864e5, MiB = 1024 ** 2;
 const PF = 'C:\\Program Files\\', LOCAL = 'C:\\Users\\me\\AppData\\Local\\', ROAM = 'C:\\Users\\me\\AppData\\Roaming\\';
 interface Left { path: string; sure?: boolean; saves?: boolean }
-interface Fake { id: string; name: string; by: string; version: string; kind: AppKind; dir?: string; mb?: number; opened?: number; broken?: boolean; keeps?: boolean; refuses?: boolean; handed?: boolean; left?: Left[] }
+interface Fake { id: string; name: string; by: string; version: string; kind: AppKind; dir?: string; mb?: number; opened?: number; broken?: boolean; keeps?: boolean; refuses?: boolean; handed?: boolean; left?: Left[]; msi?: number }
 
 const APPS: readonly Fake[] = [
   { id: 'm:Docker Desktop', name: 'Docker Desktop', by: 'Docker Inc.', version: '4.52.0', kind: 'desktop', dir: `${PF}Docker`, opened: 2, left: [{ path: `${LOCAL}Docker`, sure: true }, { path: 'C:\\ProgramData\\Docker', sure: true }] },
@@ -22,6 +22,7 @@ const APPS: readonly Fake[] = [
   { id: 'm:{6E9AC4D2}', name: 'GitHub CLI', by: 'GitHub, Inc.', version: '2.83.2', kind: 'desktop', dir: `${PF}GitHub CLI`, left: [{ path: `${ROAM}GitHub CLI`, sure: true }] },
   { id: 'm:{A9C0B2C3}', name: 'Go Programming Language amd64 go1.27.3', by: 'https://go.dev', version: '1.27.3', kind: 'desktop', dir: `${PF}Go` },
   { id: 'm:Steam App 990001', name: 'Star Harbor', by: 'Pomelo Games', version: '', kind: 'game', dir: 'D:\\Games\\SteamLibrary\\steamapps\\common\\Star Harbor', mb: 70041, opened: 187, handed: true, left: [{ path: 'C:\\Users\\me\\AppData\\LocalLow', saves: true }] },
+  { id: 'm32:{C4E1F7A2}', name: '纸飞机大战', by: 'Pomelo Games', version: '1.2.0', kind: 'desktop', opened: 512, msi: 1603 },
   { id: 'u:slack', name: 'Slack', by: 'Slack Technologies Inc.', version: '4.47.65', kind: 'desktop', opened: 260, broken: true, left: [{ path: `${ROAM}Slack`, sure: true }] },
   { id: 's:WhatsApp', name: 'WhatsApp', by: 'WhatsApp Inc.', version: '2.2587.10.0', kind: 'store', mb: 412, opened: 45 },
   { id: 's:Calculator', name: '计算器', by: 'Microsoft Corporation', version: '11.2508.1.0', kind: 'component', mb: 12, opened: 8 },
@@ -35,6 +36,8 @@ const fail = (code: string, message: string): CmdError => ({ code, message });
 
 export class MockApps implements AppsApi {
   private gone = new Set<string>();
+  /** Apps msiexec failed on, with its code. */
+  private failed = new Map<string, number>();
   private left = new Map<string, Residue>();
   private subs = new Set<(s: AppStep) => void>();
   private ctl: { next: boolean; stop: boolean; id: string | null } | null = null;
@@ -56,7 +59,7 @@ export class MockApps implements AppsApi {
       const hit = a.dir ? this.at(on, a.dir) : null;
       if (a.dir && !on.has(a.dir.slice(0, 2))) unscanned.add(a.dir.slice(0, 2));
       apps.push({
-        id: a.id, name: a.name, publisher: a.by, version: a.version || null, kind: a.kind, path: a.dir ?? null, broken: !!a.broken,
+        id: a.id, name: a.name, publisher: a.by, version: a.version || null, kind: a.kind, path: a.dir ?? null, broken: !!a.broken || this.failed.has(a.id), msiError: this.failed.get(a.id) ?? null,
         bytes: hit ? hit.t.alloc[hit.id] : a.mb ? a.mb * MiB : null, claimed: !hit && !!a.mb, opened: a.opened === undefined ? null : Date.now() - a.opened * DAY,
         ref: hit ? { driveId: hit.driveId, nodeId: hit.id } : null,
       });
@@ -87,7 +90,7 @@ export class MockApps implements AppsApi {
     if (this.ctl) throw fail('busy', 'an app is being uninstalled');
     const ctl = (this.ctl = { next: false, stop: false, id: null as string | null });
     const steps: AppStep[] = [], residues: Residue[] = [];
-    const tell = (id: string, at: AppStep['at']) => { const s = { id, at, detail: null }; this.subs.forEach((f) => f(s)); return s; };
+    const tell = (id: string, at: AppStep['at'], detail: string | null = null) => { const s = { id, at, detail }; this.subs.forEach((f) => f(s)); return s; };
     const wait = async () => {
       for (let i = 0; i < 10 && !ctl.next && !ctl.stop; i++) await new Promise((r) => setTimeout(r, 180 / this.be.cfg.speed));
       return ctl.next || ctl.stop;
@@ -101,6 +104,7 @@ export class MockApps implements AppsApi {
       if (a.handed) tell(id, 'handed');
       if (await wait()) { steps.push(tell(id, 'left')); continue; }
       if (a.refuses) { steps.push(tell(id, 'kept')); continue; }
+      if (a.msi) { this.failed.set(id, a.msi); steps.push(tell(id, 'unremoved', `Windows Installer 报错 ${a.msi}，它的文件夹已经不在了`)); continue; }
       this.gone.add(id);
       if (a.dir && !a.keeps) await this.drop(a.dir);
       residues.push(...(await this.find(a)));
@@ -124,7 +128,7 @@ export class MockApps implements AppsApi {
     return out;
   }
   async forget(id: string) {
-    const a = APPS.find((x) => x.id === id && x.broken && !this.gone.has(id));
+    const a = APPS.find((x) => x.id === id && (x.broken || this.failed.has(id)) && !this.gone.has(id));
     if (!a) throw fail('gone', 'the entry is no longer there');
     this.gone.add(id);
     return { backup: `${LOCAL}com.elenskye.devjanitor\\registry-backup\\${a.name}.reg`, residues: await this.find(a) };

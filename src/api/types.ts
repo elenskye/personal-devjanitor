@@ -406,15 +406,18 @@ export interface AppRow {
   opened: number | null;
   path: string | null;
   ref: EnvRef | null;
-  /** Its uninstaller is gone: only the entry can be cleared. */
+  /** Its uninstaller is gone, or msiexec failed on it for good: only the entry can be cleared. */
   broken: boolean;
+  /** msiexec's exit code, when that is why it is `broken`. */
+  msiError: number | null;
 }
 export interface AppsReport { /** largest first */ apps: AppRow[]; /** drives with apps on them and no scan */ unscanned: string[] }
 
 /** One app of the uninstall queue. open = its window is open; handed = another program does it (Steam); closing = gone, its
- *  window still open; left = not waited for (NEXT / STOP); denied = no admin rights given; skipped = STOP came first. */
-export type AppAt = 'open' | 'handed' | 'closing' | 'done' | 'kept' | 'left' | 'denied' | 'failed' | 'skipped';
-export interface AppStep { id: string; at: AppAt; /** failed: why */ detail: string | null }
+ *  window still open; left = not waited for (NEXT / STOP); denied = no admin rights given; unremoved = its Windows Installer
+ *  failed (not a "no" of the owner's); skipped = STOP came first. */
+export type AppAt = 'open' | 'handed' | 'closing' | 'done' | 'kept' | 'left' | 'denied' | 'failed' | 'unremoved' | 'skipped';
+export interface AppStep { id: string; at: AppAt; /** failed, unremoved: why */ detail: string | null }
 
 /** A folder an uninstalled app left behind (id = its path in lower case). `sure`: it is its own (checked by default); `saves`: a game's saves may be in it. */
 export interface Residue { id: string; app: string; appName: string; path: string; bytes: number; modified: number; sure: boolean; saves: boolean }
@@ -425,6 +428,7 @@ export interface Residue { id: string; app: string; appName: string; path: strin
 // apps_stop() -> void                                // the same, and nothing after it starts
 // apps_recycle(ids) -> ResidueReport                 // residue ids; looked for again first; to the Recycle Bin, one Windows operation; inUse = an app installed since has it
 // apps_forget(id) -> { backup, residues }            // a broken app's entry leaves the registry (backup = a .reg file)
+//                                                    // msiError ones are known to this run of DevJanitor only
 // events: apps://step AppStep
 
 export interface ResidueReport { removedBytes: number; done: string[]; skipped: { id: string; reason: SkipReason; detail: string | null }[] }

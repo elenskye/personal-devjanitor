@@ -135,8 +135,13 @@ pub struct App {
     #[serde(rename = "ref")]
     pub node: Option<EnvRef>,
     pub broken: bool,
+    /// Broken because msiexec failed with this code ([`run::mark_hopeless`]).
+    pub msi_error: Option<u32>,
     #[serde(skip)]
     pub how: How,
+    /// The entry's `InstallLocation` as written, there or not.
+    #[serde(skip)]
+    pub location: Option<String>,
     /// `path` is the app's own folder for certain (it says so, or the folder has its name).
     #[serde(skip)]
     pub sure: bool,
@@ -505,7 +510,9 @@ pub fn report(raw: &Raw, sys: &Sys, drives: &[DriveTree]) -> AppsReport {
             path,
             node: None,
             broken: e.broken,
+            msi_error: None,
             how: How::Entry { root: e.root, key: e.key.clone(), exe, args },
+            location: e.location.clone(),
             sure,
             stem,
         });
@@ -529,7 +536,9 @@ pub fn report(raw: &Raw, sys: &Sys, drives: &[DriveTree]) -> AppsReport {
             path: p.path.as_deref().map(norm_path),
             node: None,
             broken: false,
+            msi_error: None,
             how: How::Package { full_name: p.full_name.clone(), family: p.family.clone() },
+            location: None,
             sure: true,
             stem: None,
         });

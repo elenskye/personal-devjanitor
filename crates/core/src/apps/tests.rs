@@ -1,5 +1,5 @@
 use super::residue::{find, recycle, Around, Residue};
-use super::run::{forget, uninstall, Ctl, End};
+use super::run::{folder_gone, forget, installer_said, mark_hopeless, uninstall, Ctl, End};
 use super::*;
 use crate::clean::leftovers::Installed;
 use crate::mode::Mode;
@@ -386,6 +386,35 @@ fn kept_left_and_a_broken_entry() {
     let left = w.find(&git, &[]);
     assert!(left.iter().any(|r| r.path == r"C:\Program Files\Git") && left.iter().all(|r| !r.sure));
     assert_eq!(uninstall(&w.paths, &git, None, &Ctl::default(), &mut |_| panic!("started")), End::Done);
+}
+
+#[test]
+fn a_failed_msi_without_its_folder_can_only_be_cleared() {
+    let w = World::new("apps-msi");
+    let planes = w.app("纸飞机");
+    assert!(!planes.broken, "a missing folder alone says nothing: many of these uninstall fine");
+    assert_eq!(uninstall(&w.paths, &planes, None, &Ctl::default(), &mut |_| {}), End::Installer(1603));
+    assert!(folder_gone(&planes, &w.sys) && !folder_gone(&w.app("Git"), &w.sys));
+    assert_eq!(installer_said(&planes, 1603, &w.sys), "Windows Installer 报错 1603，它的文件夹已经不在了");
+    assert_eq!(installer_said(&w.app("Git"), 1618, &w.sys), "Windows Installer 报错 1618");
+
+    let marked = |name: &str, code: u32| {
+        let mut apps = vec![w.app(name)];
+        let failed = [(apps[0].id.clone(), code)].into();
+        mark_hopeless(&mut apps, &failed, &w.sys);
+        apps.remove(0)
+    };
+    let dead = marked("纸飞机", 1603);
+    assert!(dead.broken && dead.msi_error == Some(1603));
+    // another install running: try again later; a folder that is there: its installer may yet do it
+    assert!(!marked("纸飞机", 1618).broken && !marked("Git", 1603).broken);
+    assert!(marked("Git", 1605).broken, "not installed for Windows Installer: the entry is all there is");
+
+    let mut no = |_: &str| -> crate::Result<()> { panic!("the sandbox asks no administrator") };
+    assert_eq!(forget(&w.paths, &planes, &mut no).unwrap_err().code(), "refused");
+    let file = forget(&w.paths, &dead, &mut no).unwrap();
+    assert!(std::fs::read_to_string(file).unwrap().contains(r"WOW6432Node"));
+    assert!(!w.apps().iter().any(|a| a.name == "纸飞机大战"));
 }
 
 #[test]

@@ -8,6 +8,13 @@ use std::collections::HashMap;
 /// A running process: (pid, parent pid, lower-case exe name).
 pub type Proc = (u32, u32, String);
 
+/// The process [`launch`] started, with our handle on it.
+pub struct Child {
+    pub pid: u32,
+    #[cfg(windows)]
+    process: std::os::windows::io::OwnedHandle,
+}
+
 impl Raw {
     /// The machine as it is now (empty off Windows).
     pub fn real(sys: &Sys) -> Raw {
@@ -118,11 +125,16 @@ mod other {
         Err(Error::Unsupported("uninstalling is Windows only".into()))
     }
 
-    pub fn launch(_: &str, _: &str, _: Option<isize>) -> Result<Option<u32>> {
+    pub fn launch(_: &str, _: &str, _: Option<isize>) -> Result<Option<super::Child>> {
         none()
     }
     pub fn procs() -> Vec<Proc> {
         Vec::new()
+    }
+    impl super::Child {
+        pub fn exit_code(&self) -> Option<u32> {
+            None
+        }
     }
     pub fn registered(_: Root, _: &str) -> bool {
         false
@@ -142,12 +154,13 @@ pub use other::*;
 
 #[cfg(windows)]
 mod win {
-    use super::{missing, opened_at, rot13, Proc};
+    use super::{missing, opened_at, rot13, Child, Proc};
     use crate::actions::win::{sta, wide};
     use crate::apps::{Entry, Package, Root};
     use crate::env::sys::{expand, reg, Sys};
     use crate::error::{Error, Result};
     use std::collections::HashMap;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows::core::{GUID, HSTRING, PCWSTR, PWSTR};
     use windows::ApplicationModel::PackageSignatureKind;
     use windows::Management::Deployment::PackageManager;
@@ -158,7 +171,7 @@ mod win {
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
     };
     use windows::Win32::System::Registry::{RegDeleteTreeW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-    use windows::Win32::System::Threading::GetProcessId;
+    use windows::Win32::System::Threading::{GetExitCodeProcess, GetProcessId};
     use windows::Win32::UI::Shell::{
         FOLDERID_AppsFolder, IShellItem2, SHCreateItemInKnownFolder, SHGetKnownFolderPath, ShellExecuteExW,
         KF_FLAG_DEFAULT, KF_FLAG_DONT_VERIFY, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
@@ -409,9 +422,20 @@ mod win {
         .unwrap_or_default()
     }
 
-    /// Starts an uninstaller the way Windows' own list does: its own window, its own UAC prompt. Its pid; none
-    /// when another program took the request over. The user refusing is [`Error::UacDenied`].
-    pub fn launch(exe: &str, args: &str, owner: Option<isize>) -> Result<Option<u32>> {
+    impl Child {
+        /// What it ended with; `None` while it runs.
+        pub fn exit_code(&self) -> Option<u32> {
+            const STILL_ACTIVE: u32 = 259;
+            let mut code = STILL_ACTIVE;
+            // SAFETY: a process handle we own; `code` is a live local.
+            unsafe { GetExitCodeProcess(HANDLE(self.process.as_raw_handle()), &raw mut code) }.ok()?;
+            (code != STILL_ACTIVE).then_some(code)
+        }
+    }
+
+    /// Starts an uninstaller the way Windows' own list does: its own window, its own UAC prompt. None when
+    /// another program took the request over. The user refusing is [`Error::UacDenied`].
+    pub fn launch(exe: &str, args: &str, owner: Option<isize>) -> Result<Option<Child>> {
         let (exe, args) = (expand_real(exe), args.to_owned());
         sta("uninstall", move || {
             let dir = std::path::Path::new(&exe).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
@@ -435,13 +459,10 @@ mod win {
             if info.hProcess.is_invalid() {
                 return Ok(None);
             }
-            // SAFETY: the handle is ours (SEE_MASK_NOCLOSEPROCESS) and closed here.
-            let pid = unsafe {
-                let pid = GetProcessId(info.hProcess);
-                let _ = CloseHandle(info.hProcess);
-                pid
-            };
-            Ok((pid != 0).then_some(pid))
+            // SAFETY: the handle is ours (SEE_MASK_NOCLOSEPROCESS): `OwnedHandle` closes it.
+            let (pid, process) =
+                unsafe { (GetProcessId(info.hProcess), OwnedHandle::from_raw_handle(info.hProcess.0)) };
+            Ok((pid != 0).then_some(Child { pid, process }))
         })
     }
 

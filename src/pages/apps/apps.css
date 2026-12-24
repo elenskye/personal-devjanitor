@@ -31,7 +31,7 @@
 .dj-apps-step .pk-tag{justify-self:start}
 .dj-apps-step .t-small{color:var(--color-text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dj-apps-step.is-live .t-small{color:var(--color-text);white-space:normal}
-.dj-apps-step.is-failed .t-small,.dj-apps-step.is-left .t-small{white-space:normal}
+.dj-apps-step.is-failed .t-small,.dj-apps-step.is-unremoved .t-small,.dj-apps-step.is-left .t-small{white-space:normal}
 .dj-apps-step.is-wait .dj-apps-name,.dj-apps-step.is-skipped .dj-apps-name{color:var(--color-text-3)}
 .dj-apps-ctl{display:flex;align-items:center;gap:var(--space-4);margin:var(--space-6) 0 0;color:var(--color-text-2)}
 .dj-apps-ctl .dj-sp{flex:1}

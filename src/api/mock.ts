@@ -1,9 +1,9 @@
 // Browser-only backend (?mock, or any page outside Tauri): no Rust. Drives are the design's invented ones;
 // settings live in localStorage so a reload keeps them.
 import type { AgentApi, Api, AppInfo, AppsApi, CleanApi, Drive, EnvApi, ItemApi, ListApi, ScanApi, Settings } from './types';
+import { GiB } from '../lib/size';
 import { createMockUpdate } from './mock/update';
 
-const GiB = 1024 ** 3;
 const gib = (n: number) => Math.round(n * GiB);
 
 export const MOCK_DRIVES: readonly Drive[] = [

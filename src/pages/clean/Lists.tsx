@@ -3,7 +3,7 @@
 // goes to the Recycle Bin in one Windows operation: RECYCLE in the strip, CONFIRM in place.
 import { useMemo } from 'react';
 import type { DupeGroup, Leftover, ListResult, ListRow, SystemItem } from '../../api/types';
-import { formatDate, formatSize, formatTook } from '../../lib/size';
+import { daysSince, formatDate, formatSize, formatTook } from '../../lib/size';
 import { ConfirmButton } from '../../shell/ConfirmButton';
 import { Slot } from '../../shell/Slots';
 import { useDisk } from '../disk/store';
@@ -29,11 +29,10 @@ const joinLeft = (xs: Leftover[][]) => xs.flat().sort((a, b) => b.bytes - a.byte
 /** Several drives: only what is there (each would list its own empty rows). */
 const joinSys = (xs: SystemItem[][]) => (xs.length > 1 ? xs.flat().filter((s) => s.bytes > 0).sort((a, b) => b.bytes - a.bytes) : xs[0]);
 
-const DAY = 864e5;
 /** "7 个月" / "12 天" (the design's ages). */
 export function age(ms: number, now = Date.now()) {
-  if (!(ms > 0)) return '–';
-  const d = Math.max(0, Math.floor((now - ms) / DAY));
+  const d = daysSince(ms, now);
+  if (d === null) return '–';
   if (d < 30) return d === 0 ? '今天' : `${d} 天`;
   const m = Math.floor(d / 30.44);
   return m < 24 ? `${m} 个月` : `${Math.floor(m / 12)} 年`;

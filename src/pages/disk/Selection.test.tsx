@@ -4,7 +4,8 @@ import { mockApi } from '../../api/mock';
 import { resetMockBackend } from '../../api/mock/backend';
 import type { NodeInfo } from '../../api/types';
 import { formatSize } from '../../lib/size';
-import { CONFIRM_MS, RecycleButton, Selection } from './Selection';
+import { CONFIRM_MS } from '../../shell/ConfirmButton';
+import { RecycleButton, Selection } from './Selection';
 import { DiskStore, useDisk } from './store';
 
 const C = 'C:';

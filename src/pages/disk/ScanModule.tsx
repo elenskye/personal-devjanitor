@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import type { Drive, Mode } from '../../api/types';
 import { formatCount, formatSize, formatTook } from '../../lib/size';
 import { progressFrac, type DiskStore, type Fail, type Run } from './store';
-import { copyText } from './clipboard';
+import { copyText } from '../../lib/clipboard';
 
 const N = 28; // blocks
 

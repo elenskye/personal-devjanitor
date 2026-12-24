@@ -3,7 +3,8 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CLEAN_GROUPS, type Api, type CleanGroup, type CleanRule, type Settings } from '../../api/types';
 import { GROUP } from '../clean/parts';
-import { groupOn, LIMITS, MiB, parseWhole, toggleGroupSkip, toggleRuleSkip } from './fields';
+import { MiB } from '../../lib/size';
+import { groupOn, LIMITS, parseWhole, toggleGroupSkip, toggleRuleSkip } from './fields';
 
 export const SAVE_MS = 600;
 export type Save = (patch: Partial<Settings>) => Promise<Settings>;

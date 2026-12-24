@@ -2,6 +2,7 @@
 // The queue runs on the Rust side (apps_uninstall answers when the last app ended); apps://step says where each one is.
 import { useSyncExternalStore } from 'react';
 import type { Api, AppAt, AppKind, AppRow, AppsReport, AppStep, CmdError, Residue } from '../../api/types';
+import { errText } from '../../lib/errors';
 import { formatSize } from '../../lib/size';
 import { SKIP_ZH } from '../clean/store';
 import type { DiskStore } from '../disk/store';
@@ -32,7 +33,6 @@ export interface AppsState {
 }
 
 const NONE: ReadonlySet<string> = new Set();
-const errText = (e: unknown) => (e && typeof e === 'object' && 'message' in e ? String((e as CmdError).message) : String(e));
 const LIVE: readonly Step['at'][] = ['open', 'handed', 'closing'];
 export const isLive = (s: Step) => LIVE.includes(s.at);
 

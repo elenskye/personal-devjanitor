@@ -4,11 +4,10 @@
 // RECYCLE turns into CONFIRM in place for 3 s; the second click moves it to the Recycle Bin.
 import type { NodeInfo, ScanSummary } from '../../api/types';
 import { formatPct, formatSize } from '../../lib/size';
-import { CONFIRM_MS, ConfirmButton } from '../../shell/ConfirmButton';
-import { copyText } from './clipboard';
+import { ConfirmButton } from '../../shell/ConfirmButton';
+import { copyText } from '../../lib/clipboard';
 import type { DiskStore, Sel } from './store';
 
-export { CONFIRM_MS };
 
 export function RecycleButton({ onRecycle }: { onRecycle: () => Promise<void> }) {
   return <ConfirmButton label="RECYCLE" busyLabel="MOVING…" tone="danger" sm onConfirm={onRecycle} />;

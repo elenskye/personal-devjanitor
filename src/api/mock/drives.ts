@@ -3,9 +3,10 @@
 // Deterministic: the same budget gives the same tree. Names are invented (weather-cli, notes-sync, pomelo-site, user me).
 import type { Cat } from '../types';
 import { CATS } from '../types';
-import { DAY, TreeBuilder, type FakeTree } from './tree';
+import { DAY, GiB } from '../../lib/size';
+import { TreeBuilder, type FakeTree } from './tree';
 
-const GiB = 1024 ** 3, CLU = 4096;
+const CLU = 4096;
 
 // deterministic PRNG (mulberry32) seeded from a string, as in data.mjs
 export function rng(seed: string) {

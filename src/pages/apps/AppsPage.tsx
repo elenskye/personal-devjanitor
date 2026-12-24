@@ -3,7 +3,7 @@
 import { useEffect, useMemo } from 'react';
 import type { AppRow, Residue } from '../../api/types';
 import type { Page } from '../../lib/nav';
-import { formatDate, formatSize } from '../../lib/size';
+import { DAY, formatDate, formatSize } from '../../lib/size';
 import { ConfirmButton } from '../../shell/ConfirmButton';
 import { Slot } from '../../shell/Slots';
 import { age } from '../clean/Lists';
@@ -141,7 +141,7 @@ function Row({ a, on, busy, store }: { a: AppRow; on: boolean; busy: boolean; st
           <ConfirmButton label="CLEAR" busyLabel="…" tone="danger" sm disabled={busy} title="从 Windows 的已装列表里去掉，先备份成 .reg" onConfirm={() => store.forget(a)} /></span>
       </div>);
   }
-  const days = a.opened === null ? null : Math.floor((Date.now() - a.opened) / 864e5);
+  const days = a.opened === null ? null : Math.floor((Date.now() - a.opened) / DAY);
   return (
     <button type="button" className="dj-cl-row dj-apps-row" role="checkbox" aria-checked={on} aria-disabled={busy} title={a.path ?? undefined} onClick={() => store.toggle(a.id)}>
       <Check state={on ? 'on' : 'off'} />{what}

@@ -1,7 +1,6 @@
 // SET's input rules, pure (fields.test.ts). Bad input is shown in the field and never sent.
 import type { CleanGroup, CleanRule } from '../../api/types';
 
-export const MiB = 1024 ** 2;
 
 export type Parsed = { ok: true; value: number } | { ok: false; error: string };
 

@@ -2,12 +2,11 @@
 // the model's one-line remark once the card finished (a `fromCard` turn, shown compactly). R1-Agent / R1-Agent-NoKey.
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import type { AgentCard, AgentError, AgentStep, AgentTally, AgentTurn } from '../../api/types';
-import { formatSize } from '../../lib/size';
+import { formatSize, hhmm } from '../../lib/size';
 import { CardView, mmss, type Act } from './Cards';
 import { Markdown } from './markdown';
 import { Who } from './Who';
 
-export const hhmm = (ms: number) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
 // ---------------------------------------------------------------- steps
 

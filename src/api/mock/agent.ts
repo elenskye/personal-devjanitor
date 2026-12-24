@@ -11,15 +11,13 @@ import type {
   AgentApi, AgentCard, AgentContext, AgentKeys, AgentRule, AgentSkill, AgentState, AgentStep, AgentTally, AgentTurn, AskCard, CmdError, CommandCard,
   MoveCard, Provider, RuleCard, TrashCard, TrashItem, CardAction, WebSource,
 } from '../types';
-import { formatSize } from '../../lib/size';
+import { DAY, formatSize, GiB } from '../../lib/size';
+import { fail } from '../../lib/errors';
 import { providerOf } from '../../lib/models';
 import { mockSettings } from '../mock';
 import type { MockBackend } from './backend';
 
-const fail = (code: string, message: string): CmdError => ({ code, message });
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
-const DAY = 864e5;
-const GiB = 1024 ** 3;
 
 export const SKILL_DEFAULT = `---
 name: devjanitor

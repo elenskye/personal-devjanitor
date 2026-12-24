@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AgentCard, AskCard, CardAction, CommandCard, MoveCard, RuleCard, TrashCard, TrashItem } from '../../api/types';
 import { formatSize } from '../../lib/size';
-import { copyText } from '../disk/clipboard';
+import { copyText } from '../../lib/clipboard';
 import { Who } from './Who';
 
 export type Act = (id: string, a: CardAction) => void;

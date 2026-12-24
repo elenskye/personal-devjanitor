@@ -2,14 +2,14 @@
 // in-use programs, a run that deletes from the tree with progress events, the BIG / INSTALLERS / SYSTEM lists and a
 // duplicate search that takes ~2 s. Also says which nodes are cleanable (auto / ask) and private, for the tree's flags.
 import type {
-  CleanGroup, CleanItem, CleanProgress, CleanReport, CleanRule, CmdError, DupeCopy, DupeGroup, DupeProgress, DupeResult, Leftover, ListApi, ListResult,
+  CleanGroup, CleanItem, CleanProgress, CleanReport, CleanRule, DupeCopy, DupeGroup, DupeProgress, DupeResult, Leftover, ListApi, ListResult,
   ListRow, RecycleManyResult, ScanFailure, ScanSummary, Settings, SkipReason, SlimReport, SystemItem,
 } from '../types';
+import { fail } from '../../lib/errors';
+import { DAY, MiB } from '../../lib/size';
 import { CLEAN_GROUPS } from '../types';
-import { DAY, type FakeTree } from './tree';
+import type { FakeTree } from './tree';
 
-const MiB = 1024 ** 2;
-const fail = (code: string, message: string): CmdError => ({ code, message });
 
 const r = (id: string, group: CleanGroup, name: string, admin = false): CleanRule => ({ id, group, name, admin });
 export const RULES: readonly CleanRule[] = [

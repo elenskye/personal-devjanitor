@@ -1,7 +1,8 @@
 // ENV's state outside React (like DiskStore / CleanStore): the report, a load in flight, the selected row.
 // The report is read-only data: reloaded when a scan changes what the sizes come from; the old one stays on screen meanwhile.
 import { useSyncExternalStore } from 'react';
-import type { AgentContext, Api, CmdError, EnvRef, EnvReport } from '../../api/types';
+import type { AgentContext, Api, EnvRef, EnvReport } from '../../api/types';
+import { errText } from '../../lib/errors';
 import { chipLabel } from '../agent/store';
 
 /** What the strip shows for the selected row (looked up in the report by path, so a reload refreshes it). */
@@ -44,7 +45,6 @@ export interface EnvState {
   sel: string | null;
 }
 
-const errText = (e: unknown) => (e && typeof e === 'object' && 'message' in e ? String((e as CmdError).message) : String(e));
 
 export class EnvStore {
   private state: EnvState = { report: null, loading: false, error: null, sel: null };

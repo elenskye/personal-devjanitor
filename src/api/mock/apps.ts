@@ -1,10 +1,11 @@
 // The mock's APPS: the same fake machine as crates/core/src/apps/sandbox.rs, over the mock's trees (a drive's sizes are there once it
 // is scanned). "Uninstalling" takes the app's folder out of the tree; PyCharm's window is closed without uninstalling, PostgreSQL and
 // Ollama leave things behind, Slack's uninstaller is gone, and Windows Installer fails on the paper planes (their folder is gone).
-import type { AppKind, AppRow, AppsApi, AppsReport, AppStep, CmdError, Residue, ResidueReport } from '../types';
+import type { AppKind, AppRow, AppsApi, AppsReport, AppStep, Residue, ResidueReport } from '../types';
+import { fail } from '../../lib/errors';
+import { DAY, MiB } from '../../lib/size';
 import type { MockBackend } from './backend';
 
-const DAY = 864e5, MiB = 1024 ** 2;
 const PF = 'C:\\Program Files\\', LOCAL = 'C:\\Users\\me\\AppData\\Local\\', ROAM = 'C:\\Users\\me\\AppData\\Roaming\\';
 interface Left { path: string; sure?: boolean; saves?: boolean }
 interface Fake { id: string; name: string; by: string; version: string; kind: AppKind; dir?: string; mb?: number; opened?: number; broken?: boolean; keeps?: boolean; refuses?: boolean; handed?: boolean; left?: Left[]; msi?: number }
@@ -32,7 +33,6 @@ const APPS: readonly Fake[] = [
   { id: 'm:{B2FE1952}_Display.Driver', name: 'NVIDIA 图形驱动程序 610.60', by: 'NVIDIA Corporation', version: '610.60', kind: 'component' },
 ];
 
-const fail = (code: string, message: string): CmdError => ({ code, message });
 
 export class MockApps implements AppsApi {
   private gone = new Set<string>();

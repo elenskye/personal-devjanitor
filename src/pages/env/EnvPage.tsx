@@ -6,7 +6,7 @@ import type { EnvData, EnvTool, EnvUnknown, EnvVersion } from '../../api/types';
 import { formatSize } from '../../lib/size';
 import type { Page } from '../../lib/nav';
 import { Slot } from '../../shell/Slots';
-import { copyText } from '../disk/clipboard';
+import { copyText } from '../../lib/clipboard';
 import { useDisk, type DiskStore } from '../disk/store';
 import { bodyOf, cacheOf, groupBytes, halves, hasSize, LABEL, layoutEnv, scaleOf, short, sum, type Group } from './layout';
 import { chipLabel, useAgent, useAgentContext, type AgentStore } from '../agent/store';

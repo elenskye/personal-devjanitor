@@ -2,13 +2,13 @@
 // [id, end[id]) and a parent always comes before its children. Answers the same questions as the Rust tree:
 // children (sorted, paged), node, map (pruned), types, search, recycle; what is cleanable (auto / ask, set by
 // classify()) and privacy folders (closed: no children, never searched or listed).
+import { DAY } from '../../lib/size';
 import { CATS, MAP_ASK, MAP_AUTO, MAP_CUT, MAP_DIR, MAP_LOCK, MAP_PRIVATE, MAP_REST, type Cat, type MapData, type NodeInfo, type Page, type Row, type SearchQuery, type SearchResult, type SearchRow, type SortKey, type TypeRow } from '../types';
 
 const F_DIR = 1, F_LOCK = 2, F_DUP = 4, F_GONE = 8;
 const NC = CATS.length;
 /** Clean buckets, MapData.cleans order. */
 const K_AUTO = 0, K_ASK = 1, K_NONE = 2, K_LOCK = 3, NK = 4;
-export const DAY = 864e5;
 
 /** Appends nodes in DFS order: open() a folder, add its children, close() it. */
 export class TreeBuilder {

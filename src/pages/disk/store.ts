@@ -2,7 +2,8 @@
 // view (drill root, selection, open folders, search, type highlight). Lives as long as the app, so switching pages or
 // drives keeps every drive's view. Nothing here is persisted (settings stay as they are).
 import { useSyncExternalStore } from 'react';
-import type { Api, Cat, CmdError, Drive, Mode, NodeInfo, ScanEvent, ScanProgress, ScanSummary, TrashCard, SearchResult, SortKey } from '../../api/types';
+import type { Api, Cat, Drive, Mode, NodeInfo, ScanEvent, ScanProgress, ScanSummary, TrashCard, SearchResult, SortKey } from '../../api/types';
+import { errOf } from '../../lib/errors';
 import { formatSize } from '../../lib/size';
 import type { Look } from './mapDraw';
 
@@ -60,7 +61,6 @@ export function progressFrac(p: ScanProgress | null, used: number | null | undef
 /** Anything a new scan's ids matter for. */
 const holds = (v: View) => v.root !== 0 || v.sel !== null || v.expanded.size > 0;
 const defaultDrive = (ds: Drive[]) => (ds.find((d) => d.letter.toUpperCase() === 'C:') ?? ds[0])?.id ?? null;
-const errOf = (e: unknown): CmdError => (e && typeof e === 'object' && 'code' in e ? (e as CmdError) : { code: 'io', message: String((e as Error)?.message ?? e) });
 
 export class DiskStore {
   private state: DiskState = {

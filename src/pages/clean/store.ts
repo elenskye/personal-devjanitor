@@ -5,6 +5,7 @@ import { useSyncExternalStore } from 'react';
 import type {
   Api, CleanGroup, CleanItem, CleanProgress, CleanReport, CleanRule, CmdError, DupeProgress, DupeResult, Leftover, ListResult, SlimReport, SystemItem,
 } from '../../api/types';
+import { errText } from '../../lib/errors';
 import { formatSize, formatTook } from '../../lib/size';
 import type { DiskStore } from '../disk/store';
 import { applyCheck, carried, copyKey, editsOf, type Edits, fixPicks, merge, mergedId, picked, splitId, toggleCopy, toggleGroup, toggleItem } from './select';
@@ -45,7 +46,6 @@ export interface CleanState {
 
 const winsxsSize = (items: readonly SystemItem[] | null | undefined) => items?.find((s) => s.kind === 'winsxs')?.bytes;
 
-const errText = (e: unknown) => (e && typeof e === 'object' && 'message' in e ? String((e as CmdError).message) : String(e));
 const NONE: ReadonlySet<string> = new Set();
 
 export class CleanStore {

@@ -2,7 +2,8 @@
 // them), what the page selected (the prompt's context chip), the floating panel, the asks in flight. Turn and card
 // snapshots from agent://turn / agent://card are merged by id; the replies of ask / card actions fill gaps only.
 import { useEffect, useSyncExternalStore } from 'react';
-import type { AgentCard, AgentContext, AgentKeys, AgentState, AgentTurn, Api, CardAction, CmdError, CommandCard, MoveCard, Provider } from '../../api/types';
+import type { AgentCard, AgentContext, AgentKeys, AgentState, AgentTurn, Api, CardAction, CommandCard, MoveCard, Provider } from '../../api/types';
+import { errOf } from '../../lib/errors';
 import { providerOf } from '../../lib/models';
 
 export type PanelMode = 'none' | 'open' | 'tab';
@@ -24,7 +25,6 @@ export interface AgentUi {
   notice: string | null;
 }
 
-const errOf = (e: unknown): CmdError => (e && typeof e === 'object' && 'code' in e ? (e as CmdError) : { code: 'io', message: String((e as Error)?.message ?? e) });
 /** Moved and not back: its card is the one place that brings it back with a click. */
 export const AWAY = (c: AgentCard) => c.kind === 'move' && !c.proposedBack && ((c.state === 'done' && !c.back) || (c.back && c.state !== 'done'));
 export const WAITING = (c: AgentCard) => c.state === 'waiting' || c.state === 'confirm';

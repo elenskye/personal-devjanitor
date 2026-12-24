@@ -16,11 +16,3 @@ export function scrollToShow(index: number, scrollTop: number, viewH: number, ro
   if (bottom > scrollTop + viewH) return Math.max(0, bottom - viewH);
   return null;
 }
-
-/** Pages (of `size` rows) that rows [start, end) touch. */
-export function pagesFor(start: number, end: number, size: number): number[] {
-  const out: number[] = [];
-  if (end <= start || size <= 0) return out;
-  for (let p = Math.floor(start / size); p <= Math.floor((end - 1) / size); p++) out.push(p);
-  return out;
-}

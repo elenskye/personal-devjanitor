@@ -506,7 +506,6 @@ export interface AgentTurn {
   tookMs: number;
 }
 
-export type AgentCardKind = 'trash' | 'command' | 'move' | 'rule' | 'ask';
 /** waiting: yours to click · confirm: protected items checked, asking once more · running · done · partial (some items failed) · failed · skipped (SKIP / LATER). */
 export type AgentCardState = 'waiting' | 'confirm' | 'running' | 'done' | 'partial' | 'failed' | 'skipped';
 interface CardBase { id: string; turnId: string; state: AgentCardState; at: number }

@@ -1,7 +1,8 @@
 // Sizes the way the design writes them (design/src/lib/data.mjs size()): binary units, Explorer's look.
 //   ≥ 100 GB → "398 GB" · ≥ 1 GB → "78.1 GB" · ≥ 10 MB → "410 MB" · else "4.2 MB".
 // Beyond the design: ≥ 1000 GB switches to TB (as Explorer does), < 1 MB to KB / B.
-const KiB = 1024, MiB = KiB ** 2, GiB = KiB ** 3, TiB = KiB ** 4;
+export const KiB = 1024, MiB = KiB ** 2, GiB = KiB ** 3;
+const TiB = KiB ** 4;
 
 export function formatSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -23,7 +24,10 @@ export function formatSize(bytes: number): string {
 /** Lit blocks of an n-block meter for used / total (the design rounds). */
 export const litBlocks = (used: number, total: number, n: number) => (total > 0 ? Math.min(n, Math.max(0, Math.round((used / total) * n))) : 0);
 
-const DAY = 864e5;
+export const DAY = 864e5;
+
+/** "09:12", local time. */
+export const hhmm = (ms: number) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
 /** 1429959 → "1,429,959" (the design's count()). */
 export const formatCount = (n: number) => Math.max(0, Math.round(n)).toLocaleString('en-US');
@@ -53,7 +57,7 @@ export function formatTook(ms: number): string {
 export function formatWhen(ms: number, now = Date.now()): string {
   if (!(ms > 0)) return '–';
   const d = new Date(ms);
-  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const hm = hhmm(ms);
   return d.toDateString() === new Date(now).toDateString() ? `今天 ${hm}` : `${formatDate(ms)} ${hm}`;
 }
 

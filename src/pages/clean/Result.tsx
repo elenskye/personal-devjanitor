@@ -2,7 +2,7 @@
 // skipped, grouped by reason (in use · protected · private · gone · failed) with the program / the error.
 import { Fragment, type ReactNode } from 'react';
 import type { Drive, SkipReason } from '../../api/types';
-import { formatSize, formatTook } from '../../lib/size';
+import { formatSize, formatTook, hhmm } from '../../lib/size';
 import { label } from './parts';
 import { mergedId } from './select';
 import type { CleanStore, Report } from './store';
@@ -24,7 +24,6 @@ function DiskBlocks({ used, gone, total }: { used: number; gone: number; total: 
   return <span className="dj-cl-blk" aria-hidden="true">{Array.from({ length: N }, (_, i) => <i key={i} className={i < u ? 'is-used' : i < u + g ? 'is-gone' : undefined} />)}</span>;
 }
 
-const hhmm = (ms: number) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
 export function Result({ store, report: rep, drives }: { store: CleanStore; report: Report; drives: Drive[] }) {
   const { parts, items } = rep, many = parts.length > 1;

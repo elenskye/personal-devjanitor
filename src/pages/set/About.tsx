@@ -2,6 +2,7 @@
 // the buttons call the commands and the next status arrives by event.
 import { useState, type ReactNode } from 'react';
 import type { Api, AppInfo, CmdError, Mode, UpdateInfo } from '../../api/types';
+import { errText } from '../../lib/errors';
 import { formatDate, formatSize, formatWhen } from '../../lib/size';
 
 const MODE: Record<Mode, { label: string; hint?: string }> = {
@@ -10,7 +11,6 @@ const MODE: Record<Mode, { label: string; hint?: string }> = {
   mock: { label: 'MOCK', hint: '浏览器预览：没有 Rust，盘是编的' },
 };
 
-const errMessage = (e: unknown) => (e && typeof e === 'object' && 'message' in e ? String((e as CmdError).message) : String(e));
 
 function Meter({ part, total }: { part: number; total: number }) {
   const on = total > 0 ? Math.round((Math.min(part, total) / total) * 12) : 0;
@@ -25,10 +25,10 @@ export function About({ info, api, update }: { info: AppInfo | null; api: Api; u
   const m = info ? MODE[info.mode] : null;
   const [note, setNote] = useState<string | null>(null);
   const s = update?.status;
-  const check = () => { setNote(null); api.update.check().catch((e) => setNote(errMessage(e))); };
+  const check = () => { setNote(null); api.update.check().catch((e) => setNote(errText(e))); };
   const install = () => {
     setNote(null);
-    api.update.install().catch((e: unknown) => setNote((e as CmdError | undefined)?.code === 'busy' ? '扫描、清理或 Agent 在跑，等它停下再装' : errMessage(e)));
+    api.update.install().catch((e: unknown) => setNote((e as CmdError | undefined)?.code === 'busy' ? '扫描、清理或 Agent 在跑，等它停下再装' : errText(e)));
   };
   const later = () => { api.update.later().catch((e) => console.warn('update_later', e)); };
 

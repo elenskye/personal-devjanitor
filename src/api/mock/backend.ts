@@ -9,7 +9,9 @@
 //   clean-done      = done; CLEAN runs the board's selection at once (R1-Clean-Done, see pages/clean/demo.ts)
 //   clean-dupes     = done + a finished duplicate search (R1-Clean-Lists)
 //   clean-nvidia    = done + NVIDIA's shader cache grown huge on C: (the item's note)
-import type { CmdError, Drive, ItemApi, Page, RecycleResult, Row, ScanApi, ScanEvent, ScanPlace, ScanProgress, ScanSummary, SearchQuery, Settings, SortKey } from '../types';
+import type { Drive, ItemApi, Page, RecycleResult, Row, ScanApi, ScanEvent, ScanPlace, ScanProgress, ScanSummary, SearchQuery, Settings, SortKey } from '../types';
+import { fail } from '../../lib/errors';
+import { MiB } from '../../lib/size';
 import { MOCK_DRIVES, mockSettings } from '../mock';
 import { MockClean } from './clean';
 import { buildC, buildD, buildE, DEFAULT_NODES, NVIDIA_GB } from './drives';
@@ -28,8 +30,6 @@ export function configFrom(search: string): MockConfig {
   return { state: STATES.includes(s) ? s : 'done', nodes: nodes >= 1000 ? Math.min(nodes, 5_000_000) : DEFAULT_NODES, speed: speed > 0 ? speed : 1 };
 }
 
-const fail = (code: string, message: string): CmdError => ({ code, message });
-const MiB = 1024 ** 2;
 export const HELPER_LOG = 'devjanitor.exe --scan-helper C:\nexit 0xC0000005 · 00:01.5\npipe closed · C:\\Windows\\WinSxS';
 export const SLOW_DENIED = ['C:\\System Volume Information', 'C:\\Windows\\CSC'];
 

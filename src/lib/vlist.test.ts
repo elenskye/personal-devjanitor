@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pagesFor, scrollToShow, visibleRange } from './vlist';
+import { scrollToShow, visibleRange } from './vlist';
 
 describe('visibleRange', () => {
   it('covers the viewport plus overscan and clamps at both ends', () => {
@@ -29,13 +29,5 @@ describe('scrollToShow', () => {
     expect(scrollToShow(10, 0, 230, 23)).toBe(23);
     expect(scrollToShow(2, 100, 230, 23)).toBe(46);
     expect(scrollToShow(70_000, 0, 230, 23)).toBe(70_001 * 23 - 230);
-  });
-});
-
-describe('pagesFor', () => {
-  it('lists the pages a window touches', () => {
-    expect(pagesFor(0, 30, 500)).toEqual([0]);
-    expect(pagesFor(490, 520, 500)).toEqual([0, 1]);
-    expect(pagesFor(5, 5, 500)).toEqual([]);
   });
 });

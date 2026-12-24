@@ -12,15 +12,15 @@ const MAP_BLOCKS = 4000;
 const FLAT = { head: 0 } as const; // the design's map has no folder headers (tm(…, head: 0))
 const Sw = ({ cls }: { cls: string }) => <i className={`dj-sw ${cls}`} aria-hidden="true" />;
 
-/** Node ids the cards still touch (trash items and folders not yet moved), per drive. */
-export function touched(cards: readonly AgentCard[], driveId: string): number[] {
-  const ids: number[] = [];
+/** What the cards still touch (trash items and folders not yet moved) on a drive: node id → path. */
+export function touched(cards: readonly AgentCard[], driveId: string): Map<number, string> {
+  const at = new Map<number, string>();
   for (const c of cards) {
-    if (c.kind === 'move' && !c.back && c.nodeId !== null && c.from.startsWith(driveId) && (WAITING(c) || c.state === 'running' || c.state === 'failed')) ids.push(c.nodeId);
+    if (c.kind === 'move' && !c.back && c.nodeId !== null && c.from.startsWith(driveId) && (WAITING(c) || c.state === 'running' || c.state === 'failed')) at.set(c.nodeId, c.from);
     if (c.kind !== 'trash' || !(WAITING(c) || c.state === 'running' || c.state === 'partial' || c.state === 'failed')) continue;
-    for (const i of c.items) if (i.driveId === driveId && i.nodeId !== null && i.state !== 'done' && i.state !== 'skipped') ids.push(i.nodeId);
+    for (const i of c.items) if (i.driveId === driveId && i.nodeId !== null && i.state !== 'done' && i.state !== 'skipped') at.set(i.nodeId, i.path);
   }
-  return [...new Set(ids)];
+  return at;
 }
 
 export function AgentMap({ disk, cards, theme }: { disk: DiskStore; cards: readonly AgentCard[]; theme: string }) {
@@ -30,7 +30,8 @@ export function AgentMap({ disk, cards, theme }: { disk: DiskStore; cards: reado
   const [model, setModel] = useState<{ key: string; m: MapModel } | null>(null);
   const [chains, setChains] = useState<Map<number, readonly number[]>>(new Map());
   const key = summary && current ? `${current}:${version}` : '';
-  const ids = useMemo(() => (current ? touched(cards, current) : []), [cards, current]);
+  const at = useMemo(() => (current ? touched(cards, current) : new Map<number, string>()), [cards, current]);
+  const ids = useMemo(() => [...at.keys()], [at]);
   const idKey = ids.join(',');
 
   useEffect(() => {
@@ -40,12 +41,13 @@ export function AgentMap({ disk, cards, theme }: { disk: DiskStore; cards: reado
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
-  // a node inside a folder the map draws only as a block: its chain says which block to outline
+  // a node inside a folder the map draws only as a block: its chain says which block to outline. An id from before a
+  // rescan can be something else by now: only what still has the card's path counts
   useEffect(() => {
     if (!current || !ids.length) { setChains(new Map()); return; }
     let live = true;
-    Promise.all(ids.map((id) => disk.api.scan.node(current, id).then((n) => [id, n.chain] as const, () => null))).then((rs) => {
-      if (live) setChains(new Map(rs.flatMap((r) => (r ? [[r[0], r[1]] as [number, readonly number[]]] : []))));
+    Promise.all(ids.map((id) => disk.api.scan.node(current, id).then((n) => [id, n.chain, n.path] as const, () => null))).then((rs) => {
+      if (live) setChains(new Map(rs.flatMap((r) => (r && at.get(r[0]) === r[2] ? [[r[0], r[1]] as [number, readonly number[]]] : []))));
     });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -57,7 +59,7 @@ export function AgentMap({ disk, cards, theme }: { disk: DiskStore; cards: reado
     const out = new Set<number>();
     for (const id of ids) {
       const chain = chains.get(id);
-      const i = chain ? blockOf(m, chain, (k) => L.w[k] > 0) : m.byId.get(id) ?? -1;
+      const i = chain ? blockOf(m, chain, (k) => L.w[k] > 0) : -1;
       if (i > 0) out.add(i);
     }
     return [...out];

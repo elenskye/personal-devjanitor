@@ -317,6 +317,16 @@ pub async fn item_show(state: State<'_, AppState>, drive_id: String, node_id: u3
     .await
 }
 
+/// [`actions::recyclable`], and the item is the one the page showed: ids belong to one scan, after another
+/// one the same id can be something else.
+pub(crate) fn shown(s: &DriveScan, id: u32, path: &str) -> devjanitor_core::Result<String> {
+    let rel = actions::recyclable(&s.tree, &s.labels, &s.protect, id)?;
+    if engine::full_path(s.letter, &rel) != path {
+        return Err(Error::Refused(format!("{path} is not in this scan any more")));
+    }
+    Ok(rel)
+}
+
 /// Moves the item to the Recycle Bin (sandbox: its own) and drops it from the tree, sizes rolled up.
 /// Protected → `protected`; missing on disk → `gone` (dropped as well); the owner said no → `cancelled`.
 #[tauri::command]
@@ -325,8 +335,9 @@ pub async fn item_recycle(
     state: State<'_, AppState>,
     drive_id: String,
     node_id: u32,
+    path: String,
 ) -> CmdResult<RecycleResult> {
-    let (paths, scan) = (state.paths()?, state.scan.clone());
+    let (paths, scan) = (state.paths_to_clean()?, state.scan.clone());
     let owner = owner_window(&app);
     let cleaning = Cleaning::start(&scan);
     blocking(move || {
@@ -335,7 +346,7 @@ pub async fn item_recycle(
         // Checked under the read lock, then released: the disk work can wait on Windows' prompts.
         let (rel, place) = {
             let s = read(&d);
-            let rel = actions::recyclable(&s.tree, &s.labels, &s.protect, node_id)?;
+            let rel = shown(&s, node_id, &path)?;
             (rel, Place::new(&paths, s.letter)?)
         };
         match place.recycle(&rel, owner) {

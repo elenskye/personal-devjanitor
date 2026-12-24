@@ -309,7 +309,7 @@ export class DiskStore {
   // ---------------------------------------------------------------- row actions
   async recycle(driveId: string, info: NodeInfo): Promise<void> {
     try {
-      const r = await this.api.item.recycle(driveId, info.row.id);
+      const r = await this.api.item.recycle(driveId, info.row.id, info.path);
       const parent = info.chain[info.chain.length - 2] ?? 0;
       this.set((s) => ({ summaries: { ...s.summaries, [driveId]: r.summary }, version: { ...s.version, [driveId]: (s.version[driveId] ?? 0) + 1 } }));
       this.select(driveId, parent === this.view(driveId).root ? null : { kind: 'node', id: parent });
@@ -331,7 +331,7 @@ export class DiskStore {
   }
 }
 
-const RECYCLE_ERR: Record<string, string> = { protected: '受保护的地方，不能移', gone: '它已经不在盘上了', cancelled: '你取消了' };
+const RECYCLE_ERR: Record<string, string> = { protected: '受保护的地方，不能移', refused: '刚重扫过，再选一次', gone: '它已经不在盘上了', cancelled: '你取消了' };
 const EMPTY_VIEW = freshView();
 function omit<T>(o: Readonly<Record<string, T>>, k: string): Record<string, T> { const r = { ...o }; delete r[k]; return r; }
 

@@ -60,7 +60,7 @@ export function ItemRow({ i, on, idleDays, toggle, drive }: { i: CleanItem; on: 
       <span className="dj-code dj-cl-sz">{formatSize(i.bytes)}</span>
     </button>
   );
-  return i.note ? <>{row}<p className="dj-cl-note t-small"><i className="pk-i pk-i--bang pk-i--12" /><span>占了 {formatSize(i.bytes)}：{i.note}</span></p></> : row;
+  return i.note ? <>{row}<p className="dj-cl-big t-small"><i className="pk-i pk-i--bang pk-i--12" /><span>占了 {formatSize(i.bytes)}：{i.note}</span></p></> : row;
 }
 
 interface GroupHeadProps {

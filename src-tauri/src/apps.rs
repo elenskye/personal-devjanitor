@@ -28,8 +28,8 @@ pub struct AppsState {
     gone: Mutex<Vec<App>>,
     /// The leftovers the page was given, by id: whether each was sure.
     shown: Mutex<HashMap<String, bool>>,
-    /// Apps msiexec failed on in this session, with its exit code (`run::mark_hopeless`).
-    failed: Mutex<HashMap<String, u32>>,
+    /// Apps msiexec failed on in this session (`run::mark_hopeless`).
+    failed: Mutex<HashMap<String, run::MsiFailure>>,
 }
 
 impl AppsState {
@@ -192,7 +192,7 @@ pub async fn apps_uninstall(
                 End::Denied => tell(StepAt::Denied, None),
                 End::Failed(why) => tell(StepAt::Failed, Some(why)),
                 End::Installer(code) => {
-                    lock(&scan.apps.failed).insert(a.id.clone(), code);
+                    lock(&scan.apps.failed).insert(a.id.clone(), run::MsiFailure::new(a, code, &sys));
                     tell(StepAt::Unremoved, Some(run::installer_said(a, code, &sys)))
                 }
             });
@@ -283,7 +283,7 @@ pub fn apps_stop(state: State<'_, AppState>) {
 /// Moves leftovers (ids of an earlier answer) to the Recycle Bin: only what a new search still finds.
 #[tauri::command]
 pub async fn apps_recycle(app: AppHandle, state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<ResidueReport> {
-    let (paths, scan) = (state.paths()?, state.scan.clone());
+    let (paths, scan) = (state.paths_to_clean()?, state.scan.clone());
     let owner = owner_window(&app);
     let cleaning = Cleaning::start(&scan);
     blocking(move || {

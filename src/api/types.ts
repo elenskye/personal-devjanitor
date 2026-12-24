@@ -318,7 +318,7 @@ export interface RecycleManyResult {
 // scan_types(driveId, nodeId, cat | null, limit) -> TypeRow[]   // largest first
 // scan_search(driveId, nodeId, query, limit) -> SearchResult    // nodeId = scope (0 = whole drive)
 // item_show(driveId, nodeId) -> void                            // Explorer, the item selected
-// item_recycle(driveId, nodeId) -> RecycleResult                // the tree drops the item and rolls sizes up
+// item_recycle(driveId, nodeId, path) -> RecycleResult                // the tree drops the item and rolls sizes up
 // events: scan://progress ScanProgress · scan://done ScanSummary · scan://error ScanFailure
 //
 // clean_rules() -> CleanRule[]
@@ -333,8 +333,8 @@ export interface RecycleManyResult {
 // winsxs_slim_stop() -> void
 // dupes_start(driveIds) -> { started: boolean }                 // your user folder (minus AppData, deps, caches) + every other given drive, files ≥ 1 MiB
 // dupes_cancel() -> void
-// dupes_result() -> DupeResult | null                           // the last finished search (this session)
-// items_recycle(items: { driveId, nodeId }[]) -> RecycleManyResult   // one Windows operation for all of them
+// dupes_result() -> DupeResult | null                           // the last finished search (this session): what the scans of now still have of it, in their ids
+// items_recycle(items: { driveId, nodeId, path }[]) -> RecycleManyResult   // one Windows operation for all of them; path as shown: an id that is something else by now is skipped as gone
 // pick_folder() -> string | null                                // Windows folder picker (privacy folders)
 // events: clean://progress CleanProgress · slim://progress { percent } · dupes://progress DupeProgress · dupes://done DupeResult · dupes://error ScanFailure
 
@@ -756,8 +756,8 @@ export interface ListApi {
 
 export interface ItemApi {
   show(driveId: string, nodeId: number): Promise<void>;
-  recycle(driveId: string, nodeId: number): Promise<RecycleResult>;
-  recycleMany(items: { driveId: string; nodeId: number }[]): Promise<RecycleManyResult>;
+  recycle(driveId: string, nodeId: number, path: string): Promise<RecycleResult>;
+  recycleMany(items: { driveId: string; nodeId: number; path: string }[]): Promise<RecycleManyResult>;
   pickFolder(): Promise<string | null>;
 }
 

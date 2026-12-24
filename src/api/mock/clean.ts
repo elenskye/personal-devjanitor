@@ -344,31 +344,30 @@ export class MockClean {
     const err: ScanFailure = { driveId: '', code: 'cancelled', message: 'stopped by the user' };
     setTimeout(() => this.emitDupes({ kind: 'error', data: err }), 0);
   }
-  async dupesResult() { return this.lastDupes; }
+  async dupesResult() { return (this.lastDupes &&= this.stillThere(this.lastDupes)); }
   async onDupes(cb: (e: DupesEvent) => void) { this.dupeCbs.add(cb); return () => { this.dupeCbs.delete(cb); }; }
   private emitDupes(e: DupesEvent) { this.dupeCbs.forEach((f) => f(e)); }
 
   // ---------------------------------------------------------------- ItemApi (the many-at-once part)
-  async recycleMany(items: { driveId: string; nodeId: number }[]): Promise<RecycleManyResult> {
+  async recycleMany(items: { driveId: string; nodeId: number; path: string }[]): Promise<RecycleManyResult> {
     const out: RecycleManyResult = { removedBytes: 0, done: [], skipped: [] };
     const touched = new Set<string>();
-    for (const { driveId, nodeId } of items) {
+    for (const { driveId, nodeId, path } of items) {
       const skip = (reason: SkipReason) => out.skipped.push({ driveId, nodeId, reason, detail: null });
       if (!this.host.isScanned(driveId)) { skip('gone'); continue; }
       const t = this.host.scanned(driveId);
-      if (!t.exists(nodeId)) skip('gone');
+      if (!t.exists(nodeId) || t.path(nodeId) !== path) skip('gone');
       else if (nodeId === 0 || t.isLock(nodeId)) skip('protected');
       else if (t.isPrivate(nodeId)) skip('private');
       else { out.removedBytes += t.recycle(nodeId).bytes; out.done.push({ driveId, nodeId }); touched.add(driveId); }
     }
     for (const d of touched) this.host.changed(d, 0); // the Recycle Bin still holds them: the volume's used bytes stay
-    if (this.lastDupes) this.lastDupes = this.dropGone(this.lastDupes);
     return out;
   }
-  /** The last dupes result without copies that are gone; groups left with one copy drop out. */
-  private dropGone(r: DupeResult): DupeResult {
-    const live = (c: DupeCopy) => this.host.isScanned(c.driveId) && this.host.scanned(c.driveId).exists(c.nodeId);
-    const groups = r.groups.map((g) => ({ ...g, copies: g.copies.filter(live) })).filter((g) => g.copies.length > 1);
+  /** The dupes result without copies that are gone, in the ids of now; groups left with one copy drop out. */
+  private stillThere(r: DupeResult): DupeResult {
+    const now = (c: DupeCopy) => { const id = this.host.isScanned(c.driveId) ? this.host.scanned(c.driveId).lookup(c.path) : -1; return id >= 0 ? [{ ...c, nodeId: id }] : []; };
+    const groups = r.groups.map((g) => ({ ...g, copies: g.copies.flatMap(now) })).filter((g) => g.copies.length > 1);
     return { groups, wasteBytes: groups.reduce((a, g) => a + g.bytes * (g.copies.length - 1), 0), files: groups.reduce((a, g) => a + g.copies.length, 0) };
   }
 }

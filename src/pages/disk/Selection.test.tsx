@@ -81,7 +81,7 @@ describe('Selection strip → item.recycle', () => {
     fireEvent.click(screen.getByRole('button', { name: 'RECYCLE' }));
     expect(spy).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'CONFIRM' }));
-    expect(spy).toHaveBeenCalledWith(C, info.row.id);
+    expect(spy).toHaveBeenCalledWith(C, info.row.id, info.path);
     expect((await screen.findByRole('status')).textContent).toBe(`已移到回收站 · ${formatSize(info.row.alloc)}`);
     expect(store.get().summaries[C]).toMatchObject({ allocBytes, gapBytes }); // in the Recycle Bin: still on the drive
     expect(store.get().version[C]).toBe(v0 + 1);

@@ -95,8 +95,12 @@ fn startup() -> AppState {
         }
     };
     let data_dir = paths.data_dir().display().to_string();
-    let db = paths.ensure().and_then(|()| db::open(&paths.db_file())).map(Mutex::new).map_err(CmdError::from);
-    let stored = db.as_ref().ok().and_then(|c| settings::get(&lock(c)).ok()).unwrap_or_default();
+    // a db whose settings can't be read is as good as none: which folders are private isn't known
+    let opened = paths.ensure().and_then(|()| db::open(&paths.db_file())).and_then(|c| Ok((settings::get(&c)?, c)));
+    let (stored, db) = match opened {
+        Ok((s, c)) => (s, Ok(Mutex::new(c))),
+        Err(e) => (Default::default(), Err(CmdError::from(e))),
+    };
     let scan = Arc::new(ScanState { ctx: RwLock::new(CleanCtx::new(mode, stored)), ..ScanState::default() });
 
     if mode == Mode::Sandbox {

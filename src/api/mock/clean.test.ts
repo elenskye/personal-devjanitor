@@ -60,9 +60,9 @@ describe('mock clean: one-click items', () => {
     const b = fresh(), first = (await b.summary('C:'))!;
     const bin = async () => (await b.clean.items('C:')).find((i) => i.rule === 'recycle-bin')!;
     const had = await bin(), t = b.tree('C:');
-    const ids = ['Downloads\\ubuntu-26.04-desktop-amd64.iso', 'Projects\\old-experiments'].map((p) => t.lookup(`C:\\Users\\me\\${p}`));
-    const one = await b.recycle('C:', ids[0]);
-    const many = await b.recycleMany([{ driveId: 'C:', nodeId: ids[1] }]);
+    const paths = ['Downloads\\ubuntu-26.04-desktop-amd64.iso', 'Projects\\old-experiments'].map((p) => `C:\\Users\\me\\${p}`), ids = paths.map((p) => t.lookup(p));
+    const one = await b.recycle('C:', ids[0], paths[0]);
+    const many = await b.recycleMany([{ driveId: 'C:', nodeId: ids[1], path: paths[1] }]);
     const moved = one.removedBytes + many.removedBytes, s = (await b.summary('C:'))!;
     expect([s.allocBytes, s.volumeUsed, s.gapBytes]).toEqual([first.allocBytes, first.volumeUsed, first.gapBytes]);
     expect((await bin()).bytes).toBe(had.bytes + moved);
@@ -104,7 +104,7 @@ describe('mock clean: map flags, privacy', () => {
     localStorage.setItem(MOCK_SETTINGS_KEY, JSON.stringify({ privacy: ['c:\\users\\me\\downloads\\'] }));
     expect((await b.node('C:', dl)).row.private).toBe(true);
     expect((await b.clean.packs('C:', 10)).rows.every((x) => x.path.includes('\\Desktop\\'))).toBe(true);
-    expect(await b.recycle('C:', dl).catch((e) => e.code)).toBe('protected');
+    expect(await b.recycle('C:', dl, 'C:\\Users\\me\\Downloads').catch((e) => e.code)).toBe('protected');
   });
 });
 
@@ -168,15 +168,26 @@ describe('mock clean: lists', () => {
     expect(new Set(events)).toEqual(new Set(['size', 'head', 'full', 'done']));
     expect(await b.clean.dupesResult()).toEqual(r);
   });
+  it('duplicates: a recycled copy leaves the result, a group of one goes', async () => {
+    const b = fresh();
+    b.clean.presetDupes(['C:', 'D:']);
+    const r = (await b.clean.dupesResult())!, g = r.groups[1], c = g.copies[0];
+    await b.recycleMany([{ driveId: c.driveId, nodeId: c.nodeId, path: c.path }]);
+    const now = (await b.clean.dupesResult())!;
+    expect(g.copies).toHaveLength(2);
+    expect(now.groups.map((x) => x.name)).not.toContain(g.name);
+    expect(now.files).toBe(r.files - 2);
+  });
   it('recycles many at once; protected ones stay', async () => {
     const b = fresh();
     const big = await b.clean.big('C:', 50);
     const iso = big.rows.find((x) => x.name.endsWith('.iso'))!;
     const win = await idOf(b, 'C:\\Windows');
-    const r = await b.recycleMany([{ driveId: 'C:', nodeId: iso.id }, { driveId: 'C:', nodeId: win }, { driveId: 'C:', nodeId: 999_999_999 }]);
+    const at = (nodeId: number, path: string) => ({ driveId: 'C:', nodeId, path });
+    const r = await b.recycleMany([at(iso.id, iso.path), at(win, 'C:\\Windows'), at(999_999_999, 'C:\\x'), at(iso.id + 1, 'C:\\of another scan')]);
     expect(r.done).toEqual([{ driveId: 'C:', nodeId: iso.id }]);
     expect(r.removedBytes).toBe(iso.alloc);
-    expect(r.skipped.map((s) => s.reason)).toEqual(['protected', 'gone']);
+    expect(r.skipped.map((s) => s.reason)).toEqual(['protected', 'gone', 'gone']);
     expect((await b.clean.big('C:', 50)).rows.some((x) => x.id === iso.id)).toBe(false);
   });
 });

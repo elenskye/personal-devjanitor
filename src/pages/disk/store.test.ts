@@ -106,7 +106,7 @@ describe('a rescan stays where it was', () => {
     s.drill('C:', await idOf('Users\\me\\Projects'), { kind: 'node', id: await idOf('Users\\me\\Projects\\notes-sync') });
     const carry = vi.spyOn(mockApi.scan, 'carry');
     const me = await idOf('Users\\me');
-    await mockApi.item.recycle('C:', await idOf('Users\\me\\Projects'));
+    await mockApi.item.recycle('C:', await idOf('Users\\me\\Projects'), 'C:\\Users\\me\\Projects');
     s.rescan('C:');
     await rescanned(s);
     expect(s.view('C:')).toMatchObject({ sel: null, selInfo: null });

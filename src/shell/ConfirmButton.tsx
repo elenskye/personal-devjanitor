@@ -1,6 +1,6 @@
 // A button that asks once in place: the first click turns it into CONFIRM (red fill, Peck's「真要删的那一下」) for 3 s,
 // the second click does it (for RECYCLE and CLEAN). While the action runs it is disabled.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 
 export const CONFIRM_MS = 3000;
 
@@ -27,12 +27,12 @@ export function ConfirmButton({ label, busyLabel, tone, sm, icon = 'trash', titl
   useEffect(() => { if (disabled && step === 'confirm') { clearTimeout(timer.current); setStep('idle'); } }, [disabled, step]);
   const busy = step === 'busy' || !!busyOut;
   const off = busy || !!disabled;
-  const click = () => {
+  const click = (e: MouseEvent) => {
     if (off) return;
     if (step === 'idle') {
       setStep('confirm');
       timer.current = setTimeout(() => setStep('idle'), CONFIRM_MS);
-    } else if (step === 'confirm') {
+    } else if (step === 'confirm' && e.detail < 2) { // not the second half of a double click
       clearTimeout(timer.current);
       setStep('busy');
       onConfirm().catch(() => {}).finally(() => { if (live.current) setStep('idle'); });

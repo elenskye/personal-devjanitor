@@ -1,21 +1,22 @@
 //! The CLEAN page's commands: one-click cleaning, SLIM, the lists, the duplicate search, and recycling what
 //! was picked from them.
 
-use crate::scan::{sandbox_drives, ErrorEvent, Started, PROGRESS_EVERY};
+use crate::scan::{sandbox_drives, shown, ErrorEvent, Started, PROGRESS_EVERY};
 use crate::state::{AppState, CleanCtx, Cleaning, DriveScan, ScanState, Shared};
 use crate::{blocking, cmd_err, lock, owner_window, read, try_lock, write, CmdError, CmdResult};
 use devjanitor_core::actions::{self, Place};
 use devjanitor_core::clean::dupes::{self, DupeProgress, DupeResult};
-use devjanitor_core::clean::inuse::Snapshot;
+use devjanitor_core::clean::inuse::{Snapshot, Watch};
 use devjanitor_core::clean::leftovers::{self, Installed, Leftover};
 use devjanitor_core::clean::lists::{self, ListResult, SystemItem};
 use devjanitor_core::clean::run::{self, CleanProgress, DoneItem, SkipReason, SkippedItem};
 use devjanitor_core::clean::{self, rules, slim, CleanItem, Scope};
 use devjanitor_core::scan::engine::{self, ScanSummary};
 use devjanitor_core::scan::helper::{self, HelperClient};
-use devjanitor_core::scan::query;
+use devjanitor_core::scan::query::{self, filetime_ms};
 use devjanitor_core::{Error, Mode, Paths};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -111,7 +112,7 @@ pub async fn clean_run(
     ids: Vec<String>,
     scanned_at: i64,
 ) -> CmdResult<CleanReport> {
-    let (paths, scan) = (state.paths()?, state.scan.clone());
+    let (paths, scan) = (state.paths_to_clean()?, state.scan.clone());
     let cleaning = Cleaning::start(&scan);
     scan.clean_stop.store(false, Ordering::SeqCst);
     let owner = owner_window(&app);
@@ -149,7 +150,7 @@ pub(crate) fn clean_drive(
         (jobs, skipped, place, s.letter)
     };
     let free_before = free_now(ctx.mode, paths, drive_id, letter).unwrap_or(0);
-    let snap = Snapshot::take(ctx.mode);
+    let mut watch = Watch::new(ctx.mode);
     let total = jobs.len() as u64;
     let (mut freed, mut done, mut removed) = (0u64, Vec::new(), Vec::new());
     // why admin items can't be cleaned now (UAC refused …): asked once, not per item
@@ -175,7 +176,7 @@ pub(crate) fn clean_drive(
                 }
             }
         } else {
-            run::execute(job, &place, &snap, &mut || scan.clean_stop.load(Ordering::SeqCst))
+            run::execute(job, &place, watch.now(), &mut || scan.clean_stop.load(Ordering::SeqCst))
         };
         let pruned = {
             let mut s = write(&d);
@@ -384,6 +385,8 @@ pub async fn dupes_start(app: AppHandle, state: State<'_, AppState>, drive_ids: 
             };
             match run_dupes(&me, &paths, &drive_ids, &mut progress) {
                 Ok(r) => {
+                    // a rescan may have finished while it ran
+                    let r = still_there(&me, &paths, r);
                     *lock(&me.dupes.result) = Some(r.clone());
                     let _ = app.emit("dupes://done", r);
                 }
@@ -431,12 +434,52 @@ pub fn dupes_cancel(state: State<'_, AppState>) {
     }
 }
 
-#[tauri::command]
-pub fn dupes_result(state: State<'_, AppState>) -> Option<DupeResult> {
-    lock(&state.scan.dupes.result).clone()
+/// The copies the drives' scans of now still have, under the ids they have there (a rescan numbers anew);
+/// a group left with one copy goes. A file changed since the search is no longer known to be a copy.
+fn still_there(scan: &ScanState, paths: &Paths, mut r: DupeResult) -> DupeResult {
+    let mut drives: HashMap<String, Option<Shared>> = HashMap::new();
+    for g in &mut r.groups {
+        g.copies.retain_mut(|c| {
+            let d = drives.entry(c.drive_id.clone()).or_insert_with(|| scan.get(paths, &c.drive_id).ok().flatten());
+            let Some(d) = d else { return false };
+            let s = read(d);
+            let Some(id) = c.path.get(3..).and_then(|rel| s.tree.find(rel)) else { return false };
+            let n = s.tree.node(id);
+            if n.is_dir || filetime_ms(n.modified) != c.modified || s.labels.private(id) {
+                return false;
+            }
+            (c.node_id, c.lock) = (id, s.labels.lock(id));
+            true
+        });
+    }
+    r.groups.retain(|g| g.copies.len() > 1);
+    r.files = r.groups.iter().map(|g| g.copies.len() as u64).sum();
+    r.waste_bytes = r.groups.iter().map(|g| g.bytes * (g.copies.len() as u64 - 1)).sum();
+    r
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Deserialize, Serialize)]
+#[tauri::command]
+pub async fn dupes_result(state: State<'_, AppState>) -> CmdResult<Option<DupeResult>> {
+    let (paths, scan) = (state.paths()?, state.scan.clone());
+    blocking(move || {
+        let mut last = lock(&scan.dupes.result);
+        *last = last.take().map(|r| still_there(&scan, &paths, r));
+        Ok(last.clone())
+    })
+    .await
+}
+
+/// A checked row. `path` is what the row shows: ids belong to one scan, after another one the same id can be
+/// something else.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Picked {
+    drive_id: String,
+    node_id: u32,
+    path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ItemRef {
     drive_id: String,
@@ -474,11 +517,12 @@ pub(crate) fn skip_of(e: &Error) -> (SkipReason, Option<String>) {
 
 /// Moves the items to the Recycle Bin in one Windows operation (sandbox: its own bin), checked one by one
 /// like item_recycle; recycled and missing items leave the trees.
-fn recycle_items(scan: &Arc<ScanState>, paths: &Paths, items: Vec<ItemRef>, owner: Option<isize>) -> RecycleManyResult {
+fn recycle_items(scan: &Arc<ScanState>, paths: &Paths, items: Vec<Picked>, owner: Option<isize>) -> RecycleManyResult {
     let mut out = RecycleManyResult { removed_bytes: 0, done: Vec::new(), skipped: Vec::new() };
     let mut seen = std::collections::HashSet::new();
     let mut todo: Vec<(ItemRef, Shared, (Place, String))> = Vec::new();
-    for it in items {
+    for Picked { drive_id, node_id, path } in items {
+        let it = ItemRef { drive_id, node_id };
         if !seen.insert(it.clone()) {
             continue;
         }
@@ -489,7 +533,7 @@ fn recycle_items(scan: &Arc<ScanState>, paths: &Paths, items: Vec<ItemRef>, owne
             if query::check(&s.tree, id).is_ok() && (s.labels.private(id) || s.labels.holds_private(id)) {
                 return Err((SkipReason::Private, None));
             }
-            let rel = actions::recyclable(&s.tree, &s.labels, &s.protect, id).map_err(|e| skip_of(&e))?;
+            let rel = shown(&s, id, &path).map_err(|e| skip_of(&e))?;
             let place = Place::new(paths, s.letter).map_err(|e| skip_of(&e))?;
             drop(s);
             Ok((d, (place, rel)))
@@ -525,9 +569,9 @@ fn recycle_items(scan: &Arc<ScanState>, paths: &Paths, items: Vec<ItemRef>, owne
 pub async fn items_recycle(
     app: AppHandle,
     state: State<'_, AppState>,
-    items: Vec<ItemRef>,
+    items: Vec<Picked>,
 ) -> CmdResult<RecycleManyResult> {
-    let (paths, scan) = (state.paths()?, state.scan.clone());
+    let (paths, scan) = (state.paths_to_clean()?, state.scan.clone());
     let owner = owner_window(&app);
     let cleaning = Cleaning::start(&scan);
     blocking(move || {
@@ -644,14 +688,25 @@ mod tests {
         let pdf = node(r"Users\me\Desktop\论文终稿.pdf");
         let msi = node(r"Users\me\Desktop\node-v24.11.0-x64.msi");
         let r = |drive: &str, n: u32| ItemRef { drive_id: drive.into(), node_id: n };
+        let p = |drive: &str, n: u32| {
+            let s = read(&d);
+            let path =
+                if n < s.tree.len() as u32 { engine::full_path(s.letter, &s.tree.path(n)) } else { String::new() };
+            Picked { drive_id: drive.into(), node_id: n, path }
+        };
+        // the id of another scan: something else has it now
+        let was = Picked { path: r"C:\Users\me\Desktop\old.pdf".into(), ..p("C:", pdf) };
+        let out = recycle_items(&state, &paths, vec![was], None);
+        assert_eq!((out.done.len(), out.skipped[0].reason), (0, SkipReason::Gone));
+        assert!(read(&d).tree.is_live(pdf));
         let items = vec![
-            r("C:", pdf),
-            r("C:", msi),
-            r("C:", pdf),
-            r("C:", notes),
-            r("C:", node("Windows")),
-            r("F:", 1),
-            r("C:", u32::MAX),
+            p("C:", pdf),
+            p("C:", msi),
+            p("C:", pdf),
+            p("C:", notes),
+            p("C:", node("Windows")),
+            p("F:", 1),
+            p("C:", u32::MAX),
         ];
         let out = recycle_items(&state, &paths, items, None);
         assert_eq!(out.done, [r("C:", pdf), r("C:", msi)]);
@@ -689,6 +744,20 @@ mod tests {
         assert_eq!(r.groups.len(), 5);
         assert_eq!(r.files, 14);
         assert!(!phases.is_empty());
+        assert_eq!(still_there(&state, &paths, r.clone()), r);
+        // a rescan numbers anew, and one copy is gone: the others are found again by path
+        let gone = r.groups[0].copies[0].clone();
+        let c = lock(&state.drives).get(&gone.drive_id).unwrap().clone();
+        write(&c).tree.remove(gone.node_id).unwrap();
+        let mut old = r.clone();
+        old.groups.iter_mut().flat_map(|g| &mut g.copies).for_each(|c| c.node_id += 1);
+        let now = still_there(&state, &paths, old);
+        let copies = |r: &DupeResult| r.groups.iter().map(|g| g.copies.len()).sum::<usize>();
+        let lost = if r.groups[0].copies.len() == 2 { 2 } else { 1 };
+        assert_eq!((copies(&now), now.files as usize), (copies(&r) - lost, copies(&r) - lost));
+        for c in now.groups.iter().flat_map(|g| &g.copies) {
+            assert!(r.groups.iter().any(|g| g.copies.contains(c)) && *c != gone, "{c:?}");
+        }
         let (drive, e) = run_dupes(&state, &paths, &["C:".into(), "F:".into()], &mut |_| {}).unwrap_err();
         assert_eq!((drive.as_deref(), e.code()), (Some("F:"), "notScanned"));
         state.dupes.cancel.store(true, Ordering::SeqCst);

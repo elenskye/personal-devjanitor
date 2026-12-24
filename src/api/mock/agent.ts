@@ -483,7 +483,7 @@ class MockAgent implements AgentApi {
       this.emit({ kind: 'card', data: c });
       this.later(500, () => {
         const nodeId = it.nodeId ?? -1;
-        this.b.recycle(it.driveId ?? 'C:', nodeId).then(() => {
+        this.b.recycle(it.driveId ?? 'C:', nodeId, it.path).then(() => {
           it.state = 'done'; it.detail = null;
         }, (e: CmdError) => {
           it.state = 'failed';

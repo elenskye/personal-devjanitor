@@ -217,8 +217,9 @@ export class MockBackend implements ScanApi, ItemApi {
   // ---------------------------------------------------------------- ItemApi
   async show(driveId: string, nodeId: number) { this.live(driveId, nodeId); }
 
-  async recycle(driveId: string, nodeId: number): Promise<RecycleResult> {
+  async recycle(driveId: string, nodeId: number, path: string): Promise<RecycleResult> {
     const t = this.live(driveId, nodeId);
+    if (t.path(nodeId) !== path) throw fail('refused', `${path} is not in this scan any more`);
     if (nodeId === 0 || t.isLock(nodeId)) throw fail('protected', `${t.path(nodeId)} is protected`);
     if (t.isPrivate(nodeId)) throw fail('protected', `${t.path(nodeId)} is a privacy folder`);
     const { bytes } = t.recycle(nodeId);
@@ -228,7 +229,7 @@ export class MockBackend implements ScanApi, ItemApi {
   async leave(driveId: string, nodeId: number): Promise<void> {
     this.changed(driveId, this.live(driveId, nodeId).remove(nodeId).bytes);
   }
-  recycleMany(items: { driveId: string; nodeId: number }[]) { return this.clean.recycleMany(items); }
+  recycleMany(items: { driveId: string; nodeId: number; path: string }[]) { return this.clean.recycleMany(items); }
   /** No Windows folder picker in a browser: the SET page asks for the path inline in mock mode. */
   async pickFolder(): Promise<string | null> { return null; }
 }

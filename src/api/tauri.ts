@@ -53,7 +53,7 @@ export const tauriApi: Api = {
   },
   item: {
     show: (driveId, nodeId) => invoke<void>('item_show', { driveId, nodeId }),
-    recycle: (driveId, nodeId) => invoke<RecycleResult>('item_recycle', { driveId, nodeId }),
+    recycle: (driveId, nodeId, path) => invoke<RecycleResult>('item_recycle', { driveId, nodeId, path }),
     recycleMany: (items) => invoke<RecycleManyResult>('items_recycle', { items }),
     pickFolder: () => invoke<string | null>('pick_folder'),
   },

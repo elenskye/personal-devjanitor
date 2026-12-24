@@ -225,6 +225,18 @@ export class CleanStore {
     }
   }
   dupesCancel() { void this.api.list.dupesCancel(); }
+  /** The scans changed: the result in their ids, without what is gone. The checks go along by path. */
+  async dupesSync() {
+    if (!this.state.dupes.result) return;
+    const now = await this.api.list.dupesResult().catch(() => null);
+    this.set((s) => {
+      const old = s.dupes.result;
+      if (!now || !old) return {};
+      const on = new Set(old.groups.flatMap((g) => g.copies.filter((c) => s.dupes.picks.has(copyKey(c))).map((c) => c.path)));
+      const picks = new Set(now.groups.flatMap((g) => g.copies.filter((c) => on.has(c.path)).map(copyKey)));
+      return { dupes: { ...s.dupes, result: now, picks: fixPicks(now.groups, picks) } };
+    });
+  }
   toggleCopy(gi: number, k: string) {
     const d = this.state.dupes, g = d.result?.groups[gi];
     const c = g?.copies.find((x) => copyKey(x) === k);
@@ -234,7 +246,7 @@ export class CleanStore {
 
   // ---------------------------------------------------------------- to the Recycle Bin
   /** RECYCLE on BIG / INSTALLERS / DUPES: one Windows operation for all checked rows. */
-  async recycle(items: { driveId: string; nodeId: number }[]) {
+  async recycle(items: { driveId: string; nodeId: number; path: string }[]) {
     if (!items.length) return;
     try {
       const r = await this.api.item.recycleMany(items);
@@ -242,11 +254,7 @@ export class CleanStore {
       const left = r.skipped.length ? `，${r.skipped.length} 个没移（${[...new Set(r.skipped.map((x) => SKIP_ZH[x.reason]))].join('、')}）` : '';
       this.disk.notify(`已移到回收站 · ${formatSize(r.removedBytes)}${left}`, r.done.length ? 'ok' : 'bad');
       const gone = new Set(r.done.map(copyKey));
-      if (this.state.dupes.result && gone.size) {
-        const res = await this.api.list.dupesResult().catch(() => null);
-        const result = res ?? this.state.dupes.result;
-        this.set((s) => ({ dupes: { ...s.dupes, result, picks: fixPicks(result.groups, new Set([...s.dupes.picks].filter((k) => !gone.has(k)))) } }));
-      }
+      await this.dupesSync();
       this.set((s) => ({ listPicks: Object.fromEntries(Object.entries(s.listPicks).map(([k, v]) => [k, new Set([...v].filter((x) => !gone.has(x)))])) }));
     } catch (e) {
       const err = e as CmdError;

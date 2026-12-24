@@ -51,7 +51,7 @@ const scan: ScanApi = {
 };
 const item: ItemApi = {
   show: (id, n) => be().then((b) => b.show(id, n)),
-  recycle: (id, n) => be().then((b) => b.recycle(id, n)),
+  recycle: (id, n, path) => be().then((b) => b.recycle(id, n, path)),
   recycleMany: (items) => be().then((b) => b.recycleMany(items)),
   pickFolder: () => be().then((b) => b.pickFolder()),
 };

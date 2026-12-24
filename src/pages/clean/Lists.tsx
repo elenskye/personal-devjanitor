@@ -1,7 +1,7 @@
 // The lists you pick from (R1-Clean-Lists), the shown drives merged, largest first: DUPES (left, with BIG / INSTALLERS / SYSTEM previews on the right), and the
 // full BIG / INSTALLERS / LEFTOVERS (a check per row) and SYSTEM (sizes and how each is handled; only WinSxS has a button, SLIM) views. What is checked
 // goes to the Recycle Bin in one Windows operation: RECYCLE in the strip, CONFIRM in place.
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { DupeGroup, Leftover, ListResult, ListRow, SystemItem } from '../../api/types';
 import { daysSince, formatDate, formatSize, formatTook } from '../../lib/size';
 import { ConfirmButton } from '../../shell/ConfirmButton';
@@ -179,7 +179,9 @@ export function DupesView({ store, driveIds, others, go }: { store: CleanStore; 
   const sys = useMerged(store, 'sys', driveIds, joinSys).data;
   const d = useClean(store, (s) => s.dupes);
   const t = d.result ? dupeTotals(d.result.groups, d.picks) : { bytes: 0, count: 0 };
-  const items = d.result ? d.result.groups.flatMap((g) => g.copies.filter((c) => d.picks.has(copyKey(c))).map((c) => ({ driveId: c.driveId, nodeId: c.nodeId }))) : [];
+  const items = d.result ? d.result.groups.flatMap((g) => g.copies.filter((c) => d.picks.has(copyKey(c))).map((c) => ({ driveId: c.driveId, nodeId: c.nodeId, path: c.path }))) : [];
+  const scans = useDisk(store.disk, (s) => [...driveIds, ...others].map((id) => `${id}${s.version[id] ?? 0}`).join());
+  useEffect(() => { void store.dupesSync(); }, [store, scans]);
   return (
     <>
       <div className="dj-cl-main dj-cl-main--fill">
@@ -238,7 +240,7 @@ export function FileListView({ store, driveIds, kind, bigMinBytes, bigOldDays }:
             </div>)}
         </section>
       </div>
-      <RecycleStrip bytes={chosen.reduce((a, x) => a + x.alloc, 0)} count={chosen.length} onRecycle={() => store.recycle(chosen.map(at))} />
+      <RecycleStrip bytes={chosen.reduce((a, x) => a + x.alloc, 0)} count={chosen.length} onRecycle={() => store.recycle(chosen.map((x) => ({ ...at(x), path: x.path })))} />
     </>
   );
 }
@@ -279,7 +281,7 @@ export function LeftoversView({ store, driveIds }: { store: CleanStore; driveIds
             </div>)}
         </section>
       </div>
-      <RecycleStrip bytes={chosen.reduce((a, x) => a + x.bytes, 0)} count={chosen.length} unit="个文件夹" onRecycle={() => store.recycle(chosen.map((x) => ({ driveId: x.driveId, nodeId: x.nodeId })))} />
+      <RecycleStrip bytes={chosen.reduce((a, x) => a + x.bytes, 0)} count={chosen.length} unit="个文件夹" onRecycle={() => store.recycle(chosen.map((x) => ({ driveId: x.driveId, nodeId: x.nodeId, path: x.path })))} />
     </>
   );
 }

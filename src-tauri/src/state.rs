@@ -49,6 +49,12 @@ impl AppState {
         Ok(f(&conn)?)
     }
 
+    /// Where to delete: only once the settings are known (privacy folders, rules turned off).
+    pub(crate) fn paths_to_clean(&self) -> CmdResult<Paths> {
+        self.db.as_ref().map_err(Clone::clone)?;
+        self.paths()
+    }
+
     pub(crate) fn paths(&self) -> CmdResult<Paths> {
         self.paths.clone().ok_or_else(|| Error::NoDataDir.into())
     }

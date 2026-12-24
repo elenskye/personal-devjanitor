@@ -6,6 +6,7 @@
 use crate::error::{Error, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -102,8 +103,8 @@ pub fn get(conn: &Connection) -> Result<Settings> {
         idle_days: read(conn, IDLE_DAYS)?.filter(|&v| days_ok(v)).unwrap_or(d.idle_days),
         big_min_bytes: read(conn, BIG_MIN_BYTES)?.filter(|&v| v >= MIB).unwrap_or(d.big_min_bytes),
         big_old_days: read(conn, BIG_OLD_DAYS)?.filter(|&v| days_ok(v)).unwrap_or(d.big_old_days),
-        skip_rules: read::<Vec<String>>(conn, SKIP_RULES)?.and_then(|v| skip_rules(v).ok()).unwrap_or_default(),
-        privacy: read::<Vec<String>>(conn, PRIVACY)?.and_then(|v| privacy(v).ok()).unwrap_or_default(),
+        skip_rules: skip_rules(good(read(conn, SKIP_RULES)?, |s| skip_rules(vec![s]).is_ok()))?,
+        privacy: privacy(good(read(conn, PRIVACY)?, |s| privacy(vec![s]).is_ok()))?,
         agent_model: read::<String>(conn, AGENT_MODEL)?
             .map(current_model)
             .filter(|m| AGENT_MODELS.contains(&m.as_str()))
@@ -153,6 +154,12 @@ pub fn patch(conn: &Connection, patch: SettingsPatch) -> Result<Settings> {
     }
     tx.commit()?;
     get(conn)
+}
+
+/// The stored entries that are still valid: one that isn't (a rule that is gone) takes no other with it.
+fn good(stored: Option<Vec<Value>>, ok: impl Fn(String) -> bool) -> Vec<String> {
+    let texts = stored.unwrap_or_default().into_iter().filter_map(|v| v.as_str().map(str::to_owned));
+    texts.filter(|s| ok(s.clone())).collect()
 }
 
 /// Known rule ids (or Agent rule ids, `agent:<id>`) only, deduplicated, in the given order.
@@ -280,6 +287,18 @@ mod tests {
     }
 
     #[test]
+    fn a_bad_entry_takes_no_other_with_it() {
+        let conn = open_in_memory().unwrap();
+        write(&conn, PRIVACY, &serde_json::json!([r"D:\Diary", r"..\x", 3, r"E:\Photos"])).unwrap();
+        write(&conn, SKIP_RULES, &["npm", "a-rule-of-old", "chrome"]).unwrap();
+        let s = get(&conn).unwrap();
+        assert_eq!(
+            (s.privacy, s.skip_rules),
+            (vec![r"D:\Diary".into(), r"E:\Photos".into()], vec!["npm".into(), "chrome".into()])
+        );
+    }
+
+    #[test]
     fn a_stored_model_moves_to_its_successor() {
         let conn = open_in_memory().unwrap();
         for (stored, now) in [
@@ -346,7 +365,7 @@ mod tests {
         set("idleDays", "0");
         set("bigMinBytes", "5");
         set("bigOldDays", "\"x\"");
-        set("skipRules", r#"["npm","bogus"]"#);
+        set("skipRules", r#"["bogus"]"#);
         set("privacy", r#"["relative"]"#);
         set("agentModel", r#""gpt-9""#);
         let s = get(&conn).unwrap();

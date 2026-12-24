@@ -117,7 +117,7 @@ export function OneClick({ store, drives, idleDays }: { store: CleanStore; drive
             </span>
           : <span className="dj-cl-sum"><span className="dj-size">{formatSize(t.on)}</span><span className="dj-code">{t.count} 项 / {formatSize(t.all)}</span></span>)}
         {items && <span className="dj-cl-hard" title="一键清理直接删，不进回收站（进回收站腾不出空间）"><i className="pk-i pk-i--bang pk-i--12" />直接删</span>}
-        {items && <ConfirmButton label="CLEAN" busyLabel="CLEANING…" tone="primary" disabled={!t.count || (anyRun && !run)} busy={!!run} onConfirm={() => store.run(ids)} />}
+        {items && <ConfirmButton key={ids.join()} label="CLEAN" busyLabel="CLEANING…" tone="primary" disabled={!t.count || (anyRun && !run)} busy={!!run} onConfirm={() => store.run(ids)} />}
         {items && inUse && !run && (
           <button type="button" className={`pk-btn pk-btn--ghost pk-btn--sm${checking ? ' is-off' : ''}`} aria-busy={checking} title="在用的关掉以后，再查一次"
             onClick={() => void store.recheck(ids)}><i className="pk-i pk-i--undo pk-i--12" />RECHECK</button>)}

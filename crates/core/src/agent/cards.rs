@@ -27,7 +27,7 @@ use super::proc::{self, Killed, Limits};
 use super::types::*;
 use super::{full, grouped, user_folder, with_view, Privacy, World};
 use crate::actions::Place;
-use crate::clean::inuse::{contains_path, Snapshot};
+use crate::clean::inuse::{contains_path, Snapshot, Watch};
 use crate::error::{Error, Result};
 use crate::mode::Mode;
 use crate::relocate::Kind;
@@ -225,9 +225,9 @@ pub type ItemUpdate<'a> = &'a mut dyn FnMut(&str, ItemState, Option<String>);
 /// protection, in use). An item marked protected (`protected_why`) is moved only because the card went
 /// through CONFIRM; one that became protected since is refused. The scans drop what left the disk.
 pub fn run_trash(world: &dyn World, privacy: &Privacy, body: &TrashBody, update: ItemUpdate) {
-    let snap = Snapshot::take(world.mode());
+    let mut watch = Watch::new(world.mode());
     for item in body.items.iter().filter(|i| i.checked && i.state == ItemState::Waiting) {
-        match trash_one(world, privacy, &snap, item, update) {
+        match trash_one(world, privacy, watch.now(), item, update) {
             Ok(None) => update(&item.id, ItemState::Done, None),
             Ok(Some(note)) => update(&item.id, ItemState::Done, Some(note)),
             Err(why) => update(&item.id, ItemState::Failed, Some(why)),
@@ -258,8 +258,8 @@ fn trash_one(
     let user = user_folder(&world.clean_env());
     let (drive, rel) = super::resolve(&item.path, user.as_deref()).ok_or("路径不对")?;
     let fullp = full(&drive, &rel);
-    if privacy.covers(&fullp) {
-        return Err("是隐私文件夹或在它里面：不动".into());
+    if privacy.covers(&fullp) || privacy.inside(&fullp) {
+        return Err("是隐私文件夹、在它里面，或者装着隐私文件夹：不动".into());
     }
     if rel.is_empty() || user.as_deref().is_some_and(|u| u.eq_ignore_ascii_case(&fullp)) {
         return Err("不能整个移走".into());
@@ -288,6 +288,9 @@ fn trash_one(
     let detail = (files > 1).then(|| format!("正在移 · {} 个文件", grouped(files)));
     update(&item.id, ItemState::Moving, detail);
     let place = Place::new(world.paths(), letter).map_err(|e| e.to_string())?;
+    if matches!(place.is_true_path(&rel), Ok(false)) {
+        return Err("现在要经过一个联接才到得了它：不动".into());
+    }
     match place.recycle(&rel, world.owner_window()) {
         Ok(()) => {
             world.prune(&drive, &rel);

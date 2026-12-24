@@ -20,7 +20,7 @@ use std::time::Instant;
 const HIDDEN: &str = "（隐私文件夹）";
 
 impl Agent {
-    pub(super) fn run_turn(&self, id: &str, epoch: u64, stop: &AtomicBool, model: &dyn Model) {
+    pub(super) fn run_turn(&self, id: &str, run: u64, stop: &AtomicBool, model: &dyn Model) {
         let world = self.sh.world.as_ref();
         let settings = world.settings();
         let env = world.clean_env();
@@ -41,16 +41,21 @@ impl Agent {
             for (i, t) in st.turns[from..pos].iter().enumerate() {
                 // a card says how it is now: what it said before is no longer known
                 let later = |x: &AgentTurn| x.from_card.is_some() && x.from_card == t.from_card;
+                // what was fine to say then may be about a folder made private since
+                let old = |s: String| match privacy.scrub(&s) {
+                    s if s.trim().is_empty() => HIDDEN.to_owned(),
+                    s => s,
+                };
                 let said = if st.turns[from + i + 1..=pos].iter().any(later) {
                     format!(
                         "（卡片 {} 跑过一次，你当时的回答在下面；后来又跑了，以后面的为准）",
                         t.from_card.as_deref().unwrap_or("")
                     )
                 } else {
-                    user_text(t, &st.cards, &privacy, user.as_deref())
+                    old(user_text(t, &st.cards, &privacy, user.as_deref()))
                 };
                 msgs.push(Msg::new("user", said));
-                msgs.push(Msg::new("assistant", answer_text(t, &st.cards)));
+                msgs.push(Msg::new("assistant", old(answer_text(t, &st.cards))));
             }
             msgs.push(Msg::new("user", user_text(&st.turns[pos], &st.cards, &privacy, user.as_deref())));
             let card = st.turns[pos].from_card.as_ref().and_then(|c| st.cards.iter().find(|k| &k.id == c));
@@ -81,7 +86,7 @@ impl Agent {
             let r = model.stream(&Request { messages: &msgs, tools: &schemas }, stop, &mut |e| match e {
                 Event::Text(t) => {
                     text.push_str(&t);
-                    let snap = self.with_turn(epoch, id, |turn| {
+                    let snap = self.with_turn(run, id, |turn| {
                         if sep && !turn.answer.is_empty() && !turn.answer.ends_with("\n\n") {
                             turn.answer.push_str("\n\n");
                         }
@@ -106,7 +111,7 @@ impl Agent {
                     sep = true;
                     let code = if privacy.mentions(&query) { HIDDEN.into() } else { web::one_line(&query, 200) };
                     if let Some((snap, step)) =
-                        self.step_new(epoch, id, StepKind::Web, tools::SEARCHED.into(), Some(code))
+                        self.step_new(run, id, StepKind::Web, tools::SEARCHED.into(), Some(code))
                     {
                         searches.push((sid, step, Instant::now()));
                         self.emit_turn(Some(snap), false);
@@ -121,11 +126,11 @@ impl Agent {
                         Ok(n) => format!("{n} 条"),
                         Err(why) => why,
                     };
-                    let snap = self.step_end(epoch, id, &step, detail, ok, since.elapsed().as_millis() as u64);
+                    let snap = self.step_end(run, id, &step, detail, ok, since.elapsed().as_millis() as u64);
                     self.emit_turn(snap, false);
                 }
                 Event::Cited(pages) => {
-                    self.with_turn(epoch, id, |turn| web::cite(turn, &pages));
+                    self.with_turn(run, id, |turn| web::cite(turn, &pages));
                     pending = true;
                 }
                 Event::Done(why) => (cut, paused) = (why == "length", why == "pause"),
@@ -135,10 +140,10 @@ impl Agent {
                 return;
             }
             if pending {
-                self.emit_turn(self.with_turn(epoch, id, |_| {}), false);
+                self.emit_turn(self.with_turn(run, id, |_| {}), false);
             }
             if let Err(e) = r {
-                self.finish(epoch, id, Some(e));
+                self.finish(run, id, Some(e));
                 return;
             }
             if paused && calls.is_empty() {
@@ -149,7 +154,7 @@ impl Agent {
             // an answer that asks whether to make a card (or says one is there) and made none: once more;
             // one that says so again without making it: a last time, then the answer itself says there is none.
             // After the owner's STOP nothing is pushed to propose.
-            let bare = calls.is_empty() && self.with_turn(epoch, id, |_| {}).is_some_and(|t| t.card_ids.is_empty());
+            let bare = calls.is_empty() && self.with_turn(run, id, |_| {}).is_some_and(|t| t.card_ids.is_empty());
             let claims = bare && claims_a_card(&text);
             let nudge = !called_off
                 && round + 1 < MAX_ROUNDS
@@ -160,15 +165,15 @@ impl Agent {
                     _ => false,
                 };
             if claims && !nudge {
-                self.with_turn(epoch, id, |t| t.answer.push_str(NO_CARD));
+                self.with_turn(run, id, |t| t.answer.push_str(NO_CARD));
             }
             if calls.is_empty() && cut {
                 let e = AgentError::new(AgentErrorCode::Bad, "回答太长，断在半路了。分开问试试。".to_owned());
-                self.finish(epoch, id, Some(e));
+                self.finish(run, id, Some(e));
                 return;
             }
             if calls.is_empty() && !nudge {
-                self.finish(epoch, id, None);
+                self.finish(run, id, None);
                 return;
             }
             msgs.push(Msg {
@@ -188,28 +193,28 @@ impl Agent {
                 if stop.load(Ordering::SeqCst) {
                     return;
                 }
-                let result = self.run_call(epoch, id, call, &settings, &env, &agent, &privacy, web.as_ref(), stop);
+                let result = self.run_call(run, id, call, &settings, &env, &agent, &privacy, web.as_ref(), stop);
                 let Some(result) = result else { return };
                 msgs.push(Msg::tool(&call.id, result));
             }
-            self.emit_turn(self.with_turn(epoch, id, |t| t.took_ms = t0.elapsed().as_millis() as u64), true);
+            self.emit_turn(self.with_turn(run, id, |t| t.took_ms = t0.elapsed().as_millis() as u64), true);
         }
         let mut e = AgentError::new(AgentErrorCode::Rounds, format!("查了 {MAX_ROUNDS} 轮还没说完，先停在这里。"));
         e.detail = Some(format!("{MAX_ROUNDS} tool rounds"));
-        self.finish(epoch, id, Some(e));
+        self.finish(run, id, Some(e));
     }
 
     /// A new running step: the turn with it, its id. None when the turn is gone.
     fn step_new(
         &self,
-        epoch: u64,
+        run: u64,
         id: &str,
         kind: StepKind,
         title: String,
         code: Option<String>,
     ) -> Option<(AgentTurn, String)> {
         let mut sid = String::new();
-        let snap = self.with_turn(epoch, id, |t| {
+        let snap = self.with_turn(run, id, |t| {
             sid = format!("{id}.s{}", t.steps.len() + 1);
             let state = StepState::Running;
             t.steps.push(AgentStep { id: sid.clone(), kind, title, code, detail: String::new(), state, ms: 0 });
@@ -217,8 +222,8 @@ impl Agent {
         Some((snap, sid))
     }
 
-    fn step_end(&self, epoch: u64, id: &str, step: &str, detail: String, ok: bool, ms: u64) -> Option<AgentTurn> {
-        self.with_turn(epoch, id, |t| {
+    fn step_end(&self, run: u64, id: &str, step: &str, detail: String, ok: bool, ms: u64) -> Option<AgentTurn> {
+        self.with_turn(run, id, |t| {
             if let Some(s) = t.steps.iter_mut().find(|s| s.id == step) {
                 s.detail = detail;
                 s.state = if ok { StepState::Ok } else { StepState::Failed };
@@ -232,7 +237,7 @@ impl Agent {
     #[allow(clippy::too_many_arguments)]
     fn run_call(
         &self,
-        epoch: u64,
+        run: u64,
         id: &str,
         call: &ToolCall,
         settings: &crate::settings::Settings,
@@ -249,7 +254,7 @@ impl Agent {
         });
         let mut step_id = None;
         if let Some((kind, title, code)) = step {
-            let (snap, sid) = self.step_new(epoch, id, kind, title, code)?;
+            let (snap, sid) = self.step_new(run, id, kind, title, code)?;
             step_id = Some(sid);
             self.emit_turn(Some(snap), false);
         }
@@ -260,20 +265,20 @@ impl Agent {
         let ms = t0.elapsed().as_millis() as u64;
         match out {
             Outcome::Step { detail, ok, result } => {
-                let snap = self.step_end(epoch, id, step_id.as_deref().unwrap_or(""), detail, ok, ms);
+                let snap = self.step_end(run, id, step_id.as_deref().unwrap_or(""), detail, ok, ms);
                 snap.as_ref()?;
                 self.emit_turn(snap, false);
                 Some(result)
             }
             Outcome::Tally { tally, result } => {
-                let snap = self.with_turn(epoch, id, |t| t.tally = Some(tally));
+                let snap = self.with_turn(run, id, |t| t.tally = Some(tally));
                 snap.as_ref()?;
                 self.emit_turn(snap, false);
                 Some(result)
             }
             Outcome::Card(body) => {
                 let mut st = lock(&self.sh.st);
-                if st.epoch != epoch || st.running.as_ref().is_none_or(|r| r.turn_id != id) {
+                if st.running.as_ref().is_none_or(|r| r.no != run) {
                     return None;
                 }
                 let card_id = st.id("c");
@@ -298,7 +303,7 @@ impl Agent {
             Outcome::Refused(why) => {
                 if let Some(sid) = &step_id {
                     // a read-only call refused before running (bad arguments): the step says so
-                    self.emit_turn(self.step_end(epoch, id, sid, why.clone(), false, 0), false);
+                    self.emit_turn(self.step_end(run, id, sid, why.clone(), false, 0), false);
                 }
                 Some(serde_json::json!({ "refused": why }).to_string())
             }

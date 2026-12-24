@@ -156,7 +156,7 @@ pub(super) fn system_prompt(
         s += &format!("- 一键清理里用户关掉了 {} 条规则。\n", settings.skip_rules.len());
     }
     for r in rules {
-        s += &format!("- 已加的规则：{}（{}）\n", r.name, r.pattern);
+        s += &privacy.scrub(&format!("- 已加的规则：{}（{}）\n", r.name, r.pattern));
     }
     s
 }

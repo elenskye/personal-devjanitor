@@ -62,6 +62,9 @@ pub(super) fn propose(c: &Ctx, a: &Value) -> Result<MoveBody, String> {
     if engine::is_link(&disk) {
         return Err(format!("{here} 是个联接，东西不在这里：可能已经搬走了，搬回来要写 backTo"));
     }
+    if !place(c.world, &drive)?.is_true_path(&rel).unwrap_or(false) {
+        return Err(format!("{here} 不是它真正的位置（中间有联接，或者是短名）：写真正的路径"));
+    }
     if !disk.is_dir() {
         return Err("只搬文件夹；单个文件用 propose_command 出 Move-Item".into());
     }

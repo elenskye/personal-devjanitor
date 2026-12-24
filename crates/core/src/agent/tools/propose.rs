@@ -48,8 +48,8 @@ pub(super) fn propose_trash(c: &Ctx, a: &Value) -> Result<TrashBody, String> {
         let p = it["path"].as_str().unwrap_or("");
         let (drive, rel) = resolve(p, user.as_deref()).ok_or_else(|| format!("看不懂这个路径：{p}"))?;
         let fullp = full(&drive, &rel);
-        if c.privacy.covers(&fullp) {
-            return Err("有一项是隐私文件夹或在它里面：不能提议".into());
+        if c.privacy.covers(&fullp) || c.privacy.inside(&fullp) {
+            return Err("有一项是隐私文件夹、在它里面，或者装着隐私文件夹：不能提议".into());
         }
         if rel.is_empty() || user.as_deref().is_some_and(|u| u.eq_ignore_ascii_case(&fullp)) {
             return Err(format!("{fullp} 不能整个移到回收站"));
@@ -74,6 +74,9 @@ pub(super) fn propose_trash(c: &Ctx, a: &Value) -> Result<TrashBody, String> {
                 let Some(md) = on_disk else {
                     return Err(format!("{fullp} 不在扫描结果里，盘上也没有（先用 folder / find 看清楚路径）"));
                 };
+                if !place.is_true_path(&rel).unwrap_or(false) {
+                    return Err(format!("{fullp} 不是它真正的位置（中间有联接，或者是短名）：写真正的路径"));
+                }
                 let locked = crate::protect::Protect::for_drive(c.world.paths(), &drive).is_protected(&rel);
                 (None, if md.is_file() { md.len() } else { 0 }, locked, fullp)
             }

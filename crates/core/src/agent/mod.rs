@@ -54,6 +54,7 @@ use crate::sandbox::spec::civil_from_days;
 use crate::scan::labels::Labels;
 use crate::scan::tree::Tree;
 use crate::settings::{Settings, MIB};
+use serde_json::Value;
 use std::sync::atomic::AtomicBool;
 
 /// One drive's latest scan, read-only. `labels` carry the privacy marks of the settings now.
@@ -177,6 +178,21 @@ impl Privacy {
             }
         }
         out
+    }
+
+    /// A tool's result without what mentions a privacy folder: of a list, those rows. None: all of it does.
+    pub fn scrub_json(&self, v: Value) -> Option<Value> {
+        Some(match v {
+            Value::String(s) if s.contains('\n') => Value::String(self.scrub(&s)),
+            Value::String(s) => Value::String(Some(s).filter(|s| !self.mentions(s))?),
+            Value::Array(l) => Value::Array(l.into_iter().filter_map(|v| self.scrub_json(v)).collect()),
+            Value::Object(m) => Value::Object(
+                m.into_iter()
+                    .map(|(k, v)| if self.mentions(&k) { None } else { Some((k, self.scrub_json(v)?)) })
+                    .collect::<Option<_>>()?,
+            ),
+            v => v,
+        })
     }
 
     pub fn count(&self) -> usize {
@@ -339,6 +355,11 @@ mod unit {
         assert!(p.mentions("see D:\\DIARY\\x") && p.mentions("<DIR> Diary") && p.mentions("私人 文件夹"));
         assert!(!p.mentions("diaryx") && !p.mentions("my-diary-notes".replace('-', "").as_str()));
         assert_eq!(p.scrub("a\n 2026  <DIR>  Diary\nb\n"), "a\nb\n");
+        // a list loses the rows about it, not everything
+        let v = serde_json::json!({ "dir": "D:\\", "rows": [{ "name": "Diary", "bytes": 1 }, { "name": "Work", "bytes": 2 }] });
+        let left = serde_json::json!({ "dir": "D:\\", "rows": [{ "name": "Work", "bytes": 2 }] });
+        assert_eq!(p.scrub_json(v), Some(left));
+        assert_eq!(p.scrub_json(serde_json::json!({ "path": r"D:\Diary\x" })), None);
         let all = Privacy::new(&Settings { privacy: vec![r"E:\".into()], ..Settings::default() });
         assert!(all.covers(r"E:\x") && !all.covers(r"C:\x"));
     }

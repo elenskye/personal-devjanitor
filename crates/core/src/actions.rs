@@ -131,6 +131,21 @@ impl Place {
         }
     }
 
+    /// `rel` is where the item really is: no junction on the way, no 8.3 name, no dot at the end that Windows
+    /// would drop. Another name gets past what is known about the real one (protected, private).
+    pub fn is_true_path(&self, rel: &str) -> Result<bool> {
+        let path = self.path_of(rel)?;
+        let real = |p: &Path| p.canonicalize().map_err(|e| Error::io(p, e));
+        let link = std::fs::symlink_metadata(&path).map_err(|e| Error::io(&path, e))?.file_type().is_symlink();
+        // a link itself is what is meant, not its target
+        let (dir, name) = rel.rsplit_once('\\').unwrap_or(("", rel));
+        let (found, want) = if link { (real(&self.path_of(dir)?)?, dir) } else { (real(&path)?, rel) };
+        let mut expected = real(&self.path_of("")?)?;
+        expected.extend(want.split('\\').filter(|c| !c.is_empty()));
+        let same = found.to_string_lossy().to_lowercase() == expected.to_string_lossy().to_lowercase();
+        Ok(same && !(link && (name.contains('~') || name.ends_with(['.', ' ']))))
+    }
+
     /// Opens Explorer with the item selected (a folder too: selected in its parent).
     pub fn show(&self, rel: &str) -> Result<()> {
         let path = self.path_of(rel)?;
@@ -581,6 +596,22 @@ mod tests {
         assert_eq!(place.recycle(rel, None).unwrap_err().code(), "gone");
         assert_eq!(place.show(rel).unwrap_err().code(), "gone");
         assert_eq!(place.path_of(r"no\such\thing").unwrap_err().code(), "gone");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_the_true_path_will_do() {
+        let t = TempDir::new("true-path");
+        let root = t.path().join("C");
+        std::fs::create_dir_all(root.join(r"diary\2026")).unwrap();
+        let mut cmd = std::process::Command::new("cmd");
+        let link = cmd.args(["/c", "mklink", "/J"]);
+        assert!(link.arg(root.join("notes")).arg(root.join("diary")).output().unwrap().status.success());
+        let p = Place::rooted('C', root, t.path().join("bin"));
+        assert!(p.is_true_path(r"DIARY\2026").unwrap() && p.is_true_path("notes").unwrap());
+        assert!(!p.is_true_path(r"notes\2026").unwrap() && p.is_true_path(r"diary\none").is_err());
+        // Windows drops the dot
+        assert!(!p.is_true_path("diary.").unwrap_or(false));
     }
 
     #[cfg(unix)]

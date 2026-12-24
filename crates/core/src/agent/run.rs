@@ -100,6 +100,8 @@ struct Shared {
 
 struct Running {
     turn_id: String,
+    /// Which run of a turn this is: one asked again keeps its id, and the old run's thread may still write.
+    no: u64,
     stop: Arc<AtomicBool>,
 }
 
@@ -113,8 +115,10 @@ struct St {
     queue: VecDeque<String>,
     /// Running COMMAND and MOVE cards' stop flags.
     cmd_stops: HashMap<String, Arc<AtomicBool>>,
-    /// Bumped by CLEAR: threads of the old conversation drop what they still write.
+    /// Bumped by CLEAR: the old conversation's cards drop what they still write.
     epoch: u64,
+    /// Of the last [`Running`].
+    runs: u64,
     next: u64,
 }
 
@@ -406,14 +410,15 @@ impl Agent {
     /// Marks `turn` (in `st.turns`) running, saves it and starts its thread.
     fn launch(&self, st: &mut St, turn: &AgentTurn, model: Arc<dyn Model>) {
         let stop = Arc::new(AtomicBool::new(false));
-        st.running = Some(Running { turn_id: turn.id.clone(), stop: stop.clone() });
-        let epoch = st.epoch;
+        st.runs += 1;
+        let run = st.runs;
+        st.running = Some(Running { turn_id: turn.id.clone(), no: run, stop: stop.clone() });
         self.save_turn(turn);
         let me = self.clone();
         let id = turn.id.clone();
         std::thread::Builder::new()
             .name("agent-turn".into())
-            .spawn(move || me.run_turn(&id, epoch, &stop, model.as_ref()))
+            .spawn(move || me.run_turn(&id, run, &stop, model.as_ref()))
             .expect("spawn agent turn");
     }
 
@@ -477,11 +482,11 @@ impl Agent {
         }
     }
 
-    /// Changes the running turn `id` of conversation `epoch` (dropped when it was stopped or CLEAR came),
-    /// returning a snapshot.
-    fn with_turn(&self, epoch: u64, id: &str, f: impl FnOnce(&mut AgentTurn)) -> Option<AgentTurn> {
+    /// Changes the turn `id` in its run `run` (dropped when that was stopped or CLEAR came), returning a
+    /// snapshot.
+    fn with_turn(&self, run: u64, id: &str, f: impl FnOnce(&mut AgentTurn)) -> Option<AgentTurn> {
         let mut st = lock(&self.sh.st);
-        if st.epoch != epoch || st.running.as_ref().is_none_or(|r| r.turn_id != id) {
+        if st.running.as_ref().is_none_or(|r| r.no != run) {
             return None;
         }
         let t = st.turn_mut(id)?;
@@ -499,9 +504,9 @@ impl Agent {
     }
 
     /// Ends the turn (done / failed) and starts the next queued card result.
-    fn finish(&self, epoch: u64, id: &str, error: Option<AgentError>) {
+    fn finish(&self, run: u64, id: &str, error: Option<AgentError>) {
         let mut st = lock(&self.sh.st);
-        if st.epoch != epoch || st.running.as_ref().is_none_or(|r| r.turn_id != id) {
+        if st.running.as_ref().is_none_or(|r| r.no != run) {
             return;
         }
         st.running = None;

@@ -350,19 +350,36 @@ fn listing(c: &Ctx, path: &str) -> Option<Vec<Listed>> {
     .flatten()
 }
 
+/// Refuses a folder a command would list names of a privacy folder's insides from: it is one or in one, or
+/// one is somewhere below and the command goes there (`deep`, a wildcard).
+fn private_place(c: &Ctx, path: &str, deep: bool, user: &str) -> Result<(), String> {
+    let (drive, rel) = resolve(path, Some(user)).ok_or_else(|| format!("看不懂这个路径：{path}"))?;
+    let fixed: Vec<&str> = rel.split('\\').take_while(|s| !s.contains(['*', '['])).collect();
+    let deep = deep || fixed.join("\\") != rel;
+    let mut places = vec![full(&drive, &fixed.join("\\"))];
+    if c.mode() == Mode::Real {
+        // through a junction it is somewhere else
+        if let Ok(p) = std::fs::canonicalize(&places[0]) {
+            let p = p.to_string_lossy();
+            places.push(p.strip_prefix(r"\\?\").unwrap_or(&p).to_owned());
+        }
+    }
+    if places.iter().any(|p| c.privacy.covers(p) || deep && c.privacy.inside(p)) {
+        return Err("这条命令碰到隐私文件夹，不跑".into());
+    }
+    Ok(())
+}
+
 pub(super) fn command(c: &Ctx, a: &Value) -> Result<(String, Value), String> {
     let line = a["command"].as_str().unwrap_or("").trim().to_owned();
     let checked = readonly::check(&line)?;
     let user = c.user().unwrap_or_default();
     for p in &checked.paths {
-        let fullp = resolve(p, Some(&user)).map(|(d, r)| full(&d, &r)).unwrap_or_else(|| p.clone());
-        if c.privacy.covers(&fullp) {
-            return Err("这条命令碰到隐私文件夹，不跑".into());
-        }
+        private_place(c, p, checked.deep, &user)?;
     }
     let (code, out) = match c.mode() {
         Mode::Sandbox => fake::readonly(&checked, &|p| listing(c, p), &user),
-        Mode::Real => run_readonly_real(c, &checked, &line, &user)?,
+        Mode::Real => run_readonly_real(c, &checked, &user)?,
     };
     let out = c.privacy.scrub(&out);
     let total = out.len();
@@ -391,12 +408,12 @@ pub(super) fn command(c: &Ctx, a: &Value) -> Result<(String, Value), String> {
 }
 
 /// Runs a checked read-only command for real (Windows), from the user folder.
-fn run_readonly_real(c: &Ctx, checked: &readonly::Checked, line: &str, user: &str) -> Result<(i32, String), String> {
+fn run_readonly_real(c: &Ctx, checked: &readonly::Checked, user: &str) -> Result<(i32, String), String> {
     if !cfg!(windows) {
         return Err("只读命令只在 Windows 上跑".into());
     }
     let cwd = if user.is_empty() { std::env::temp_dir() } else { std::path::PathBuf::from(user) };
-    let cmd = readonly::command(checked, line, &cwd);
+    let cmd = readonly::command(checked, &cwd);
     let mut raw = Vec::new();
     let limits = crate::agent::proc::Limits { total: Some(readonly::TIMEOUT), ..Default::default() };
     let o = crate::agent::proc::run(cmd, limits, c.stop, &mut |b| {
@@ -410,6 +427,8 @@ fn run_readonly_real(c: &Ctx, checked: &readonly::Checked, line: &str, user: &st
     } else {
         crate::agent::proc::text(&raw)
     };
+    // PowerShell fills its columns up with blanks
+    text = text.lines().map(|l| l.trim_end().to_owned() + "\n").collect();
     if o.killed == Some(crate::agent::proc::Killed::Timeout) {
         text.push_str("\n（20 秒没跑完，停了）");
     }

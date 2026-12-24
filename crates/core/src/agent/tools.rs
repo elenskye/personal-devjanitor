@@ -113,7 +113,9 @@ pub fn run(c: &Ctx, call: &ToolCall) -> Outcome {
     };
     let step = |r: Result<(String, Value), String>| match r {
         Ok((detail, v)) => {
-            Outcome::Step { detail: c.privacy.scrub(&detail), ok: true, result: c.privacy.scrub(&v.to_string()) }
+            let hidden = || json!({ "hidden": "和一个隐私文件夹有关（或者同名），不给看" });
+            let result = c.privacy.scrub_json(v).unwrap_or_else(hidden).to_string();
+            Outcome::Step { detail: c.privacy.scrub(&detail), ok: true, result }
         }
         Err(e) => Outcome::Step { detail: e.clone(), ok: false, result: json!({ "error": e }).to_string() },
     };

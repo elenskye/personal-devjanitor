@@ -624,6 +624,101 @@ fn privacy_folders_never_reach_the_model() {
     assert!(t.steps.iter().all(|s| !s.code.clone().unwrap_or_default().to_lowercase().contains("ml-playground")));
 }
 
+/// A model whose first call hangs until told to go on, whatever STOP says, then says its piece.
+struct Late {
+    calls: std::sync::atomic::AtomicUsize,
+    go: AtomicBool,
+    said: AtomicBool,
+}
+
+impl Model for Late {
+    fn name(&self) -> &str {
+        "late"
+    }
+    fn stream(&self, _: &Request, _: &AtomicBool, on: &mut dyn FnMut(Event)) -> Result<(), AgentError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.calls.fetch_add(1, SeqCst) == 0 {
+            while !self.go.load(SeqCst) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            on(Event::Text("OLD".into()));
+            self.said.store(true, SeqCst);
+        } else {
+            // the new run is under way while the old one speaks
+            self.go.store(true, SeqCst);
+            while !self.said.load(SeqCst) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            on(Event::Text("new".into()));
+        }
+        on(Event::Done("stop".into()));
+        Ok(())
+    }
+}
+
+#[test]
+fn a_stopped_run_does_not_write_into_the_retry() {
+    let m = Arc::new(Late { calls: Default::default(), go: AtomicBool::new(false), said: AtomicBool::new(false) });
+    let f = Fix::new(Some(m.clone()));
+    let t = f.agent.ask("x", None).unwrap();
+    while m.calls.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    f.agent.stop();
+    f.agent.retry(&t.id).unwrap();
+    f.wait();
+    let t = f.turn(&t.id);
+    assert_eq!((t.answer.as_str(), t.state), ("new", TurnState::Done));
+}
+
+#[test]
+fn a_folder_made_private_later_leaves_the_history() {
+    let m = script(vec![Reply::Text("ml-playground 占 8 GB。\n别的不大。".into())]);
+    let f = Fix::new(Some(m.clone()));
+    f.ask("ml-playground 是什么");
+    let private = vec![r"C:\Users\me\Projects\ml-playground".into()];
+    f.world.set_settings(Settings { privacy: private, ..Settings::default() });
+    m.seen.lock().unwrap().clear();
+    f.ask("还有呢");
+    let seen = m.seen.lock().unwrap();
+    assert!(seen.iter().any(|m| m.role == "assistant" && m.content.contains("别的不大")));
+    assert!(seen.iter().all(|m| !m.content.contains("ml-playground")), "{seen:?}");
+}
+
+/// A folder made after the scan, a privacy folder in it.
+#[test]
+fn a_new_folder_around_a_private_one_is_not_binned() {
+    let m = script(vec![
+        tools(&[("propose_trash", json!({ "items": [{ "path": "NewWork", "why": "x" }] }))]),
+        Reply::Text("好".into()),
+    ]);
+    let f = Fix::new(Some(m));
+    let diary = f.world_paths().sandbox_drive_root("C").unwrap().join("Users/me/NewWork/Diary");
+    std::fs::create_dir_all(&diary).unwrap();
+    // proposed before it was private: running the card checks again
+    let t = f.ask("x");
+    assert_eq!(t.card_ids.len(), 1);
+    let private = vec![r"C:\Users\me\NewWork\Diary".into()];
+    f.world.set_settings(Settings { privacy: private, ..Settings::default() });
+    f.agent.card(&t.card_ids[0], CardAction::Approve { items: None }).unwrap();
+    f.wait();
+    assert_eq!(f.card(&t.card_ids[0]).state, CardState::Failed);
+    assert!(diary.exists());
+    assert!(f.ask("x").card_ids.is_empty(), "nor proposed");
+}
+
+#[test]
+fn commands_stay_out_of_what_holds_a_privacy_folder() {
+    let private = vec![r"C:\Users\me\Projects\ml-playground".into()];
+    let shut = [r"dir /s Projects", r"gci Projects -Depth 1", r"gci Projects\ml*\*", r"dir Projects\ml-playground"];
+    let open = ["dir Projects", r"dir /s Projects\old-experiments"];
+    let calls: Vec<_> = shut.iter().chain(&open).map(|c| ("command", json!({ "command": c }))).collect();
+    let m = script(vec![tools(&calls), Reply::Text("好".into())]);
+    let f = Fix::with(Some(m), Brain::Mock, Settings { privacy: private, ..Settings::default() });
+    let ok: Vec<bool> = f.ask("x").steps.iter().map(|s| s.state == StepState::Ok).collect();
+    assert_eq!(ok, [false, false, false, false, true, true]);
+}
+
 #[test]
 fn twelve_rounds_at_most() {
     let m = script(vec![tools(&[("scan", json!({}))])]);

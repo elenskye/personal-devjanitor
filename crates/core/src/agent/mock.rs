@@ -174,7 +174,9 @@ fn this_turn(msgs: &[Msg]) -> (usize, &str, Vec<(String, Value)>) {
     // the program's own reminder is not a new question
     let last_user = msgs
         .iter()
-        .rposition(|m| m.role == "user" && ![super::run::NUDGE, super::run::NUDGE_CLAIM].contains(&m.content.as_str()))
+        .rposition(|m| {
+            m.role == "user" && ![super::prompt::NUDGE, super::prompt::NUDGE_CLAIM].contains(&m.content.as_str())
+        })
         .unwrap_or(0);
     let after = &msgs[last_user + 1..];
     let rounds = after.iter().filter(|m| m.role == "assistant").count();

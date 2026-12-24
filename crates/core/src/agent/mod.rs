@@ -11,7 +11,9 @@
 //! readonly  the read-only command list            fake  the sandbox's canned outputs
 //! cards     what a click does to a card; trash / command / rule / ask execution
 //! moving    the MOVE card: checked, run
-//! run       the Agent: turns (12 tool rounds at most), stop, retry, CLEAR, card results back to the model
+//! run       the Agent: turns, stop, retry, CLEAR, card results back to the model
+//!           run/rounds: a turn's model calls (12 at most)     run/card: clicks on cards, what they start
+//! prompt    what the model is told: SKILL, fixed part, situation, history
 //! store     app.db: the conversation, the Agent's rules, the edited SKILL
 //! key       the Keys (Windows Credential Manager)     proc  running a process (Job object)
 //! devworld  a World over scanned sandbox drives, without the app (tests, examples/agentcheck)
@@ -27,6 +29,7 @@ pub mod key;
 pub mod mock;
 pub mod moving;
 pub mod proc;
+mod prompt;
 pub mod provider;
 pub mod readonly;
 pub mod run;

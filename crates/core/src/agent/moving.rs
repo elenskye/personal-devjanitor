@@ -120,7 +120,6 @@ pub(super) fn propose(c: &Ctx, a: &Value) -> Result<MoveBody, String> {
     Ok(MoveBody { node_id: node, ..body(here, to, plan, held, why, drives, false) })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn body(
     from: String,
     to: String,

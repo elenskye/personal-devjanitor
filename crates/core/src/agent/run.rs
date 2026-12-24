@@ -636,7 +636,7 @@ impl Agent {
             WebAccess::Client(api) => Some(Session::new(*api, user.as_deref())),
             _ => None,
         };
-        let (mut msgs, agent) = {
+        let (mut msgs, agent, called_off) = {
             let st = lock(&self.sh.st);
             let skill = store::skill(&lock(&self.sh.db)).ok().flatten().unwrap_or_else(|| DEFAULT_SKILL.to_owned());
             let system = system_prompt(&skill, world, &settings, &env, &st.rules, &privacy, &access);
@@ -658,7 +658,8 @@ impl Agent {
                 msgs.push(Msg::new("assistant", answer_text(t, &st.cards)));
             }
             msgs.push(Msg::new("user", user_text(&st.turns[pos], &st.cards, &privacy, user.as_deref())));
-            (msgs, store::cleans(&st.rules))
+            let card = st.turns[pos].from_card.as_ref().and_then(|c| st.cards.iter().find(|k| &k.id == c));
+            (msgs, store::cleans(&st.rules), card.is_some_and(cards::called_off))
         };
         let schemas = tools::schemas(web.is_some());
         let t0 = Instant::now();
@@ -751,10 +752,12 @@ impl Agent {
                 continue;
             }
             // an answer that asks whether to make a card (or says one is there) and made none: once more;
-            // one that says so again without making it: a last time, then the answer itself says there is none
+            // one that says so again without making it: a last time, then the answer itself says there is none.
+            // After the owner's STOP nothing is pushed to propose.
             let bare = calls.is_empty() && self.with_turn(epoch, id, |_| {}).is_some_and(|t| t.card_ids.is_empty());
             let claims = bare && claims_a_card(&text);
-            let nudge = round + 1 < MAX_ROUNDS
+            let nudge = !called_off
+                && round + 1 < MAX_ROUNDS
                 && calls.is_empty()
                 && match nudges {
                     0 => offers_a_card(&text) || (bare && talks_of_a_card(&text)),
@@ -1033,7 +1036,7 @@ impl Agent {
                     c.state = if moved.is_ok() { CardState::Done } else { CardState::Failed };
                     m.detail = match moved {
                         Ok(m) => m.left,
-                        Err(Fail::Stopped) => Some("停了，没搬：原来的没动".into()),
+                        Err(Fail::Stopped) => Some(cards::MOVE_STOPPED.into()),
                         Err(Fail::Failed(why)) => Some(why),
                     };
                 });
@@ -1117,7 +1120,8 @@ fn fixed_part(privacy: &Privacy, web: &WebAccess) -> String {
 - 要卸载整个程序：叫用户去 APPS 页勾上它点 UNINSTALL（跑它自己的卸载程序，再找剩下的文件夹），不出卡片，也别提议手删程序文件夹。\n\
 - 用户要搬东西、或者盘满了但大块的是还在用的：用 propose_move，一张卡片一个文件夹；别自己写复制、移动、mklink 的命令。程序自己能改位置的（Steam 库、Docker 的磁盘映像），告诉用户在它设置里改。要搬的程序先叫用户退出。因为有程序开着没搬成：告诉用户退出哪个、再点那张卡片的 RETRY，别出结束进程的命令。\n\
 - 搬不了的：Windows 自己的、带服务或驱动的、Office、Visual Studio（只能卸了重装到别的盘）、OneDrive。商店 App 出命令卡片：Get-AppxPackage *名字* | Move-AppxPackage -Volume D:。\n\
-- 卡片被拒绝时会告诉你原因：照原因改好马上再提，改不了再告诉用户。\n\
+- 提议被程序退回时会告诉你原因：照原因改好马上再提，改不了再告诉用户。\n\
+- 用户点 STOP 停掉或 SKIP 跳过的卡片，就是现在不要做：别接着再提议同样的事（换个写法、换块盘也算），说一句停在哪就行；用户又开口要做才出。\n\
 - 命令出卡片前，程序会用 PowerShell 查一遍写法。带空格的名字和路径都加引号；几步用分号连成一行；不写要用户回答的命令。\n\
 - 删文件夹用 cmd /c rd /s /q \"…\"; if (Test-Path -LiteralPath \"…\") { throw \"没删干净\" }。删文件用 Remove-Item -LiteralPath \"…\"。Remove-Item 不加 -Force（只读、隐藏的文件除外）：它要先改文件属性，系统文件的副本会因此每个都报「访问被拒绝」。\n\
 - 命令失败了照报错的原文判断，别猜原因。命令跑完，scan、folder 看到的还是上次扫的样子：要说删没删掉，先用 command 跑 Get-ChildItem 核对；普通权限看不到的就说看不到。\n\

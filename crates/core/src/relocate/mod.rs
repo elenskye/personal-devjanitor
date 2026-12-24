@@ -289,6 +289,32 @@ pub fn run(
     stop: &AtomicBool,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Moved, Fail> {
+    let moved = carry_out(order, places, known, free, owners, stop, on);
+    // after a move back, and after a move there that was stopped or failed
+    if moved.is_ok() == order.back {
+        drop_home(places.1, &order.to);
+    }
+    moved
+}
+
+/// `Moved` is ours: it goes when nothing is in it (never with what is in it).
+fn drop_home(place: &Place, to: &str) {
+    if split(to).is_ok_and(|(_, rel)| rel.split_once('\\').is_some_and(|(h, _)| h == HOME)) {
+        if let Ok(home) = place.path_of(HOME) {
+            engine::drop_empty(&home);
+        }
+    }
+}
+
+fn carry_out(
+    order: &Order,
+    places: (&Place, &Place),
+    known: Option<Known>,
+    free: &dyn Fn() -> Option<u64>,
+    owners: bool,
+    stop: &AtomicBool,
+    on: &mut dyn FnMut(Progress),
+) -> Result<Moved, Fail> {
     let ((a, home_rel), (b, away_rel)) = (split(&order.from)?, split(&order.to)?);
     if a == b || places.0.letter() != a || places.1.letter() != b {
         return Err(Fail::Failed("要搬到另一块盘".into()));
@@ -337,13 +363,7 @@ pub fn run(
         free,
         owners,
     };
-    let moved = engine::relocate(&job, stop, on)?;
-    if order.back {
-        if let Some((HOME, _)) = away_rel.split_once('\\') {
-            let _ = away.parent().map(std::fs::remove_dir); // ours; goes only when nothing else is in it
-        }
-    }
-    Ok(moved)
+    engine::relocate(&job, stop, on)
 }
 
 /// The elevated helper's side: an installed program's folder, checked again here against this process's own
@@ -367,7 +387,10 @@ pub fn admin_here(order: &Order, stop: &AtomicBool, on: &mut dyn FnMut(Progress)
         if engine::is_link(&home) {
             return Err(Fail::Failed(format!("{} 是个联接", home.display())));
         }
-        sys::shut_moved(&home).map_err(|e| format!("{}：{e}", home.display()))?;
+        sys::shut_moved(&home).map_err(|e| {
+            engine::drop_empty(&home);
+            format!("{}：{e}", home.display())
+        })?;
     }
     run(order, (&Place::real(a), &Place::real(b)), None, &free, true, stop, on)
 }

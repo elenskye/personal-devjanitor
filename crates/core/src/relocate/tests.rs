@@ -225,6 +225,31 @@ fn stop_and_a_full_place_change_nothing() {
     assert!(matches!(r, Err(Fail::Failed(w)) if w.contains("放不下")));
 }
 
+#[test]
+fn a_move_that_did_not_happen_leaves_no_empty_moved() {
+    for at in [Phase::Copy, Phase::Check] {
+        let k = Disk::new("reloc-home-stop");
+        let stop = AtomicBool::new(false);
+        let r = k.go(false, true, &stop, &mut |p| {
+            if p.phase == at {
+                stop.store(true, Ordering::SeqCst);
+            }
+        });
+        assert_eq!(r, Err(Fail::Stopped));
+        assert!(!there(&k.p(r"D\Moved")), "stopped in {at:?}");
+    }
+    let k = Disk::new("reloc-home-full");
+    let o = Order { from: r"C:\data\app".into(), to: r"D:\Moved\app".into(), back: false, link: false };
+    assert!(run(&o, (&k.c, &k.d), None, &|| Some(1), false, &NO, &mut |_| {}).is_err());
+    assert!(!there(&k.p(r"D\Moved")));
+    // what else is in it stays, and so does the folder
+    fs::create_dir(k.p(r"D\Moved")).unwrap();
+    fs::write(k.p(r"D\Moved\mine.txt"), b"mine").unwrap();
+    assert!(run(&o, (&k.c, &k.d), None, &|| Some(1), false, &NO, &mut |_| {}).is_err());
+    assert_eq!(fs::read(k.p(r"D\Moved\mine.txt")).unwrap(), b"mine");
+    k.whole(r"C\data\app");
+}
+
 /// Files written, changed and deleted after the copy are in the new place as they are at the swap.
 #[test]
 fn changes_during_the_copy_are_caught_up() {

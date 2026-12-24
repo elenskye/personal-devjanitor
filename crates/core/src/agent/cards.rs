@@ -307,6 +307,21 @@ fn trash_one(
     }
 }
 
+/// The last line of a command's output after the owner's STOP.
+const STOPPED: &str = "（停了）";
+/// A move card's line after the owner's STOP.
+pub const MOVE_STOPPED: &str = "停了，没搬：原来的没动";
+
+/// The owner ended it: STOP while it ran, or SKIP.
+pub fn called_off(card: &AgentCard) -> bool {
+    match &card.body {
+        _ if card.state == CardState::Skipped => true,
+        CardBody::Command(c) => card.state == CardState::Failed && c.output.trim_end().ends_with(STOPPED),
+        CardBody::Move(m) => card.state == CardState::Failed && m.detail.as_deref() == Some(MOVE_STOPPED),
+        _ => false,
+    }
+}
+
 /// How a command card ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ran {
@@ -348,7 +363,7 @@ pub fn run_command(
                     on_output(&proc::tail(&privacy.scrub(&out), OUTPUT_MAX));
                 }
                 if stopped {
-                    (None, Some("（停了）".to_owned()))
+                    (None, Some(STOPPED.to_owned()))
                 } else {
                     (Some(code), None)
                 }
@@ -383,14 +398,14 @@ pub fn run_command(
                 match r {
                     Ok(o) => match o.killed {
                         None => (o.code, None),
-                        Some(Killed::Stopped) => (o.code, Some("（停了）".to_owned())),
+                        Some(Killed::Stopped) => (o.code, Some(STOPPED.to_owned())),
                         Some(Killed::Idle) => (o.code, Some(format!("（{silent}没有输出，停了）"))),
                         Some(Killed::Timeout) => (o.code, Some("（跑太久，停了）".to_owned())),
                     },
                     Err(Error::UacDenied) => {
                         (None, Some("没给管理员权限：Windows 弹的窗口里要点「是」，没跑".to_owned()))
                     }
-                    Err(Error::Cancelled) => (None, Some("（停了）".to_owned())),
+                    Err(Error::Cancelled) => (None, Some(STOPPED.to_owned())),
                     Err(Error::Refused(e)) => (None, Some(format!("没跑起来：{e}"))),
                     Err(e) => (None, Some(format!("没跑起来：{e}"))),
                 }
@@ -423,6 +438,9 @@ pub fn result_text(card: &AgentCard) -> String {
         CardState::Running => "正在跑",
     };
     let mut s = format!("[卡片结果] 卡片 {}（{}）：{state}。", card.id, card.kind());
+    if card.state == CardState::Failed && called_off(card) {
+        s += "是用户点了 STOP 停的。";
+    }
     match &card.body {
         CardBody::Trash(t) => {
             let moved: Vec<&TrashItem> = t.items.iter().filter(|i| i.state == ItemState::Done).collect();

@@ -46,12 +46,17 @@ impl Fix {
     }
 
     fn with(model: Option<Arc<dyn Model>>, brain: Brain, settings: Settings) -> Fix {
+        Fix::paced(model, brain, settings, Duration::ZERO)
+    }
+
+    /// `pace`: between the lines of a sandbox command's output.
+    fn paced(model: Option<Arc<dyn Model>>, brain: Brain, settings: Settings, pace: Duration) -> Fix {
         let t = TempDir::new("agent");
         let world = Arc::new(DevWorld::new(&t.path().join("data"), &['C']).unwrap());
         world.set_settings(settings);
         let rec = Arc::new(Rec::default());
         let db = crate::db::open(&t.path().join("app.db")).unwrap();
-        let opts = Options { brain, pace: Duration::ZERO, model };
+        let opts = Options { brain, pace, model };
         let agent = Agent::new(world.clone(), rec.clone(), db, Box::new(MemoryStore::default()), opts).unwrap();
         Fix { t, world, rec, agent }
     }
@@ -424,6 +429,29 @@ fn asking_to_make_a_card_is_sent_back_once() {
     let t = f.ask("x");
     assert_eq!((t.state, t.card_ids.len()), (TurnState::Done, 0));
     assert!(t.answer.ends_with("（这一问没有出成新卡片。）"), "{}", t.answer);
+}
+
+/// The owner's STOP is told as one, and an answer that talks of another card is not sent back to make it.
+#[test]
+fn a_stopped_card_is_not_proposed_again() {
+    let say = |t: &str| vec![Event::Text(t.into()), Event::Done("stop".into())];
+    let arguments = json!({ "command": "docker system prune -f", "what": "清没用的镜像", "risk": "low" }).to_string();
+    let propose = vec![Event::ToolCalls(vec![ToolCall { id: "p".into(), name: "propose_command".into(), arguments }])];
+    let m = served(false, vec![propose, say("点卡片就跑。"), say("停了。要再清的话说一声，我出卡片。")]);
+    let f = Fix::paced(Some(m.clone()), Brain::Mock, Settings::default(), Duration::from_millis(50));
+    let card = f.ask("清一下 Docker").card_ids[0].clone();
+    f.agent.card(&card, CardAction::Approve { items: None }).unwrap();
+    f.agent.card(&card, CardAction::Stop).unwrap();
+    f.wait();
+    let told = f.agent.state().turns.last().unwrap().clone();
+    assert_eq!(told.from_card.as_deref(), Some(card.as_str()));
+    assert_eq!((told.state, told.answer.as_str()), (TurnState::Done, "停了。要再清的话说一声，我出卡片。"));
+    // three calls: no fourth one pushing for a card
+    let asked = m.asked.lock().unwrap();
+    assert_eq!(asked.len(), 3);
+    let sent = &asked[2].0;
+    assert!(sent.last().unwrap().content.contains("是用户点了 STOP 停的"));
+    assert!(sent[0].content.contains("STOP 停掉或 SKIP 跳过的卡片"));
 }
 
 #[test]

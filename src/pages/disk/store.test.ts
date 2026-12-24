@@ -43,3 +43,65 @@ it('drivesIn: Windows and the drives a command names', async () => {
   expect(drivesIn('Remove-Item "d:\\x" -Recurse', ds)).toEqual(['C:', 'D:']);
   expect(drivesIn('curl https://e.com; $env:TEMP; type E:/a', ds)).toEqual(['C:', 'E:']);
 });
+
+/** Node ids of C:'s folders by path, in the scan it has now. */
+async function idOf(path: string) {
+  let id = 0;
+  for (const n of path.split('\\')) id = (await mockApi.scan.children('C:', id, 'alloc', true, 0, 500)).rows.find((r) => r.name === n)!.id;
+  return id;
+}
+const pathOf = async (id: number) => (await mockApi.scan.node('C:', id)).path;
+const rescanned = (s: DiskStore, n = 1) => vi.waitFor(() => expect(s.get().version['C:']).toBe(n), { timeout: 5000 });
+
+describe('a rescan stays where it was', () => {
+  it('the drilled folder, the selection and the open folders, by path', async () => {
+    const s = await store();
+    const [proj, app, src] = [await idOf('Users\\me\\Projects'), await idOf('Users\\me\\Projects\\notes-sync'), await idOf('Users\\me\\Projects\\notes-sync\\target')];
+    s.drill('C:', proj);
+    s.toggle('C:', app, true);
+    s.select('C:', { kind: 'node', id: src });
+    s.keepScroll('C:', proj, 230);
+    const roots: number[] = [];
+    s.subscribe(() => { const r = s.view('C:').root; if (roots.at(-1) !== r) roots.push(r); });
+    s.rescan('C:');
+    await rescanned(s);
+    const v = s.view('C:');
+    expect(v.root).not.toBe(proj);
+    expect(roots).toEqual([proj, v.root]); // never the drive in between
+    expect(await pathOf(v.root)).toBe('C:\\Users\\me\\Projects');
+    expect(await Promise.all([...v.expanded].map(pathOf))).toEqual(['C:\\Users\\me\\Projects\\notes-sync']);
+    expect(v.selInfo?.path).toBe('C:\\Users\\me\\Projects\\notes-sync\\target');
+    expect(v.sel).toEqual({ kind: 'node', id: v.selInfo!.row.id });
+    expect(s.get().run).toBe(null);
+    expect(s.scrollOf('C:', v.root)).toBe(230);
+  });
+  it('where the owner went while it was looked up wins', async () => {
+    const s = await store();
+    const [proj, down] = [await idOf('Users\\me\\Projects'), await idOf('Users\\me\\Downloads')];
+    s.drill('C:', proj);
+    const real = mockApi.scan.carry, carry = vi.spyOn(mockApi.scan, 'carry').mockImplementation(async (...a) => {
+      if (carry.mock.calls.length === 1) s.drill('C:', down);
+      return real(...a);
+    });
+    s.rescan('C:');
+    await rescanned(s);
+    expect(carry).toHaveBeenCalledTimes(2);
+    expect(await pathOf(s.view('C:').root)).toBe('C:\\Users\\me\\Downloads');
+  });
+  it('a folder that is gone gives the nearest one left; nothing to go by gives the drive', async () => {
+    const s = await store();
+    s.drill('C:', await idOf('Users\\me\\Projects'), { kind: 'node', id: await idOf('Users\\me\\Projects\\notes-sync') });
+    const carry = vi.spyOn(mockApi.scan, 'carry');
+    const me = await idOf('Users\\me');
+    await mockApi.item.recycle('C:', await idOf('Users\\me\\Projects'));
+    s.rescan('C:');
+    await rescanned(s);
+    expect(s.view('C:')).toMatchObject({ sel: null, selInfo: null });
+    expect(await pathOf(s.view('C:').root)).toBe('C:\\Users\\me');
+    expect(s.view('C:').root).not.toBe(me);
+    carry.mockResolvedValue(null);
+    s.rescan('C:');
+    await rescanned(s, 2);
+    expect(s.view('C:')).toMatchObject({ root: 0, sel: null });
+  });
+});

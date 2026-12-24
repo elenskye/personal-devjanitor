@@ -8,7 +8,7 @@
 //   disk-clean      = done, the map in its CLEAN look (R1-Disk-Clean)
 //   clean-done      = done; CLEAN runs the board's selection at once (R1-Clean-Done, see pages/clean/demo.ts)
 //   clean-dupes     = done + a finished duplicate search (R1-Clean-Lists)
-import type { CmdError, Drive, ItemApi, Page, RecycleResult, Row, ScanApi, ScanEvent, ScanProgress, ScanSummary, SearchQuery, Settings, SortKey } from '../types';
+import type { CmdError, Drive, ItemApi, Page, RecycleResult, Row, ScanApi, ScanEvent, ScanPlace, ScanProgress, ScanSummary, SearchQuery, Settings, SortKey } from '../types';
 import { MOCK_DRIVES, mockSettings } from '../mock';
 import { MockClean } from './clean';
 import { buildC, buildD, buildE, DEFAULT_NODES } from './drives';
@@ -37,6 +37,8 @@ interface Running { driveId: string; timer: ReturnType<typeof setInterval> | nul
 export class MockBackend implements ScanApi, ItemApi {
   private trees = new Map<string, FakeTree>();
   private stored = new Map<string, ScanSummary>();
+  /** Per drive, the scan a rescan replaced (carry). */
+  private replaced = new Map<string, { t: FakeTree; finishedAt: number }>();
   private listeners = new Set<(e: ScanEvent) => void>();
   private running: Running | null = null;
   private scripted = false;
@@ -163,6 +165,8 @@ export class MockBackend implements ScanApi, ItemApi {
       run.timer = setTimeout(() => {
         if (this.running !== run) return;
         this.running = null;
+        const old = this.stored.get(driveId);
+        if (old) this.renumber(driveId, old.finishedAt);
         const s = this.summarize(driveId, Math.round(performance.now() - t0), Date.now(), source);
         this.stored.set(driveId, s);
         this.emit({ kind: 'done', data: s });
@@ -181,6 +185,18 @@ export class MockBackend implements ScanApi, ItemApi {
 
   async quiet() { return true; }
   async summary(driveId: string) { return this.stored.get(driveId) ?? null; }
+
+  /** A rescan reads the same things under other node ids. */
+  private renumber(id: string, finishedAt: number) {
+    const t = this.tree(id);
+    this.replaced.set(id, { t, finishedAt });
+    this.trees.set(id, t.renumbered());
+    this.synced.delete(id);
+  }
+  async carry(driveId: string, finishedAt: number, at: ScanPlace): Promise<ScanPlace | null> {
+    const old = this.replaced.get(driveId);
+    return old?.finishedAt === finishedAt ? carryPlace(old.t, this.scanned(driveId), at) : null;
+  }
 
   async children(driveId: string, nodeId: number, sort: SortKey, desc: boolean, offset: number, limit: number): Promise<Page<Row>> {
     return this.live(driveId, nodeId).children(nodeId, sort, desc, offset, limit);
@@ -209,6 +225,25 @@ export class MockBackend implements ScanApi, ItemApi {
   recycleMany(items: { driveId: string; nodeId: number }[]) { return this.clean.recycleMany(items); }
   /** No Windows folder picker in a browser: the SET page asks for the path inline in mock mode. */
   async pickFolder(): Promise<string | null> { return null; }
+}
+
+/** `at` (ids of `old`) in ids of `t`, by path (Rust: scan::carry). */
+function carryPlace(old: FakeTree, t: FakeTree, at: ScanPlace): ScanPlace {
+  const walk = (id: number): [number, boolean] => {
+    let to = 0;
+    for (const k of old.chain(id).slice(1)) {
+      const low = old.names[k].toLowerCase();
+      const next = t.isPrivate(to) ? undefined : Array.from(t.kidsOf(to)).find((c) => t.names[c].toLowerCase() === low);
+      if (next === undefined) return [to, false];
+      to = next;
+    }
+    return [to, true];
+  };
+  const same = (id: number) => { const [to, all] = walk(id); return all ? to : null; };
+  const isOpen = (id: number) => id === 0 || (t.isDir(id) && !t.isPrivate(id));
+  let root = walk(at.root)[0];
+  while (!isOpen(root)) root = t.parent[root];
+  return { root, sel: at.sel === null ? null : same(at.sel), expanded: at.expanded.map(same).filter((id): id is number => id !== null && isOpen(id)) };
 }
 
 /** The folder a walk would be listing when it reaches node `i`. */

@@ -55,6 +55,9 @@ export type Source = 'mft' | 'walk';
 export type Cat = 'sys' | 'app' | 'dev' | 'cache' | 'media' | 'doc' | 'pack' | 'other';
 export const CATS: readonly Cat[] = ['sys', 'app', 'dev', 'cache', 'media', 'doc', 'pack', 'other'];
 
+/** Where the DISK page is on a drive, in node ids (`sel` null: nothing, or no node). */
+export interface ScanPlace { root: number; sel: number | null; expanded: number[] }
+
 /** A finished scan (`scan://done`, scan_summary). Bytes are allocated bytes unless named otherwise. */
 export interface ScanSummary {
   driveId: string;
@@ -307,6 +310,7 @@ export interface RecycleManyResult {
 // scan_quiet() -> boolean                                       // an NTFS scan now asks nothing (the elevated helper is up)
 // scan_cancel() -> void                                         // the running scan ends with scan://error code 'cancelled'
 // scan_summary(driveId) -> ScanSummary | null
+// scan_carry(driveId, finishedAt, at: ScanPlace) -> ScanPlace | null   // right after a rescan: `at` (ids of the scan finished then) in ids of the new one, by path; root = nearest ancestor left, what is gone is dropped; null = that scan is no longer the replaced one
 // scan_children(driveId, nodeId, sort, desc, offset, limit) -> Page<Row>
 // scan_node(driveId, nodeId) -> NodeInfo
 // scan_map(driveId, nodeId, maxBlocks) -> MapData
@@ -718,6 +722,7 @@ export interface ScanApi {
   cancel(): Promise<void>;
   quiet(): Promise<boolean>;
   summary(driveId: string): Promise<ScanSummary | null>;
+  carry(driveId: string, finishedAt: number, at: ScanPlace): Promise<ScanPlace | null>;
   children(driveId: string, nodeId: number, sort: SortKey, desc: boolean, offset: number, limit: number): Promise<Page<Row>>;
   node(driveId: string, nodeId: number): Promise<NodeInfo>;
   map(driveId: string, nodeId: number, maxBlocks: number): Promise<MapData>;

@@ -37,6 +37,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 mod apps;
+mod carry;
 mod update;
 mod window;
 
@@ -330,6 +331,8 @@ struct ScanState {
     cancel: AtomicBool,
     /// Latest scan per drive id (from a scan, else loaded from scan.db on first use).
     drives: Mutex<HashMap<String, Shared>>,
+    /// Per drive, the scan a new one has just replaced (see [`carry`]).
+    replaced: Mutex<HashMap<String, Shared>>,
     /// scan.db loads, one at a time (two commands asking for the same drive load it once).
     load: Mutex<()>,
     /// The elevated helper: started (UAC) the first time a scan, an admin item or an admin command needs
@@ -711,6 +714,7 @@ async fn scan_start(app: AppHandle, state: State<'_, AppState>, drive_id: String
             drop(busy); // the next scan may start while this one is written to scan.db
             if let Some(d) = done {
                 scan.save(&paths, &d);
+                carry::forget(&scan, &d);
             }
         })
         .map_err(|e| {
@@ -772,7 +776,7 @@ fn run_scan(
             let summary = s.summary();
             let shared = Arc::new(RwLock::new(s));
             lock(&scan.found).remove(&drive_id);
-            lock(&scan.drives).insert(drive_id, shared.clone());
+            carry::replace(scan, drive_id, shared.clone());
             let _ = app.emit("scan://done", summary);
             Some(shared)
         }
@@ -1726,6 +1730,7 @@ pub fn run() {
             scan_start,
             scan_cancel,
             scan_summary,
+            carry::scan_carry,
             scan_children,
             scan_node,
             scan_map,
@@ -1789,7 +1794,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    struct Tmp(PathBuf);
+    pub(crate) struct Tmp(PathBuf);
 
     impl Drop for Tmp {
         fn drop(&mut self) {
@@ -1797,7 +1802,7 @@ mod tests {
         }
     }
 
-    fn sandbox_paths(tag: &str) -> (Tmp, Paths) {
+    pub(crate) fn sandbox_paths(tag: &str) -> (Tmp, Paths) {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("dj-shell-{tag}-{}-{nanos}", std::process::id()));
         let paths = Paths::at(&dir, Mode::Sandbox);
@@ -1806,7 +1811,7 @@ mod tests {
         (Tmp(dir), paths)
     }
 
-    fn scan(paths: &Paths, id: &str) -> Shared {
+    pub(crate) fn scan(paths: &Paths, id: &str) -> Shared {
         let drive = drives::sandbox().into_iter().find(|d| d.id == id).unwrap();
         let req = ScanRequest {
             sandbox_root: paths.sandbox_drive_root(&drive.letter),

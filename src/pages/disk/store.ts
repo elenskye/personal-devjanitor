@@ -56,6 +56,8 @@ export function progressFrac(p: ScanProgress | null, used: number | null | undef
   return Math.max(0, Math.min(p.phase === 'build' ? 1 : 0.999, f));
 }
 
+/** Anything a new scan's ids matter for. */
+const holds = (v: View) => v.root !== 0 || v.sel !== null || v.expanded.size > 0;
 const defaultDrive = (ds: Drive[]) => (ds.find((d) => d.letter.toUpperCase() === 'C:') ?? ds[0])?.id ?? null;
 const errOf = (e: unknown): CmdError => (e && typeof e === 'object' && 'code' in e ? (e as CmdError) : { code: 'io', message: String((e as Error)?.message ?? e) });
 
@@ -67,6 +69,8 @@ export class DiskStore {
   private subs = new Set<() => void>();
   private started = false;
   private held = false;
+  /** How far the tree is scrolled, per drive and the folder it shows; no state, or every scrolled row would redraw the page. */
+  private scrolls = new Map<string, { root: number; top: number }>();
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(readonly api: Api) {}
@@ -112,24 +116,46 @@ export class DiskStore {
       this.set((s) => ({ run: s.run?.driveId === id ? { ...s.run, progress: e.data } : { driveId: id, progress: e.data, startedAt: Date.now() }, current: s.run?.driveId === id ? s.current : s.current ?? id }));
       return;
     }
+    if (e.kind === 'done') { void this.finish(e.data); return; }
     const run = this.state.run?.driveId === id ? this.state.run : null;
-    if (e.kind === 'done') {
-      this.set((s) => ({
-        run: null, summaries: { ...s.summaries, [id]: e.data }, fails: omit(s.fails, id), version: { ...s.version, [id]: (s.version[id] ?? 0) + 1 },
-        views: { ...s.views, [id]: { ...freshView(), locate: 0 } }, picker: s.current === id ? false : s.picker,
-      }));
-      this.reloadDrives(); // the chips' used / free
+    const d = this.drive(id);
+    const p = run?.progress ?? null;
+    if (e.data.code === 'cancelled') {
+      this.set({ run: null, queue: run?.restart ? this.state.queue : [] });
+      if (run?.restart) { void this.begin(id); return; }
     } else {
-      const d = this.drive(id);
-      const p = run?.progress ?? null;
-      if (e.data.code === 'cancelled') {
-        this.set({ run: null, queue: run?.restart ? this.state.queue : [] });
-        if (run?.restart) { void this.begin(id); return; }
-      } else {
-        this.set((s) => ({ run: null, fails: { ...s.fails, [id]: { driveId: id, code: e.data.code, message: e.data.message, frac: p ? progressFrac(p, d?.usedBytes) : null, source: p?.at != null || (d && !d.fast) ? 'walk' : 'mft' } } }));
-      }
+      this.set((s) => ({ run: null, fails: { ...s.fails, [id]: { driveId: id, code: e.data.code, message: e.data.message, frac: p ? progressFrac(p, d?.usedBytes) : null, source: p?.at != null || (d && !d.fast) ? 'walk' : 'mft' } } }));
     }
     this.next();
+  }
+
+  /** A scan is in: its summary and the view on it go in together, so a rescan stays in the folder it was in. Node ids are new with every scan;
+   *  until Rust has said the new ones the old map stands (`run` too, so nothing is picked by an old id). Moved on meanwhile: asked again. */
+  private async finish(sum: ScanSummary) {
+    const id = sum.driveId, from = this.state.summaries[id]?.finishedAt;
+    let at: View, view: View;
+    do {
+      at = this.view(id);
+      view = from !== undefined && holds(at) ? await this.carried(sum, from, at) : freshView();
+    } while (this.view(id) !== at);
+    const sc = this.scrolls.get(id);
+    if (sc?.root === at.root && (view.root !== 0 || at.root === 0)) sc.root = view.root;
+    else this.scrolls.delete(id);
+    this.set((s) => ({
+      run: null, summaries: { ...s.summaries, [id]: sum }, fails: omit(s.fails, id), version: { ...s.version, [id]: (s.version[id] ?? 0) + 1 },
+      views: { ...s.views, [id]: view }, picker: s.current === id ? false : s.picker,
+    }));
+    this.reloadDrives(); // the chips' used / free
+    this.next();
+  }
+  /** `at`, a view on the scan finished at `from`, on the new scan; the search and the type highlight end with the old one. */
+  private async carried(sum: ScanSummary, from: number, at: View): Promise<View> {
+    const id = sum.driveId, gap = at.sel?.kind === 'gap' && sum.gapBytes > 0 ? at.sel : null;
+    const to = await this.api.scan.carry(id, from, { root: at.root, sel: at.sel?.kind === 'node' ? at.sel.id : null, expanded: [...at.expanded] })
+      .catch((e) => { console.warn('scan_carry', e); return null; });
+    if (!to) return freshView();
+    const info = to.sel === null ? null : await this.api.scan.node(id, to.sel).catch(() => null);
+    return { ...freshView(), root: to.root, expanded: new Set(to.expanded), sel: info ? { kind: 'node', id: info.row.id } : gap && !to.root ? gap : null, selInfo: info };
   }
 
   /** SCAN on the picker: the picked drives one after another. */
@@ -238,7 +264,9 @@ export class DiskStore {
   }
   setSearch(driveId: string, search: SearchState | null) { this.setView(driveId, () => ({ search })); }
   setTypes(driveId: string, types: TypeLit | null) { this.setView(driveId, () => ({ types })); }
-  setSort(sort: SortKey, desc: boolean) { this.set({ sort, desc }); }
+  scrollOf(driveId: string, root: number) { const s = this.scrolls.get(driveId); return s?.root === root ? s.top : 0; }
+  keepScroll(driveId: string, root: number, top: number) { this.scrolls.set(driveId, { root, top }); }
+  setSort(sort: SortKey, desc: boolean) { this.scrolls.clear(); this.set({ sort, desc }); }
   setSizeMode(sizeMode: 'alloc' | 'len') { this.set((s) => ({ sizeMode, sort: s.sort === 'alloc' || s.sort === 'len' ? sizeMode : s.sort })); }
   setWide(wide: boolean) { this.set({ wide }); }
   setTreeOpen(treeOpen: boolean) { this.set({ treeOpen }); }

@@ -63,23 +63,24 @@ export function DiskPage({ store, agent, theme }: { store: DiskStore; agent: Age
     return () => { live = false; };
   }, [key]);
   const model = map && map.key.startsWith(`${current}:`) ? map.model : null;
+  const old = map?.key !== key; // the last map stands until the new one is in; its node ids may be another scan's
 
   const lit = useMemo(() => (view.search?.result ? new Set(view.search.result.lit) : view.types?.lit ?? null), [view.search?.result, view.types]);
   const sel = useCallback((L: MapLayout) => {
-    if (!model || !view.sel) return -1;
+    if (!model || old || !view.sel) return -1;
     if (view.sel.kind === 'gap') return model.gap;
     const id = view.sel.id, i = model.byId.get(id);
     if (i !== undefined && L.w[i]) return i;
     return view.selInfo && view.selInfo.row.id === id ? blockOf(model, view.selInfo.chain, (k) => L.w[k] > 0) : -1;
-  }, [model, view.sel, view.selInfo]);
+  }, [model, old, view.sel, view.selInfo]);
 
   const onPick = (i: number) => {
-    if (!model || !current) return;
+    if (!model || old || !current) return;
     if (model.flags[i] & MAP_GAP) store.select(current, { kind: 'gap' });
     else store.locate(current, model.ids[i]); // a REST block selects its folder
   };
   const onDrill = (i: number) => {
-    if (!model || !current || model.flags[i] & (MAP_GAP | MAP_PRIVATE)) return;
+    if (!model || old || !current || model.flags[i] & (MAP_GAP | MAP_PRIVATE)) return;
     const id = model.ids[i];
     if (model.flags[i] & MAP_REST) { if (id !== view.root) store.drill(current, id); }
     else if (isFolder(model, i)) store.drill(current, id);

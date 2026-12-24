@@ -2,7 +2,7 @@
 // rows in view (± a few) exist; children arrive in pages of 500 as they scroll in. NAME · SIZE · % (WIDE adds FILES
 // and MODIFIED), sortable; SIZE is the allocated size (ON DISK) or the length (LENGTH).
 // Keys: ↑↓ move, → open / first child, ← close / parent, Enter drill into a folder.
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { NodeInfo, Row, SortKey } from '../../api/types';
 import { formatCount, formatDate, formatPct, formatSize } from '../../lib/size';
 import { scrollToShow, visibleRange } from '../../lib/vlist';
@@ -79,7 +79,19 @@ export function TreePanel({ store, driveId }: { store: DiskStore; driveId: strin
   const viewH = Math.min(count * ROW, maxH);
   const scroller = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
-  useEffect(() => { setTop(0); if (scroller.current) scroller.current.scrollTop = 0; }, [root, driveId]);
+  // a new tree (rescan, recycle) comes in page by page, and the list is empty in between: `want` puts it back where it was once there
+  // are rows enough; another folder or order starts at the top
+  const want = useRef<number | null>(null);
+  useLayoutEffect(() => { want.current = store.scrollOf(driveId, root); }, [store, cache, root, driveId]);
+  useLayoutEffect(() => {
+    const el = scroller.current, t = want.current;
+    if (!el || t === null) return;
+    const max = Math.max(0, count * ROW - viewH), at = Math.min(t, max);
+    el.scrollTop = at;
+    setTop(at);
+    if (t <= max || [root, ...view.expanded].every((id) => cache.folders.get(id)?.total != null)) want.current = null;
+  }, [cache, root, driveId, flat, count, viewH, view.expanded]);
+  const moved = () => { want.current = null; };
   const { start, end } = visibleRange(top, viewH, ROW, count, 8);
 
   // rows scrolled into view that aren't loaded yet: ask for their pages
@@ -105,6 +117,7 @@ export function TreePanel({ store, driveId }: { store: DiskStore; driveId: strin
   const show = (k: number, center = false) => {
     const el = scroller.current;
     if (!el || k < 0) return;
+    moved();
     const t = center ? Math.max(0, k * ROW - (viewH - ROW) / 2) : scrollToShow(k, el.scrollTop, viewH, ROW);
     if (t !== null && t !== el.scrollTop) { el.scrollTop = t; setTop(t); }
   };
@@ -213,7 +226,8 @@ export function TreePanel({ store, driveId }: { store: DiskStore; driveId: strin
         })}
       </div>
       <div ref={scroller} className="pk-tree dj-tscroll" role="tree" aria-label="文件" tabIndex={0} style={{ height: viewH }}
-        onScroll={(e) => setTop(e.currentTarget.scrollTop)} onKeyDown={onKey} aria-activedescendant={view.sel?.kind === 'node' && selK >= 0 ? `dj-tr-${view.sel.id}` : undefined}>
+        onWheel={moved} onPointerDown={moved}
+        onScroll={(e) => { const t = e.currentTarget.scrollTop; setTop(t); if (want.current === null) store.keepScroll(driveId, root, t); }} onKeyDown={onKey} aria-activedescendant={view.sel?.kind === 'node' && selK >= 0 ? `dj-tr-${view.sel.id}` : undefined}>
         <div className="dj-tspace" style={{ height: count * ROW }}>{rows}</div>
       </div>
     </section>

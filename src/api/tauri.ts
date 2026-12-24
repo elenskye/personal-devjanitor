@@ -6,7 +6,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import type {
   AgentCard, AgentRule, AgentSkill, AgentState, AgentTurn,
   Api, AppInfo, AppStep, AppsReport, CleanItem, CleanProgress, CleanReport, CleanRule, Drive, DupeProgress, DupeResult, EnvReport, Leftover, ListApi, ListResult, MapData, NodeInfo, Page,
-  RecycleManyResult, RecycleResult, Residue, ResidueReport, Row, ScanEvent, ScanFailure, ScanProgress, ScanSummary, SearchResult, Settings, SlimReport, StoredScan, SystemItem, TypeRow, UpdateInfo,
+  RecycleManyResult, RecycleResult, Residue, ResidueReport, Row, ScanEvent, ScanFailure, ScanPlace, ScanProgress, ScanSummary, SearchResult, Settings, SlimReport, StoredScan, SystemItem, TypeRow, UpdateInfo,
 } from './types';
 
 // Window calls need capabilities on the Rust side: core:window:allow-minimize, -toggle-maximize, -close, -is-maximized,
@@ -43,6 +43,7 @@ export const tauriApi: Api = {
     cancel: () => invoke<void>('scan_cancel'),
     quiet: () => invoke<boolean>('scan_quiet'),
     summary: (driveId) => invoke<ScanSummary | null>('scan_summary', { driveId }),
+    carry: (driveId, finishedAt, at) => invoke<ScanPlace | null>('scan_carry', { driveId, finishedAt, at }),
     children: (driveId, nodeId, sort, desc, offset, limit) => invoke<Page<Row>>('scan_children', { driveId, nodeId, sort, desc, offset, limit }),
     node: (driveId, nodeId) => invoke<NodeInfo>('scan_node', { driveId, nodeId }),
     map: (driveId, nodeId, maxBlocks) => invoke<MapData>('scan_map', { driveId, nodeId, maxBlocks }),

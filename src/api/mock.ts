@@ -41,6 +41,7 @@ const scan: ScanApi = {
   cancel: () => be().then((b) => b.cancel()),
   quiet: async () => true,
   summary: (id) => be().then((b) => b.summary(id)),
+  carry: (id, finishedAt, at) => be().then((b) => b.carry(id, finishedAt, at)),
   children: (id, n, sort, desc, offset, limit) => be().then((b) => b.children(id, n, sort, desc, offset, limit)),
   node: (id, n) => be().then((b) => b.node(id, n)),
   map: (id, n, max) => be().then((b) => b.map(id, n, max)),

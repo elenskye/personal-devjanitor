@@ -343,6 +343,21 @@ export class FakeTree {
     return { total: hits.length, totalBytes, rows, lit: lit.slice(0, 200_000) };
   }
 
+  /** The live nodes as a tree of their own, folders laid out smallest first: other ids for the same things. */
+  renumbered(): FakeTree {
+    const b = new TreeBuilder();
+    const add = (id: number) => {
+      const lock = this.isLock(id);
+      if (!this.isDir(id)) { b.file(this.names[id], this.alloc[id], this.len[id], this.modified[id], this.cat[id], lock, (this.flags[id] & F_DUP) !== 0); return; }
+      b.open(this.names[id], lock);
+      const ks = this.kidsOf(id);
+      for (let k = ks.length - 1; k >= 0; k--) add(ks[k]);
+      b.close();
+    };
+    add(0);
+    return b.build();
+  }
+
   /** Drops a node: out of its parent's list, sizes rolled up. Returns the bytes it held. */
   remove(id: number): { bytes: number; nodes: number } {
     const p = this.parent[id];

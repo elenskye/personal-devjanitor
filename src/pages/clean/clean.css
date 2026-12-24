@@ -144,7 +144,9 @@
 .dj-cl-copy:hover:not(.is-off){background:var(--color-raised)}
 .dj-cl-copy:focus-visible{outline:1px dotted var(--color-focus);outline-offset:-2px}
 .dj-cl-copy .pk-check{margin-top:0}
-.dj-cl-dir{color:var(--color-text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dj-cl-dir{display:flex;min-width:0;color:var(--color-text-2);white-space:nowrap}
+.dj-cl-dir>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.dj-cl-dir>b{flex:0 1 auto;max-width:60%;overflow:hidden;text-overflow:ellipsis;font-weight:inherit;color:var(--color-text)}
 .dj-cl-copy[aria-checked="true"] .dj-cl-dir{color:var(--color-text)}
 .dj-cl-t{color:var(--color-text-3);text-align:right}
 .dj-cl-keep{display:flex;justify-content:flex-end}

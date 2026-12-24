@@ -7,7 +7,7 @@ import { daysSince, formatDate, formatSize, formatTook } from '../../lib/size';
 import { ConfirmButton } from '../../shell/ConfirmButton';
 import { Slot } from '../../shell/Slots';
 import { useDisk } from '../disk/store';
-import { Blocks, Check, folderOf, tilde } from './parts';
+import { Blocks, Check, fileName, folderOf, tilde } from './parts';
 import { canCheck, copyKey, dupeTotals, keepOf } from './select';
 import { useClean, type CleanStore, type Loaded, type Slimmed, type View } from './store';
 
@@ -116,6 +116,8 @@ function SysPreview({ items, go }: { items: SystemItem[] | null; go: (v: View) =
 function DupeGroupView({ store, g, gi, picks }: { store: CleanStore; g: DupeGroup; gi: number; picks: ReadonlySet<string> }) {
   const keep = keepOf(g, picks);
   const out = g.copies.filter((c) => picks.has(copyKey(c))).length;
+  // Copies can go by other names than the group's: then each row says its own.
+  const named = g.copies.some((c) => fileName(c.path) !== g.name);
   return (
     <div className="dj-cl-dg">
       <p className="dj-cl-dh"><i className="pk-i pk-i--file pk-i--12" /><span className="dj-code dj-cl-dn">{g.name}</span><span className="dj-code dj-cl-each">{formatSize(g.bytes)}</span>
@@ -126,7 +128,7 @@ function DupeGroupView({ store, g, gi, picks }: { store: CleanStore; g: DupeGrou
           <button key={k} type="button" className={`dj-cl-copy${off ? ' is-off' : ''}`} role="checkbox" aria-checked={on} aria-disabled={off}
             title={c.lock ? '受保护的地方，不能移' : isKeep ? '每组至少留一份' : c.path} onClick={() => store.toggleCopy(gi, k)}>
             <Check state={on ? 'on' : 'off'} />
-            <span className="dj-code dj-cl-dir">{folderOf(c.path)}</span>
+            <span className="dj-code dj-cl-dir"><span>{folderOf(c.path)}</span>{named && <b>{fileName(c.path)}</b>}</span>
             <span className="dj-code dj-cl-t">{formatDate(c.modified)}</span>
             <span className="dj-cl-keep">
               {c.lock ? <em className="pk-tag dj-tag-sm"><i className="pk-i pk-i--lock pk-i--12" />LOCK</em> : isKeep ? <em className="pk-tag dj-tag-sm"><i className="pk-i pk-i--lock pk-i--12" />KEEP</em> : null}

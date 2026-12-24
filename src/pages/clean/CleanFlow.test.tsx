@@ -6,7 +6,7 @@ import { resetMockBackend } from '../../api/mock/backend';
 import { CONFIRM_MS } from '../../shell/ConfirmButton';
 import { SlotContext } from '../../shell/Slots';
 import { DiskStore } from '../disk/store';
-import { FileListView, SystemView } from './Lists';
+import { DupesView, FileListView, SystemView } from './Lists';
 import { OneClick } from './OneClick';
 import { CleanStore } from './store';
 
@@ -229,5 +229,22 @@ describe('BIG → RECYCLE', () => {
     const v0 = disk.get().version[C] ?? 0;
     await vi.waitFor(() => expect(disk.get().version[C] ?? 0).toBeGreaterThan(v0));
     await vi.waitFor(() => expect(disk.get().toast?.text).toMatch(/回收站/));
+  });
+});
+
+describe('DUPES', () => {
+  it('copies that go by different names say their own; those of one name only their folder', async () => {
+    resetMockBackend({ state: 'clean-dupes', nodes: 4000, speed: 50 });
+    const r = structuredClone((await mockApi.list.dupesResult())!), one = r.groups[0]!, two = r.groups[1]!;
+    two.copies[1] = { ...two.copies[1]!, path: 'C:\\Users\\me\\Other\\renamed (1).bin' };
+    vi.spyOn(mockApi.list, 'dupesResult').mockResolvedValue(r);
+    const { clean } = await setup();
+    clean.start();
+    await vi.waitFor(() => expect(clean.get().dupes.result).toBeTruthy());
+    render(<Shell><DupesView store={clean} driveIds={[C]} others={[]} go={() => {}} /></Shell>);
+    const row = (path: string) => screen.getAllByTitle(path)[0]!.querySelector('.dj-cl-dir')!.textContent!;
+    expect(row(two.copies[1]!.path)).toBe('~\\Other\\renamed (1).bin');
+    expect(row(two.copies[0]!.path).endsWith(two.name)).toBe(true);
+    expect(row(one.copies[0]!.path).endsWith('\\')).toBe(true);
   });
 });

@@ -8,6 +8,7 @@ import type { Tri } from './select';
 export const tilde = (p: string) => p.replace(/^[A-Za-z]:\\Users\\(?!Public\\|Default\\)[^\\]+(?=\\|$)/, '~');
 /** The folder a file sits in, with a trailing \ (the lists' dim part). */
 export const folderOf = (path: string) => { const i = path.lastIndexOf('\\'); return i < 0 ? '' : `${tilde(path.slice(0, i))}\\`; };
+export const fileName = (path: string) => path.slice(path.lastIndexOf('\\') + 1);
 export const label = (i: Pick<CleanItem, 'name' | 'item'>) => (i.item ? `${i.name}\\${i.item}` : i.name);
 
 export const GROUP: Record<CleanGroup, { label: string; name: string }> = {

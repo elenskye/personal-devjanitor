@@ -52,8 +52,9 @@ export const freshView = (): View => ({ root: 0, sel: null, selInfo: null, expan
 /** Scan progress 0…1: bytes / the volume's used bytes, else done / total. */
 export function progressFrac(p: ScanProgress | null, used: number | null | undefined): number {
   if (!p) return 0;
+  if (p.phase === 'build') return 1; // everything is read; its counts are of the tree being built
   const f = used && used > 0 ? p.bytes / used : p.total > 0 ? p.done / p.total : 0;
-  return Math.max(0, Math.min(p.phase === 'build' ? 1 : 0.999, f));
+  return Math.max(0, Math.min(0.999, f));
 }
 
 /** Anything a new scan's ids matter for. */

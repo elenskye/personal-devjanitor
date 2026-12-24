@@ -4,7 +4,7 @@
 
 use super::{Entry, Source};
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Index of a node in [`Tree`]; the root is `0`.
 pub type NodeId = u32;
@@ -360,21 +360,18 @@ impl Tree {
         out
     }
 
-    /// Roots of the removed subtrees, each with its node count (what `scan.db` records).
+    /// Roots of the removed subtrees, each with its node count, what was removed from it before included
+    /// (what `scan.db` records).
     pub fn removed_roots(&self) -> Vec<(NodeId, u64)> {
-        let mut out = Vec::new();
-        for (i, &gone) in self.removed.iter().enumerate() {
-            if gone && !self.removed[self.nodes[i].parent as usize] {
-                let mut count = 0u64;
-                let mut stack = vec![i as NodeId];
-                while let Some(x) = stack.pop() {
-                    count += 1;
-                    stack.extend_from_slice(self.children(x));
-                }
-                out.push((i as NodeId, count));
+        let mut out: BTreeMap<NodeId, u64> = BTreeMap::new();
+        for (i, _) in self.removed.iter().enumerate().filter(|(_, &gone)| gone) {
+            let mut top = i;
+            while self.removed[self.nodes[top].parent as usize] {
+                top = self.nodes[top].parent as usize;
             }
+            *out.entry(top as NodeId).or_default() += 1;
         }
-        out
+        out.into_iter().collect()
     }
 
     /// `id` changed its size: moves it among its parent's children until the order holds again.
@@ -481,6 +478,13 @@ impl Sums {
         self.alloc += o.alloc;
         self.files += o.files;
         self.dirs += o.dirs;
+    }
+
+    pub fn take(&mut self, o: &Sums) {
+        self.len = self.len.saturating_sub(o.len);
+        self.alloc = self.alloc.saturating_sub(o.alloc);
+        self.files = self.files.saturating_sub(o.files);
+        self.dirs = self.dirs.saturating_sub(o.dirs);
     }
 }
 

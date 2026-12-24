@@ -16,6 +16,9 @@
 .dj-todo:before{content:"";position:absolute;left:2px;top:18px;right:3px;bottom:3px;outline:1px dotted var(--color-line-strong);outline-offset:-1px}
 .dj-todo .dj-tm-l{left:7px;top:21px;color:var(--color-text-3)}
 .dj-todo .dj-tm-l b{display:block;font-weight:400}
+/* the first map of a drive read from scan.db (about a second on a full C:); a quick one never shows it */
+.dj-reading{animation:dj-late 0s .25s both}
+@keyframes dj-late{from{visibility:hidden}to{visibility:visible}}
 
 /* legend: segments are buttons (they open the extensions) */
 .dj-legend-row .dj-seg{display:flex;align-items:center;gap:var(--space-3);min-width:0;margin:0;padding:0 var(--space-3);border:0;overflow:hidden;white-space:nowrap;color:var(--dj-on-cat);font:inherit;text-align:left;cursor:pointer}

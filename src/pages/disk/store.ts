@@ -107,7 +107,19 @@ export class DiskStore {
       for (const s of sums) if (s) summaries[s.driveId] = s;
       const cur = this.state.current ?? (this.state.run?.driveId ?? defaultDrive(ds));
       this.set({ drives: ds, summaries, current: cur, picked: new Set(cur ? [cur] : []), loaded: true });
+      void this.warm(cur, Object.keys(summaries));
     }, (e) => { console.warn('drives_list', e); this.set({ loaded: true }); });
+  }
+
+  /** Summaries come without the trees, which Rust reads from scan.db on first use: the shown drive's now, then the others', so CLEAN, APPS, ENV
+   *  and a switch of drives find them there. */
+  private async warm(cur: string | null, ids: string[]) {
+    for (const id of ids.sort((a, b) => Number(b === cur) - Number(a === cur))) {
+      try { await this.api.scan.node(id, 0); } catch (e) {
+        if (errOf(e).code === 'notScanned') this.set((s) => ({ summaries: omit(s.summaries, id) })); // its rows don't make a tree: as never scanned
+        else console.warn('scan_node', e);
+      }
+    }
   }
 
   // ---------------------------------------------------------------- scans

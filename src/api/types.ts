@@ -311,7 +311,7 @@ export interface RecycleManyResult {
 // scan_start(driveId) -> { started: boolean }                   // false while another scan runs
 // scan_quiet() -> boolean                                       // an NTFS scan now asks nothing (the elevated helper is up)
 // scan_cancel() -> void                                         // the running scan ends with scan://error code 'cancelled'
-// scan_summary(driveId) -> ScanSummary | null
+// scan_summary(driveId) -> ScanSummary | null                    // without loading its tree
 // scan_carry(driveId, finishedAt, at: ScanPlace) -> ScanPlace | null   // right after a rescan: `at` (ids of the scan finished then) in ids of the new one, by path; root = nearest ancestor left, what is gone is dropped; null = that scan is no longer the replaced one
 // scan_children(driveId, nodeId, sort, desc, offset, limit) -> Page<Row>
 // scan_node(driveId, nodeId) -> NodeInfo

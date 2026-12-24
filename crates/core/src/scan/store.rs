@@ -10,6 +10,7 @@ use super::{Source, SCAN_VERSION};
 use crate::error::{Error, Result};
 use rusqlite::types::Type;
 use rusqlite::{params, Connection};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -96,6 +97,20 @@ CREATE TABLE IF NOT EXISTS binned (
     dirs  INTEGER NOT NULL
 ) WITHOUT ROWID;
 ";
+
+/// A scan without its tree.
+struct Head {
+    meta: ScanMeta,
+    volume_used: Option<u64>,
+}
+
+/// What a summary says of a stored scan ([`Store::totals`]); `root`: the drive root's sizes and counts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Totals {
+    pub meta: ScanMeta,
+    pub volume_used: Option<u64>,
+    pub root: Sums,
+}
 
 /// What changed on a drive since its scan ([`Store::record`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -227,8 +242,8 @@ impl Store {
         Ok(out)
     }
 
-    /// The stored scan of `drive`, `None` if there is none or its rows don't add up to a tree.
-    pub fn load(&self, drive: &str) -> Result<Option<(ScanMeta, Tree)>> {
+    /// The row of `drive`'s scan; `nodes`: as scanned.
+    fn head(&self, drive: &str) -> Result<Option<Head>> {
         let row = self.conn.query_row(
             "SELECT source, finished_at, took_ms, volume_used, nodes, used_bytes, fallback, denied_n, denied
              FROM scans WHERE drive = ?1",
@@ -249,7 +264,76 @@ impl Store {
         };
         let Some(source) = Source::parse(&source) else { return Ok(None) };
         let Ok(denied) = serde_json::from_str::<Vec<String>>(&denied) else { return Ok(None) };
-        let count = usize::try_from(count).unwrap_or(0);
+        let meta = ScanMeta {
+            drive: drive.to_string(),
+            source,
+            finished_at,
+            took_ms: took_ms as u64,
+            nodes: u64::try_from(count).unwrap_or(0),
+            used_bytes: used_bytes.map(|v| v as u64),
+            fallback,
+            denied_count: denied_n as u64,
+            denied,
+        };
+        Ok(Some(Head { meta, volume_used: volume_used.map(|v| v as u64) }))
+    }
+
+    /// The figures of `drive`'s stored scan as [`Store::load`] would have them, from a few rows: the drive root's,
+    /// less the removed subtrees' (`meta.nodes` too), and what of them is in the Recycle Bin.
+    pub fn totals(&self, drive: &str) -> Result<Option<Totals>> {
+        let Some(Head { mut meta, volume_used }) = self.head(drive)? else { return Ok(None) };
+        let mut node = self
+            .conn
+            .prepare_cached("SELECT parent, is_dir, len, alloc, files, dirs FROM nodes WHERE drive = ?1 AND id = ?2")?;
+        let mut row = |id: NodeId| -> Result<Option<(NodeId, Sums)>> {
+            let r = node.query_row(params![drive, id], |r| {
+                let n = |i| r.get::<_, i64>(i).map(|v| v as u64);
+                let (dir, dirs) = (r.get::<_, bool>(1)?, n(5)?);
+                Ok((r.get(0)?, Sums { len: n(2)?, alloc: n(3)?, files: n(4)?, dirs: dirs + u64::from(dir) }))
+            });
+            match r {
+                Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+                r => Ok(Some(r?)),
+            }
+        };
+        let Some((_, mut root)) = row(0)? else { return Ok(None) };
+        root.dirs -= 1; // itself
+        let mut stmt = self.conn.prepare_cached("SELECT id, nodes FROM removed WHERE drive = ?1")?;
+        let removed: HashMap<NodeId, i64> =
+            stmt.query_map([drive], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        // folders above removed ones: whether they went, themselves or with one above them
+        let mut gone: HashMap<NodeId, bool> = HashMap::from([(0, false)]);
+        for (&id, &nodes) in &removed {
+            meta.nodes = meta.nodes.saturating_sub(nodes as u64);
+            let Some((parent, sums)) = row(id)? else { return Ok(None) };
+            let (mut at, mut seen) = (parent, Vec::new());
+            let above = loop {
+                if let Some(&g) = gone.get(&at) {
+                    break g;
+                }
+                if seen.len() as u64 > meta.nodes {
+                    return Ok(None); // parents in a circle
+                }
+                seen.push(at);
+                if removed.contains_key(&at) {
+                    break true;
+                }
+                let Some((up, _)) = row(at)? else { return Ok(None) };
+                at = up;
+            };
+            gone.extend(seen.into_iter().map(|f| (f, above)));
+            if !above {
+                root.take(&sums); // else its bytes went with the folder above
+            }
+        }
+        root.add(&self.binned(drive)?);
+        Ok(Some(Totals { meta, volume_used, root }))
+    }
+
+    /// The stored scan of `drive`, `None` if there is none or its rows don't add up to a tree.
+    pub fn load(&self, drive: &str) -> Result<Option<(ScanMeta, Tree)>> {
+        let Some(Head { mut meta, volume_used }) = self.head(drive)? else { return Ok(None) };
+        let count = usize::try_from(meta.nodes).unwrap_or(0);
 
         let mut nodes: Vec<Node> = Vec::with_capacity(count);
         let mut names = String::new();
@@ -284,7 +368,7 @@ impl Store {
         if nodes.len() != count {
             return Ok(None);
         }
-        let Some(mut tree) = Tree::from_parts(source, volume_used.map(|v| v as u64), nodes, names, spans) else {
+        let Some(mut tree) = Tree::from_parts(meta.source, volume_used, nodes, names, spans) else {
             return Ok(None);
         };
         let mut stmt = self.conn.prepare_cached("SELECT id FROM removed WHERE drive = ?1 ORDER BY id")?;
@@ -293,17 +377,7 @@ impl Store {
             tree.remove(id); // an id below one removed earlier is gone already: nothing to do
         }
         tree.add_binned(&self.binned(drive)?);
-        let meta = ScanMeta {
-            drive: drive.to_string(),
-            source,
-            finished_at,
-            took_ms: took_ms as u64,
-            nodes: tree.live_len() as u64,
-            used_bytes: used_bytes.map(|v| v as u64),
-            fallback,
-            denied_count: denied_n as u64,
-            denied,
-        };
+        meta.nodes = tree.live_len() as u64;
         Ok(Some((meta, tree)))
     }
 
@@ -574,6 +648,45 @@ mod tests {
     }
 
     #[test]
+    fn totals_are_the_loaded_trees() {
+        let t = TempDir::new("store-totals");
+        let mut s = Store::open(&t.path().join("scan.db")).unwrap();
+        assert!(s.totals("C:").unwrap().is_none());
+        let mut entries =
+            vec![dir(0, 0, ""), dir(1, 0, "$Recycle.Bin"), dir(2, 0, "a"), dir(3, 2, "b"), dir(4, 3, "c")];
+        entries.extend((5..25).map(|i| file(i, 1 + i % 4, &format!("f{i}"), i * 1000, None)));
+        let mut tree = Tree::build(Source::Mft, 0, entries, Some(900_000));
+        let m = meta("C:");
+        s.save(&m, &tree).unwrap();
+        let same = |s: &Store, step: &str| {
+            let (meta, back) = s.load("C:").unwrap().unwrap();
+            let t = s.totals("C:").unwrap().unwrap();
+            let r = back.node(0);
+            assert_eq!(t.root, Sums { len: r.len, alloc: r.alloc, files: r.files, dirs: r.dirs }, "{step}");
+            assert_eq!((t.meta, t.volume_used), (meta, back.volume_used), "{step}");
+        };
+        same(&s, "as scanned");
+        // a file, then a folder above it, then one above that; and one of its own, recycled
+        for (path, binned) in [(r"a\b\c\f7", false), (r"a\b\c", true), ("a", false), (r"$Recycle.Bin\f8", false)] {
+            let id = tree.find(path).unwrap();
+            let r = tree.remove(id).unwrap();
+            if binned {
+                tree.add_binned(&(&r).into());
+            }
+            let now = Changes {
+                removed: vec![(id, r.nodes)],
+                volume_used: Some(800_000),
+                used_bytes: Some(700_000),
+                binned: tree.binned(),
+            };
+            assert!(s.record("C:", m.finished_at, &now).unwrap());
+            same(&s, path);
+        }
+        s.save(&m, &tree).unwrap();
+        same(&s, "saved whole");
+    }
+
+    #[test]
     fn what_went_to_the_bin_survives_a_reload() {
         let t = TempDir::new("store-bin");
         let path = t.path().join("scan.db");
@@ -621,16 +734,22 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "perf: 1M nodes (run with --release)"]
-    fn million_nodes_save_load() {
-        let n = 1_000_000u64;
+    #[ignore = "perf: 1.5M nodes (run with --release)"]
+    fn a_million_and_a_half_nodes_save_load() {
+        // folders of 8 below each other, names as long as real ones: 1.5M files take ~25 characters each
+        let n = 1_500_000u64;
         let mut e = vec![dir(0, 0, "")];
-        let dirs = n / 20;
+        let dirs = n / 8;
         for i in 1..=dirs {
-            e.push(dir(i, i / 8, &format!("dir{i}")));
+            e.push(dir(i, i / 8, &format!("some-package-{i:06}")));
         }
         for i in 0..n - dirs {
-            e.push(file(dirs + 1 + i, 1 + (i * 7919) % dirs, &format!("file{i}.dat"), i % 50_000, None));
+            let name = format!(
+                "module.{:08x}.chunk.{}",
+                i * 2_654_435_761 % 0xffff_ffff,
+                ["js", "map", "dll", "h"][i as usize % 4]
+            );
+            e.push(file(dirs + 1 + i, 1 + (i * 7919) % dirs, &name, i * 7919 % 500_000, None));
         }
         let tree = Tree::build(Source::Mft, 0, e, None);
         let t = TempDir::new("store-perf");
@@ -638,10 +757,24 @@ mod tests {
         let start = Instant::now();
         s.save(&meta("C:"), &tree).unwrap();
         eprintln!("save {} nodes: {:?}", tree.len(), start.elapsed());
+        drop(s);
+        let s = Store::open(&t.path().join("scan.db")).unwrap();
+        for _ in 0..3 {
+            let start = Instant::now();
+            let (_, back) = s.load("C:").unwrap().unwrap();
+            eprintln!("load: {:?}", start.elapsed());
+            let start = Instant::now();
+            let labels = crate::scan::labels::Labels::compute(&back, &crate::protect::Protect::base());
+            eprintln!("labels: {:?}", start.elapsed());
+            assert!(!labels.private(0));
+            assert_eq!(back.len(), tree.len());
+            assert_eq!(back.node(0), tree.node(0));
+        }
         let start = Instant::now();
-        let (_, back) = s.load("C:").unwrap().unwrap();
-        eprintln!("load: {:?}", start.elapsed());
-        assert_eq!(back.len(), tree.len());
-        assert_eq!(back.root_alloc(), tree.root_alloc());
+        assert_eq!(s.list().unwrap().len(), 1);
+        eprintln!("list: {:?}", start.elapsed());
+        let start = Instant::now();
+        assert_eq!(s.totals("C:").unwrap().unwrap().root.alloc, tree.root_alloc());
+        eprintln!("totals: {:?}", start.elapsed());
     }
 }

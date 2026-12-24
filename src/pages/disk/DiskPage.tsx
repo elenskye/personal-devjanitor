@@ -128,10 +128,11 @@ export function DiskPage({ store, agent, theme }: { store: DiskStore; agent: Age
           {summary && model && current && (
             <Treemap model={model} sel={sel} lit={lit} theme={theme} look={look} onPick={onPick} onDrill={onDrill}
               label={`${drive?.letter ?? ''} 的矩形树图：点一块选中，双击钻进文件夹`} />)}
+          {summary && !model && <div className="dj-tm dj-todo dj-reading"><span className="dj-tm-l"><b>读取中</b><i>{formatSize(summary.allocBytes)}</i></span></div>}
           {unscanned && <div className="dj-tm dj-todo"><span className="dj-tm-l"><b>未扫</b><i>{formatSize(todo)}</i></span></div>}
         </div>)}
       {!showPicker && (summary || unscanned) && (
-        <Legend cats={summary ? model?.data.cats ?? null : []} gap={summary && view.root === 0 ? gapBytes : 0} todo={unscanned ? todo : 0} faded={busy && !!summary}
+        <Legend cats={summary ? model?.data.cats ?? null : []} gap={summary && model && view.root === 0 ? gapBytes : 0} todo={unscanned ? todo : 0} faded={busy && !!summary}
           types={summary && !busy && current ? { store, driveId: current, root: view.root, lit: view.types } : undefined}
           look={summary ? { look, set: (l) => store.setLook(l), cleans: model?.data.cleans ?? null } : undefined}
           openTree={summary && !busy && !treeOpen ? () => store.setTreeOpen(true) : undefined} />)}

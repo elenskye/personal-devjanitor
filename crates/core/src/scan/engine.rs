@@ -326,19 +326,24 @@ pub struct ScanSummary {
 
 impl ScanSummary {
     pub fn new(meta: &ScanMeta, tree: &Tree) -> ScanSummary {
-        let root = tree.node(0);
+        let r = tree.node(0);
+        let root = Sums { len: r.len, alloc: r.alloc, files: r.files, dirs: r.dirs };
+        ScanSummary::of(meta, tree.live_len() as u64, tree.volume_used, &root)
+    }
+
+    fn of(meta: &ScanMeta, nodes: u64, volume_used: Option<u64>, root: &Sums) -> ScanSummary {
         ScanSummary {
             drive_id: meta.drive.clone(),
-            source: tree.source,
+            source: meta.source,
             took_ms: meta.took_ms,
             finished_at: meta.finished_at,
-            nodes: tree.live_len() as u64,
+            nodes,
             files: root.files,
             dirs: root.dirs,
             alloc_bytes: root.alloc,
-            volume_used: tree.volume_used,
-            reserved_bytes: tree.volume_used.zip(meta.used_bytes).map(|(v, u)| v.saturating_sub(u)),
-            gap_bytes: meta.used_bytes.map_or_else(|| tree.gap_bytes(), |u| u.saturating_sub(root.alloc)),
+            volume_used,
+            reserved_bytes: volume_used.zip(meta.used_bytes).map(|(v, u)| v.saturating_sub(u)),
+            gap_bytes: meta.used_bytes.or(volume_used).map_or(0, |u| u.saturating_sub(root.alloc)),
             fallback: meta.fallback.clone(),
             denied_count: meta.denied_count,
             denied: meta.denied.clone(),
@@ -360,6 +365,16 @@ pub fn load(paths: &Paths, drive_id: &str) -> Result<Option<(ScanMeta, Tree)>> {
         return Ok(None);
     }
     Store::open(&file)?.load(drive_id)
+}
+
+/// The summary of the drive's stored scan, without loading its tree.
+pub fn summary(paths: &Paths, drive_id: &str) -> Result<Option<ScanSummary>> {
+    let file = paths.scan_db_file();
+    if !file.exists() {
+        return Ok(None);
+    }
+    let t = Store::open(&file)?.totals(drive_id)?;
+    Ok(t.map(|t| ScanSummary::of(&t.meta, t.meta.nodes, t.volume_used, &t.root)))
 }
 
 /// Every stored scan (no trees loaded).

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockApi } from '../../api/mock';
 import { resetMockBackend } from '../../api/mock/backend';
-import type { TrashCard } from '../../api/types';
+import type { NodeInfo, ScanSummary, TrashCard } from '../../api/types';
 import { drivesIn } from '../../lib/drives';
 import { DiskStore } from './store';
 
@@ -116,5 +116,36 @@ describe('a rescan stays where it was', () => {
     s.rescan('C:');
     await rescanned(s, 2);
     expect(s.view('C:')).toMatchObject({ root: 0, sel: null });
+  });
+});
+
+describe('the start', () => {
+  const summary = (id: string) => ({ driveId: id, finishedAt: 1, allocBytes: 5 }) as ScanSummary;
+  const stored = (ids: string[]) => {
+    vi.spyOn(mockApi.scan, 'list').mockResolvedValue(ids.map((driveId) => ({ driveId }) as Awaited<ReturnType<typeof mockApi.scan.list>>[number]));
+    vi.spyOn(mockApi.scan, 'summary').mockImplementation(async (id) => summary(id));
+  };
+  it('shows the drives before any tree is read; the shown one first, the others after it', async () => {
+    stored(['D:', 'E:', 'C:']);
+    const reads: string[] = [];
+    let go!: () => void;
+    vi.spyOn(mockApi.scan, 'node').mockImplementation((id) => { reads.push(id); return new Promise((r) => { go = () => r({} as NodeInfo); }); });
+    const s = new DiskStore(mockApi);
+    s.start();
+    await vi.waitFor(() => expect(reads).toEqual(['C:']));
+    expect(s.get()).toMatchObject({ loaded: true, current: 'C:' });
+    expect(Object.keys(s.get().summaries).sort()).toEqual(['C:', 'D:', 'E:']);
+    go();
+    await vi.waitFor(() => expect(reads).toEqual(['C:', 'D:']));
+    go();
+    await vi.waitFor(() => expect(reads).toEqual(['C:', 'D:', 'E:']));
+  });
+  it('a stored scan that makes no tree is no scan; the rest goes on', async () => {
+    stored(['C:', 'D:']);
+    const node = vi.spyOn(mockApi.scan, 'node').mockImplementation(async (id) => { if (id === 'C:') throw { code: 'notScanned', message: '' }; return {} as NodeInfo; });
+    const s = new DiskStore(mockApi);
+    s.start();
+    await vi.waitFor(() => expect(node).toHaveBeenCalledTimes(2));
+    expect(Object.keys(s.get().summaries)).toEqual(['D:']);
   });
 });

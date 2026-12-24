@@ -334,8 +334,9 @@ struct ScanState {
     drives: Mutex<HashMap<String, Shared>>,
     /// Per drive, the scan a new one has just replaced (see [`carry`]).
     replaced: Mutex<HashMap<String, Shared>>,
-    /// scan.db loads, one at a time (two commands asking for the same drive load it once).
-    load: Mutex<()>,
+    /// Per drive, its load from scan.db (two commands asking for the same drive load it once; another drive
+    /// doesn't wait for it).
+    load: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// The elevated helper: started (UAC) the first time a scan, an admin item or an admin command needs
     /// it, reused while the app runs. Held for as long as it works.
     helper: Mutex<Option<HelperClient>>,
@@ -406,7 +407,8 @@ impl ScanState {
         if let Some(d) = lock(&self.drives).get(drive_id) {
             return Ok(Some(d.clone()));
         }
-        let _one = lock(&self.load);
+        let load = lock(&self.load).entry(drive_id.to_owned()).or_default().clone();
+        let _one = lock(&load);
         if let Some(d) = lock(&self.drives).get(drive_id) {
             return Ok(Some(d.clone()));
         }
@@ -414,6 +416,15 @@ impl ScanState {
         let scan = Arc::new(RwLock::new(DriveScan::new(paths, meta, tree, &self.ctx())?));
         // A scan that finished meanwhile wins over the stored one.
         Ok(Some(lock(&self.drives).entry(drive_id.to_owned()).or_insert(scan).clone()))
+    }
+
+    /// Its summary, from a few rows of scan.db while nothing has loaded its tree yet.
+    fn summary(&self, paths: &Paths, drive_id: &str) -> CmdResult<Option<ScanSummary>> {
+        let loaded = lock(&self.drives).get(drive_id).cloned();
+        Ok(match loaded {
+            Some(d) => Some(read(&d).summary()),
+            None => engine::summary(paths, drive_id)?,
+        })
     }
 
     fn need(&self, paths: &Paths, drive_id: &str) -> CmdResult<Shared> {
@@ -770,7 +781,7 @@ fn scan_cancel(state: State<'_, AppState>) {
 #[tauri::command]
 async fn scan_summary(state: State<'_, AppState>, drive_id: String) -> CmdResult<Option<ScanSummary>> {
     let (paths, scan) = (state.paths()?, state.scan.clone());
-    blocking(move || Ok(scan.get(&paths, &drive_id)?.map(|d| read(&d).summary()))).await
+    blocking(move || scan.summary(&paths, &drive_id)).await
 }
 
 #[tauri::command]
@@ -1839,7 +1850,12 @@ mod tests {
         let loaded = fresh.need(&paths, "C:").unwrap();
         let s = read(&loaded);
         assert!(!s.tree.is_live(id));
-        assert_eq!(s.summary().alloc_bytes, after.alloc_bytes);
+        assert_eq!(s.summary(), after);
+        // the same without the tree
+        let cold = ScanState::default();
+        assert_eq!(cold.summary(&paths, "C:").unwrap(), Some(after));
+        assert_eq!(cold.summary(&paths, "D:").unwrap(), None);
+        assert!(lock(&cold.drives).is_empty());
         assert!(s.labels.lock(0), "labels computed on load");
     }
 

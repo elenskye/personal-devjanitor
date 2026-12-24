@@ -60,6 +60,8 @@ html,body{background:var(--color-page);overflow:hidden}
 .dj-drive .dj-code{color:var(--color-text-3)}
 .dj-drive.is-on .dj-code{color:var(--color-text-2)}
 .dj-top .pk-tabs{margin-left:var(--space-8)}
+/* down to the window's minimum (1100) with four drives: the page's button and the window's own stay whole */
+@media (max-width:1300px){.dj-top .dj-brand b,.dj-top .dj-meter{display:none}}
 .dj-tabs em{font-style:normal;margin-left:2px;color:var(--color-warn)}
 .dj-meta{color:var(--color-text-3);white-space:nowrap}
 .dj-slot{display:contents}

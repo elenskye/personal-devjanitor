@@ -311,13 +311,15 @@ fn trash_one(
 const STOPPED: &str = "（停了）";
 /// A move card's line after the owner's STOP.
 pub const MOVE_STOPPED: &str = "停了，没搬：原来的没动";
+/// The same, stopped in a run that went on with a half-done move.
+pub const MOVE_STOPPED_HALF_WAY: &str = "停了，还在搬到一半的样子";
 
 /// The owner ended it: STOP while it ran, or SKIP.
 pub fn called_off(card: &AgentCard) -> bool {
     match &card.body {
         _ if card.state == CardState::Skipped => true,
         CardBody::Command(c) => card.state == CardState::Failed && c.output.trim_end().ends_with(STOPPED),
-        CardBody::Move(m) => card.state == CardState::Failed && m.detail.as_deref() == Some(MOVE_STOPPED),
+        CardBody::Move(m) => card.state == CardState::Failed && matches!(m.detail.as_deref(), Some(MOVE_STOPPED | MOVE_STOPPED_HALF_WAY)),
         _ => false,
     }
 }

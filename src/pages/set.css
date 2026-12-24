@@ -2,6 +2,8 @@
    they keep their design columns (LOOK under AGENT in the first, ABOUT under PRIVACY in the third) so later modules slot in. */
 .dj-set{position:absolute;inset:0;overflow:auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,1fr);gap:16px;padding:16px;align-items:start}
 .dj-set-col{display:flex;flex-direction:column;gap:16px;min-width:0}
+/* three columns cut the Keys' buttons here: the third goes below, its cards side by side */
+@media (max-width:1300px){.dj-set{grid-template-columns:repeat(2,minmax(0,1fr))}.dj-set-col:nth-child(3){grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}
 .dj-set .pk-mod-head{margin-bottom:4px}
 .dj-set-line{display:flex;align-items:center;gap:8px;min-width:0}
 .dj-set-hint{display:flex;align-items:center;gap:6px;margin:0;color:var(--color-text-3)}

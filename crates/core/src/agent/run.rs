@@ -1036,6 +1036,7 @@ impl Agent {
                     c.state = if moved.is_ok() { CardState::Done } else { CardState::Failed };
                     m.detail = match moved {
                         Ok(m) => m.left,
+                        Err(Fail::Stopped) if m.resume => Some(cards::MOVE_STOPPED_HALF_WAY.into()),
                         Err(Fail::Stopped) => Some(cards::MOVE_STOPPED.into()),
                         Err(Fail::Failed(why)) => Some(why),
                     };

@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Drive, Settings } from '../../api/types';
 import { scopeDrives } from '../../lib/drives';
+import { Toast } from '../../shell/Toast';
 import { ScanMeta } from '../disk/ScanMeta';
 import { useDisk, type DiskStore } from '../disk/store';
 import { applyDemo, applyDupesDemo } from './demo';
@@ -116,7 +117,7 @@ export function CleanPage({ store, disk, settings }: { store: CleanStore; disk: 
       {(view === 'big' || view === 'packs') && <FileListView key={view} store={store} driveIds={ids} kind={view} bigMinBytes={s.bigMinBytes} bigOldDays={s.bigOldDays} />}
       {view === 'left' && <LeftoversView store={store} driveIds={ids} />}
       {view === 'sys' && <SystemView store={store} driveIds={ids} />}
-      {toast && <div className="dj-toast" role="status" key={toast.id}><p className="pk-toast">{toast.tone === 'bad' ? <i className="pk-i pk-i--bang" /> : <i className="pk-i pk-i--check" />}{toast.text}</p></div>}
+      <Toast toast={toast} />
       <ScanMeta store={disk} drives={ids} />
     </div>
   );

@@ -6,6 +6,7 @@ import type { Page } from '../../lib/nav';
 import { DAY, formatDate, formatSize } from '../../lib/size';
 import { ConfirmButton } from '../../shell/ConfirmButton';
 import { Slot } from '../../shell/Slots';
+import { Toast } from '../../shell/Toast';
 import { age } from '../clean/Lists';
 import { Check, tilde } from '../clean/parts';
 import { useDisk, type DiskStore } from '../disk/store';
@@ -120,7 +121,7 @@ export function AppsPage({ store, disk, go }: { store: AppsStore; disk: DiskStor
             title="一个接一个打开它们自己的卸载窗口；商店 App 没有窗口，直接卸" onConfirm={() => store.uninstall(chosen)} />
         </span>
       </Slot>
-      {toast && <div className="dj-toast" role="status" key={toast.id}><p className="pk-toast">{toast.tone === 'bad' ? <i className="pk-i pk-i--bang" /> : <i className="pk-i pk-i--check" />}{toast.text}</p></div>}
+      <Toast toast={toast} />
     </div>
   );
 }

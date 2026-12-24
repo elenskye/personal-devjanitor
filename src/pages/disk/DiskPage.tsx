@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatSize } from '../../lib/size';
 import type { MapLayout } from '../../lib/treemap';
 import { Slot } from '../../shell/Slots';
+import { Toast } from '../../shell/Toast';
 import { applyDemo, demoState } from './demo';
 import { FirstOpen } from './FirstOpen';
 import { Legend } from './Legend';
@@ -138,7 +139,7 @@ export function DiskPage({ store, agent, theme }: { store: DiskStore; agent: Age
           openTree={summary && !busy && !treeOpen ? () => store.setTreeOpen(true) : undefined} />)}
       {!showPicker && panel && <div className="dj-float dj-float--tl">{panel}</div>}
       {showPicker && <FirstOpen drives={drives} picked={picked} toggle={store.togglePick} scan={(ids) => store.scan(ids)} mode={mode} />}
-      {toast && <div className="dj-toast" role="status" key={toast.id}><p className="pk-toast">{toast.tone === 'bad' ? <i className="pk-i pk-i--bang" /> : <i className="pk-i pk-i--check" />}{toast.text}</p></div>}
+      <Toast toast={toast} />
 
       {!showPicker && <ScanMeta store={store} drives={current ? [current] : []} />}
       <Slot name="stripLeft">

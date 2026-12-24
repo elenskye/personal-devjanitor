@@ -4,6 +4,7 @@
 import { useContext, useEffect, useRef } from 'react';
 import type { AgentCard } from '../../api/types';
 import { Slot } from '../../shell/Slots';
+import { Toast } from '../../shell/Toast';
 import { ScanMeta } from '../disk/ScanMeta';
 import { useDisk, type DiskStore } from '../disk/store';
 import { AgentMap } from './AgentMap';
@@ -103,7 +104,7 @@ export function AgentPage({ agent, disk, theme, go }: { agent: AgentStore; disk:
         </span>
       </Slot>
       <ScanMeta store={disk} drives={current ? [current] : []} />
-      {(notice || toast) && <div className="dj-toast" role="status" key={notice ?? toast?.id}><p className="pk-toast"><i className={`pk-i pk-i--${notice || toast?.tone === 'bad' ? 'bang' : 'check'}`} />{notice ?? toast?.text}</p></div>}
+      <Toast toast={notice ? { id: notice, text: notice, tone: 'bad' } : toast} />
     </div>
   );
 }

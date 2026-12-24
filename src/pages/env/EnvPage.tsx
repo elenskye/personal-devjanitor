@@ -6,6 +6,7 @@ import type { EnvData, EnvTool, EnvUnknown, EnvVersion } from '../../api/types';
 import { formatSize } from '../../lib/size';
 import type { Page } from '../../lib/nav';
 import { Slot } from '../../shell/Slots';
+import { Toast } from '../../shell/Toast';
 import { copyText } from '../../lib/clipboard';
 import { useDisk, type DiskStore } from '../disk/store';
 import { bodyOf, cacheOf, groupBytes, halves, hasSize, LABEL, layoutEnv, scaleOf, short, sum, type Group } from './layout';
@@ -111,7 +112,7 @@ export function EnvPage({ store, disk, agent, go }: { store: EnvStore; disk: Dis
       <Slot name="stripLeft">
         {sel && <Strip path={sel.path} bytes={sel.bytes} old={sel.old} onShow={sel.ref ? showInDisk : null} onCopy={() => copyText(sel.path).then(() => disk.notify('已复制路径', 'ok'), () => disk.notify('复制不了', 'bad'))} />}
       </Slot>
-      {toast && <div className="dj-toast" role="status" key={toast.id}><p className="pk-toast">{toast.tone === 'bad' ? <i className="pk-i pk-i--bang" /> : <i className="pk-i pk-i--check" />}{toast.text}</p></div>}
+      <Toast toast={toast} />
     </div>
   );
 }

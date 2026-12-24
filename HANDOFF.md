@@ -5,7 +5,6 @@
 ## 现在
 
 - 最新正式版 v1.0.5（[Releases](https://github.com/elenskye/personal-devjanitor/releases)），站主电脑上装的就是它。没有代码签名（站主定的）。
-- 公钥在 `tauri.conf.json`，私钥在 GitHub Secrets 和站主本机 `%USERPROFILE%\.tauri\devjanitor.key`。
 - 设计画布：[DevJanitor Explore](https://claude.ai/artifact/X7vigj3imVNc5GcXmdyFWg)，源在 `design/`。v1.0.5 的界面小改动没有回画到画布上。
 
 ## 没做完的

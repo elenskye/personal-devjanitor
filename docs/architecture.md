@@ -26,7 +26,7 @@
 ## 页面
 
 - 整棵树留在 Rust，页面按需要问；树图画在 canvas 上，Rust 只给最大的 1.6 万块。
-- 界面只传编号，路径由 Rust 从树或库里取，页面伪造不了路径（网页来源也一样，只传第几条）。
+- 界面只传编号，路径由 Rust 从树或库里取，页面伪造不了路径（网页来源也一样，只传第几条）。回收时再带上屏幕上显示的路径，和编号对不上就拒绝：重扫后同一个编号可能是别的文件。
 - `?mock` 是同一套接口的 JS 版（`src/api/mock/`），`&state=…`、`&nodes=1000000`、`&update=…` 直接打开某个状态。`pnpm shot` 截图，`pnpm perf` 量流畅度。
 
 ## 清理（`clean/`）
@@ -62,7 +62,7 @@
 
 ## Agent（`agent/`）
 
-- 发给模型的 = SKILL（能改）+ 程序定的规矩（`run.rs`，排在后面，冲突时以它为准）+ 现在的情况。
+- 发给模型的 = SKILL（能改）+ 程序定的规矩（`prompt.rs`，排在后面，冲突时以它为准）+ 现在的情况。
 - 自己发 HTTP，不用官方 Rust SDK：两家共用一套阻塞的底子。
 - **同一问里的请求只往后加，不改前面的**：Claude 会查历史有没有被动过，思考块、搜索结果都原样传回。DeepSeek 开思考又带工具时，每条回复的思考内容也要原样传回；它偶尔把工具调用写成文字，要认出来。
 - Claude 开了 Anthropic 自带的备用模型（Haiku 没有）：被安全检查拦下时由它那边换一个接着答。Opus 5.6 要求账户允许保留数据 30 天。
@@ -70,7 +70,8 @@
 - 该出卡片却只问不出时，程序自动退回去让它补，最多两次。
 - 命令存成卡片前用 PowerShell 的解析器查一遍写法；报错原样是 XML，包一层改成一错一行。
 - 删文件夹用 `rd /s /q`，不用 `Remove-Item -Force`：后者先改属性，碰到系统文件的副本每个都报「访问被拒绝」。
-- 只读命令先拦管道、重定向、变量，再按「程序 + 子命令 + 选项」的清单放行（`readonly.rs`）。
+- 只读命令不用你点就跑，写它的可能是网页里的话，所以只按清单放行（`readonly.rs`）：不许网络位置（`\\主机` 会把 Windows 登录信息递出去）、网址、`Env:` 这类 PowerShell 盘；跑的是拆开查过再拼回去的那一行，不是原文。
+- 路径换个写法（联接、8.3 短名、结尾的点）就绕得过隐私和受保护的检查，所以要对一遍真实路径（`is_true_path`）。
 - CONFIRM 出来的头 0.6 秒不收点击，免得双击直接跑了。
 - 工具的说明有快照测试，有意改了才用 `UPDATE_SNAPSHOTS=1` 重写。
 - 对着假盘真跑一遍：`DEVJANITOR_KEY=… cargo run -p devjanitor-core --example agentcheck [模型] [问题]`。
@@ -106,6 +107,6 @@
 2. `node scripts/ci/release-check.mjs vX.Y.Z` 通过后打带说明的 tag（说明就是更新说明）推上去：`git tag -a vX.Y.Z -m "…"`、`git push origin vX.Y.Z`。
 3. `release.yml` 自己测、编、签名、拿仓库里的公钥验一遍，发 GitHub Release（安装包、`.sig`、`latest.json`）。装着的 App 从这里查更新。
 
-- 签名密钥不设密码：公钥在 `tauri.conf.json`，私钥在 GitHub Secrets 的 `TAURI_SIGNING_PRIVATE_KEY`。**私钥丢了，装着的版本就不认新版**，只能手动重装一次。
+- 签名密钥不设密码：公钥在 `tauri.conf.json`，私钥在 GitHub Secrets 的 `TAURI_SIGNING_PRIVATE_KEY` 和站主手里。**私钥丢了，装着的版本就不认新版**，只能手动重装一次。
 - 本地 `pnpm tauri build` 出的装上就用，但不带 `.sig`。
 - 沙盒、没配公钥的版本不查更新；扫描、清理、Agent 在跑时不让装。

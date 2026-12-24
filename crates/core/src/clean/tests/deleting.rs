@@ -222,6 +222,7 @@ fn a_target_that_is_a_link_is_refused() {
         targets: vec![(npm, tree.path(npm))],
         project: None,
         path: r"C:\Users\me\AppData\Local\npm-cache".into(),
+        now_ms: 0,
     };
     let o = run::execute(&job, &place, &Snapshot::default());
     assert_eq!(o.errors, 1, "{o:?}");

@@ -323,6 +323,7 @@ pub fn recyclable(tree: &Tree, labels: &Labels, protect: &Protect, id: NodeId) -
 }
 
 /// `explorer.exe`'s argument: `/select,"<path>"` (one raw argument: Explorer parses it itself).
+#[cfg(any(windows, test))]
 fn explorer_arg(path: &Path) -> String {
     format!("/select,\"{}\"", shell_path(path))
 }

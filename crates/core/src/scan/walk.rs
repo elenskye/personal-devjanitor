@@ -210,6 +210,7 @@ fn cluster_alloc(alloc: u64, cluster: u64) -> u64 {
 }
 
 /// A byte count rounded up to whole clusters (`cluster` 0 = unknown, left as is).
+#[cfg(any(windows, test))]
 fn round_up(bytes: u64, cluster: u64) -> u64 {
     if cluster > 0 {
         bytes.div_ceil(cluster) * cluster
